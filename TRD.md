@@ -1,0 +1,130 @@
+# TRD — MyTuums-Gaming
+
+> **Status:** Owner-approved baseline for `ElCabrii/MyTuums-Gaming` (2026-12-24).
+
+## Purpose & scope
+
+A standalone gaming identity, library, rank, and match-history service companion to **MyTuums** (`mytuums.com`), plus a public stats site at **`stats.mytuums.com`**.
+
+**Two consumers, one canonical model:**
+1. **MyTuums Core (`mytuums.com`)** over a private Cloudflare Service Binding — verified gaming account links, Steam libraries linked to MyTuums's IGDB catalog, live rank badges, match history, shared matches between linked users, and immutable match-card snapshots in posts.
+2. **Public stats (`stats.mytuums.com`)** — fast server-rendered, bilingual (`en`/`fr`) profile and legal pages with "Claim on MyTuums" conversion into MyTuums Core.
+
+**Phased scope (decoupled from Riot approval latency):**
+- **Phase 1A (ships immediately, no Riot dependency):** Repo foundation, PlanetScale Postgres + EU R2, Steam OpenID 2.0 account linking, Steam library sync + IGDB `external_game_source = 1` catalog bridge, and public `stats.mytuums.com` in `PUBLIC_PROFILE_SCOPE=sample` mode (landing, legal/privacy, opt-out info, labelled sample pages) so the **Riot Production API Key + RSO application** can be submitted immediately against a real domain.
+- **Phase 1B (preview on personal key → production after Riot Production Key + RSO approval):** Riot Sign-On (RSO) linking, League of Legends & Teamfight Tactics ranks + match history + shared matches + match-card post embeds, strictly in `PUBLIC_PROFILE_SCOPE=opted-in` mode (zero unlinked strangers stored).
+- **Phase 2+ (explicit future seams, not built in Phase 1):** Valorant (RSO opt-in), CS2 via FACEIT + isolated `gaming-parser` Container (FACEIT/user-uploaded `.dem` files first, avoiding Steam Game Coordinator), Rocket League via Ballchasing/BakkesMod, optional isolated Tier-3 adapters (strictly excluding Riot titles and backend launcher credential custody), `official-public` SEO expansion (separate legal/DPIA gate + Riot confirmation), and Esports (`competitor` + `source_kind = 'esports'`).
+
+**Non-goals in Phase 1:**
+- Storing or indexing non-consenting / unlinked Riot players (`official-public` is a separate gated launch).
+- Historic Riot ID redirects (`301` old→new), custom MMR/ELO scores, live champ-select/lobby scouting, win-rate calculators for restricted queues/augments, or public custom-match history (all violate Riot policy).
+- Storing raw provider JSON blobs or user OAuth/launcher tokens.
+- Serving MyTuums social authentication (Better Auth stays exclusively on `mytuums.com`).
+
+## Stack
+
+Mirrors MyTuums:
+- Node 24, pnpm 12, Turborepo, strict TypeScript (TypeScript 7 `@typescript/native` CLI + TypeScript 6 compiler API compatibility package), Oxlint + ESLint + Prettier.
+- Cloudflare Workers, PlanetScale Postgres 18 (`C.UTF-8`, direct PgBouncer port 6432 with TLS + `socket-cork`, no Hyperdrive), EU R2, Durable Objects (SQLite, Phase 1B), Cloudflare Queues & Workflows (Phase 1B), Cloudflare Containers (Phase 2).
+- Hono 5 + Zod + OpenAPI 3.1 + Drizzle ORM.
+- Tailwind v4 (copied branding tokens) + Paraglide JS (`en`/`fr`, explicit locale per call).
+
+**Intentional deviations from MyTuums Core:**
+- **`stats-web` uses Hono 5 `hono/jsx` SSR + tiny vanilla TS islands (Vite-built)** instead of React 19 SPA — read-only stats/SEO pages need minimal TTFB, real `404` responses, zero hydration overhead, and server-rendered SVG charts.
+- **Core ↔ Gaming uses typed Cloudflare Workers RPC (`WorkerEntrypoint`)** instead of HTTP `fetch` — typed RPC returns structured discriminated unions validated by Zod on both sides, with zero public HTTP surface.
+- **No `s-maxage` shared edge cache on personal profile pages** — every stats request passes the authoritative gate first, then reads revisioned `caches.default` keyed by `(release, locale, page, accountId, rev, privacyEpoch)`, so opt-outs and pauses take effect immediately without hitting Cloudflare Free-tier tag-purge limits (5 req/min).
+
+## Architecture
+
+### Repository layout
+
+```text
+MyTuums-Gaming/
+  apps/gaming-api/        Private Worker: GamingInternalService (for Core), StatsPublicService (for stats-web),
+                          Steam Cron (Phase 1A), DB reads/writes, Steam OpenID & RSO verifiers
+  apps/stats-web/         ONLY public Worker (stats.mytuums.com): Hono JSX SSR, islands, Cache API, legal/sample/profile pages
+  apps/gaming-ingest/     [Phase 1B] Private Worker: RateLimitCoordinator DO, 2 Queues + DLQs, Workflows, Riot Cron
+  packages/db/            Drizzle schema, SQL migrations, grants, environment_identity, deploy CLI
+  packages/providers/     Typed Steam / Riot / IGDB clients, parsers, fixtures, loopback mock server
+  packages/contract/      Shared Zod schemas & RPC interfaces (vendored into MyTuums Core with CI hash check), publicationDecision()
+  packages/observability/ Content-free structured events (same policy as MyTuums Core)
+  packages/tsconfig/      Shared strict TypeScript presets
+```
+
+**Critical architectural invariants:**
+1. **`placement.region = "aws:eu-central-1"` lives on the public callers (`stats-web` and Core `mytuums-app`).** Cloudflare ignores `placement` on Workers RPC entrypoints, running the RPC callee co-located with its caller.
+2. **Single cross-repo identifier: `linkId`.** Core never stores `platform_account.id`, SteamID64, or Riot PUUID. Gaming never stores `mytuums_user_id`.
+3. **Authority split:** Core owns user authentication, social visibility (`everyone | followers | only_me`, blocks, bans, 30-day deletion grace period), and per-link consent. Gaming owns provider proofs, provider IDs, synced game data, `stats.mytuums.com` publication gates, and opt-out suppression.
+4. **Core blast-radius isolation:** No existing Core route (`/users/{username}`, feeds, threads, search, session, `/health`) calls Gaming. Profile gaming tabs load via separate client requests after render; post match cards store immutable snapshots in Core Postgres (`post_match_card`).
+5. **No provider call inside a DB transaction, and no DB connection held across a provider call.** Claim work → close `pg.Client` → call provider → reopen `pg.Client` → commit.
+
+## API contract
+
+- **`GamingInternalService` (`WorkerEntrypoint` on `gaming-api`):** Bound by Core `apps/server` (`caller: "core-app"`) and Core `apps/jobs` (`caller: "core-jobs"`), validated against `props.environment`. Phase 1A methods: `beginLink`, `linkAccount`, `unlinkAccount`, `updateLinkPreferences`, `getUserGamingSummary`, `getSteamLibrary`, `requestRefresh`, `reconcileLinks` (`core-jobs` only). Phase 1B adds `listRecentMatches`, `getMatchCard`, `getSharedMatches`. Expected errors return `{ ok: false, error: { code, retryAfterSeconds? } }`; thrown errors always indicate infrastructure failures. Already-linked gaming accounts owned by another user are rejected with `ALREADY_LINKED` (never transferred).
+- **`StatsPublicService` (`WorkerEntrypoint` on `gaming-api`):** Bound exclusively by `stats-web` (`caller: "stats-web"`). Phase 1A exposes `health`; Phase 1B adds `resolveProfile`, `loadProfilePage`, `loadMatchPage`, `requestPublicRefresh`, `beginOptOut`, `completeOptOut`.
+- **Public `stats.mytuums.com` (`stats-web`):** URL-only locale (`/` en, `/fr` fr). Phase 1A serves `/`, `/sample/*` (`noindex`), `/legal/privacy`, `/legal/terms`, `/opt-out`, `/robots.txt`, `/live`, `/health`. Unknown, un-opted-in, paused, and opted-out profiles always return an identical `404` (never `410`) with `Cache-Control: private, no-store`. Old Riot IDs after a rename return `404` (never `301`).
+- **Contract parity:** `packages/contract` exports versioned Zod schemas & RPC interfaces, vendored into MyTuums Core as `packages/gaming-contract` with a CI hash check. Additive-only evolution; breaking changes become `GamingInternalServiceV2`. Deploy Gaming before Core.
+
+## Data model
+
+Postgres 18 (`C.UTF-8`, `timestamptz(3)`, 16-char 96-bit base64url IDs, `CHECK` constraints instead of PG enums, ascending list indexes, NUL-stripped text).
+- **Phase 1A (8 tables):** `environment_identity(service='gaming')`, `game_title`, `game_external_id`, `platform_account`, `ended_link`, `openid_nonce`, `account_sync`, `game_ownership`.
+- **Phase 1B additions:** `current_rank`, `rank_snapshot`, `match` & `match_participant` (partition-ready, unpartitioned initially, `platform_account_id = NULL` for unlinked co-players in `opted-in` mode), `suppression` (HMAC-only, deleting `platform_account` on opt-out + 90-day ordered R2 `state` journal), `privacy_epoch`.
+- **Retention:** Steam library deleted immediately on unlink (or after 7 continuous days private; hidden immediately when private; never overwrites non-zero playtime with all-zero hidden playtime). Phase 1B Riot matches & rank snapshots kept 13 months uniformly; zero raw provider blobs stored. Core bans and 30-day deletion grace push `paused = true` immediately via `gaming_sync_intent`.
+
+## Auth & security
+
+- **Steam OpenID 2.0:** Core owns single-use hashed state bound to user + session; return page clears query params and POSTs same-origin. Gaming performs strict 9-step OpenID 2.0 validation against hard-coded `https://steamcommunity.com/openid/login` (`redirect: "manual"`, 5 s timeout, 4 KiB cap, 24 h `openid_nonce`). Zero user tokens stored.
+- **Riot RSO (Phase 1B, after Prod Key + RSO approval):** `scope=openid` (no `offline_access`), extract `puuid`/`gameName`/`tagLine` via `/riot/account/v1/accounts/me`, immediately discard all tokens. No profile-icon challenge fallback.
+- **Subdomain isolation:** Strict CSP on `stats.mytuums.com`, zero cookies on `Domain=mytuums.com`, Zaraz & RUM disabled via Cloudflare Configuration Rule.
+- **Secrets & DB roles:** `stats-web` holds zero `DATABASE_URL` and zero provider secrets. App DB logins have zero DDL rights and zero inherited PlanetScale roles (`pg_read_all_data` / `pg_write_all_data` forbidden). Separate Twitch/IGDB credentials from Core.
+
+## Infrastructure
+
+Same Cloudflare account (`734f3b84571b1967e6940140a0b7d75f`), zone `mytuums.com` (`e596b15a6c397986f91c737c156b7100`), Access team `https://mytuums.cloudflareaccess.com`.
+
+| Resource | Local | Preview | Production |
+|---|---|---|---|
+| Public host | `localhost:3011` | `preview-stats.mytuums.com` (Access + dedicated service token) | `stats.mytuums.com` (public) |
+| Workers (1A) | `mytuums-gaming-build-*` | `mytuums-gaming-preview-{api,stats}` | `mytuums-gaming-production-{api,stats}` |
+| Workers (1B+) | + `ingest` | + `mytuums-gaming-preview-ingest` | + `mytuums-gaming-production-ingest` |
+| PlanetScale PG | Docker PG 18 (`55444` dev / `55442` test / `55443` PgBouncer) | Isolated DB `mytuums_gaming` on Core preview branch `5cvdpl88im3b` (`$0/mo`, `gaming_migrator` + `gaming_app`, `CONNECTION LIMIT 5`) | Dedicated single-node PS-5 cluster `mytuums-gaming` (`$5/mo`, upgradeable in-place to HA `$15/mo`) |
+| EU R2 buckets | local | `mytuums-gaming-preview-public` (+ `-state` in 1B) | `mytuums-gaming-production-public` (+ `-state` in 1B) |
+| `PUBLIC_PROFILE_SCOPE` | `opted-in` | `opted-in` | `sample` (1A) → `opted-in` (1B) |
+
+- `MAINTENANCE_MODE` (`off | writes-blocked`) and `INGEST_MODE` (`on | paused`) are Worker vars preserved across deploys.
+- Deploy/migration guards validate exact host, branch, AND database name (`mytuums_gaming`) plus `environment_identity(service='gaming')`.
+- Observability: Cloudflare Workers Logs + Issues (100% head sampling, query strings redacted, invocation logs off, Traces OFF).
+
+## Non-functional reqs
+
+- Bilingual `en` / `fr` via Paraglide.
+- Core summary RPC timeout 800 ms (degrades to `200 { status: "unavailable" }`), tabs 1,500 ms, `linkAccount` 12,000 ms (1 idempotent retry).
+- Phase 1A Steam Cron caps at ≤ 40 accounts/min (≤ 57,600/day vs Steam's 100k/day limit).
+- Phase 1B `RateLimitCoordinator` SQLite DO counts in memory with ~1 s SQLite checkpoints, conservative cold-start gap recovery, 50-slot end-of-slot expiry, and 2 Queues (`interactive`, `background`).
+- Riot mandatory disclaimer on every Riot surface; Art. 14 privacy notice naming Valve & Riot; per-link consent (no global consent bump); full DPIA + legal review covering minors before ever enabling `official-public`.
+
+## Testing & verification
+
+Mirrors MyTuums `TESTING_STRATEGY.md` (`pnpm verify:fast`, `pnpm verify`, `pnpm verify:ci`, `pnpm db:test:setup`), GitHub-hosted runners initially, loopback mock provider server on `:3019` so local/CI tests never touch live Steam/Riot APIs.
+
+## Decisions log
+
+- **2026-12-24 — Separate repository (`MyTuums-Gaming`) in the same Cloudflare account via Service Binding (owner approved)** — decouples provider/stats deploy cadence from Core while keeping zero-hop internal RPC — *rejected:* monorepo inside `MyTuums`.
+- **2026-12-24 — Public stats at `stats.mytuums.com`, `stats-web` as the sole public Worker with Hono JSX SSR placed at `aws:eu-central-1` (owner approved)** — keeps DB URL and provider keys off the public Worker and co-locates RPC calls with PlanetScale Frankfurt — *rejected:* React SSR/TanStack Start, placing only `gaming-api`.
+- **2026-12-24 — Split Phase 1 into 1A (Steam live + static `stats.mytuums.com` + Riot application) and 1B (Riot LoL/TFT after Prod Key + RSO approval) (owner approved)** — decouples Steam delivery from Riot's multi-month review queue — *rejected:* blocking Steam behind Riot or running Queues/DO/Workflows/partitions before Riot exists.
+- **2026-12-24 — $5/month PlanetScale Postgres topology: dedicated single-node PS-5 prod + isolated `mytuums_gaming` DB on Core's preview branch `5cvdpl88im3b` (owner approved)** — full production compute/restore isolation at $5/mo with $0 preview — *rejected:* $20/mo HA+preview, shared production cluster, Neon Free, Cloudflare D1.
+- **2026-12-24 — Reject already-linked gaming accounts with `409 ALREADY_LINKED` instead of transferring (owner approved)** — avoids silently detaching another user's link; relinking own account stays idempotent — *rejected:* fresh-proof-wins automatic transfer.
+- **2026-12-24 — Default new gaming links to `visibility = 'only_me'` and `show_library = false` (owner approved)** — explicit opt-in sharing — *rejected:* public by default.
+- **2026-12-24 — `linkId` is the sole cross-repo identifier (approved)** — zero `mytuums_user_id` in Gaming, zero provider/account IDs in Core, removes `purgeMyTuumsUser`, closes late-link races via `ended_link` + `pg_advisory_xact_lock` — *rejected:* storing userId/accountId across both DBs.
+- **2026-12-24 — Uniform `404` (never `410`) for unknown/un-opted-in/paused/opted-out profiles; HMAC-only `suppression` + 90-day R2 journal; revisioned `caches.default` keyed by `(release, locale, page, accountId, rev, privacyEpoch)` (approved)** — prevents opt-out existence leaks, eliminates raw PUUID retention, and avoids Cloudflare Free-tier tag-purge limits — *rejected:* `410 Gone`, blanked raw-PUUID rows, `s-maxage` on personal profiles.
+- **2026-12-24 — Strictly `opted-in` Phase 1B Riot (null unlinked co-players, zero raw blobs, 13-month retention, partition-ready unpartitioned match tables, no profile-icon challenge, per-link consent, pause on Core ban/deletion grace) (owner approved)** — minimizes GDPR/Riot compliance risk and Phase 1 complexity — *rejected:* storing strangers before DPIA, raw payload archives, profile-icon fallback, global consent bump.
+- **2026-12-24 — Phase 1B `RateLimitCoordinator` DO counts in memory with ~1 s SQLite checkpoints and 2 Queues (approved)** — avoids ~$600/mo DO row-write amplification while staying exact — *rejected:* per-request SQLite writes, 4-queue sprawl.
+
+## Open questions
+
+Items to verify empirically before Phase 1A/1B hosted cutover:
+1. PlanetScale Frankfurt PS-5 pricing, exact PgBouncer pool limits (`max_connections`), PgBouncer port `6432` routing to custom DB name `mytuums_gaming` on preview branch `5cvdpl88im3b`, and live Core preview app role before revoking `CONNECT ON DATABASE postgres FROM PUBLIC`.
+2. Cloudflare zone WAF rate-limiting rule allowance on `mytuums.com`.
+3. Live Steam OpenID `signed` parameter list, live Steam `GetOwnedGames` private/hidden-playtime shapes, and Riot's live policy boilerplate on submission day.
+4. Owner-provisioned Steam Web API key and dedicated Twitch/IGDB app pair.
