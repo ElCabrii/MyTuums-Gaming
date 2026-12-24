@@ -239,7 +239,7 @@ const manifests = find("{package.json,e2e/package.json,{apps,packages}/*/package
 const repository: Repository = { exists, read, scripts: new Map(manifests) };
 
 // CLAUDE.md is a link to AGENTS.md, so its mistakes would be listed twice.
-const docs = find("{**,.github/**}/*.md").filter(
+const docs = find("{**,.github/**,.agents/skills}/*.md").filter(
   (path) => !lstatSync(join(root, path)).isSymbolicLink(),
 );
 const problems = docs.flatMap((doc) => problemsIn(doc, repository));

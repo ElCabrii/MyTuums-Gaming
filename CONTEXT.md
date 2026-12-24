@@ -105,4 +105,6 @@ nothing ([context](.github/CONTEXT.md)).
 | `packages/db/drizzle-pg/`                     | `pnpm db:generate`   |
 | `apps/stats-web/src/paraglide/` (git-ignored) | `pnpm build`         |
 
-`tools/oxlint/anti-slop` is copied from MyTuums. Update it there first.
+`tools/oxlint/anti-slop` is copied from MyTuums. Update it there first. `.agents/skills` holds
+guides to Postgres, Vitest and Hono, copied from public repositories
+([which ones, and where this repository differs](.agents/skills/SOURCES.md)).

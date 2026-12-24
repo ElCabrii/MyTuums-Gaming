@@ -10,4 +10,6 @@ apps/stats-web/project.inlang/cache/
 packages/db/drizzle-pg/
 # Vendored from MyTuums; keeps its own tab-based style
 tools/oxlint/anti-slop/
+# Vendored skills, kept as published. SOURCES.md beside them is ours
+.agents/skills/*/
 pnpm-lock.yaml
