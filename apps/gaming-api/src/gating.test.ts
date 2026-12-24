@@ -1,0 +1,132 @@
+import { createServer, type Server } from "node:net";
+import type { GamingInternalProps } from "@mytuums-gaming/contract";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import type { GamingEnv } from "./config.js";
+import { runCron } from "./cron.js";
+import { createInternalService } from "./internal-service.js";
+import { createPublicService } from "./public-service.js";
+
+/** Stands in for the database and every provider, and must hear nothing. */
+let server: Server;
+let connections = 0;
+let env: GamingEnv;
+beforeAll(async () => {
+  server = createServer((socket) => {
+    connections += 1;
+    socket.destroy();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!(address instanceof Object)) throw new Error("No port.");
+  const host = `127.0.0.1:${address.port}`;
+  env = {
+    ENVIRONMENT: "test",
+    MAINTENANCE_MODE: "off",
+    INGEST_MODE: "on",
+    DATABASE_URL: `postgres://user:hunter@${host}/gating_test`,
+    STEAM_WEB_API_KEY: "key",
+    IGDB_CLIENT_ID: "id",
+    IGDB_CLIENT_SECRET: "secret",
+    STEAM_API_BASE_URL: `http://${host}`,
+    IGDB_API_BASE_URL: `http://${host}`,
+    IGDB_TOKEN_URL: `http://${host}/token`,
+  };
+});
+afterAll(() => server.close());
+
+const call = () => ({
+  requestId: crypto.randomUUID(),
+  deadline: new Date(Date.now() + 10_000).toISOString(),
+});
+const linkId = "a".repeat(16);
+const app: GamingInternalProps = { caller: "core-app", environment: "test" };
+const preferences = { linkId, linkRevision: 2, publicProfile: false, syncLibrary: true };
+const proof = {
+  kind: "steam_openid",
+  params: {},
+  expectedReturnTo: "https://mytuums.com/link",
+} as const;
+
+test("maintenance refuses every write before the database or Steam is reached", async () => {
+  const service = createInternalService({ ...env, MAINTENANCE_MODE: "writes-blocked" }, app);
+  const answers = [
+    await service.linkAccount(call(), {
+      provider: "steam",
+      linkId,
+      existingUserLinkIds: [],
+      proof,
+    }),
+    await service.unlinkAccount(call(), { linkId }),
+    await service.updateLinkPreferences(call(), { ...preferences, paused: false }),
+    await service.requestRefresh(call(), { linkId }),
+  ];
+  for (const answer of answers) {
+    expect(answer).toMatchObject({ ok: false, error: { code: "MAINTENANCE" } });
+  }
+  expect(connections).toBe(0);
+});
+
+test.each<[string, Partial<GamingEnv>]>([
+  ["ingestion is paused", { INGEST_MODE: "paused" }],
+  ["writes are blocked", { MAINTENANCE_MODE: "writes-blocked" }],
+])("the Cron reaches nothing while %s", async (_name, change) => {
+  await runCron({ ...env, ...change });
+  expect(connections).toBe(0);
+});
+
+test("a caller from another environment, or without the right, is refused", async () => {
+  const wrongEnvironment = createInternalService(env, { ...app, environment: "production" });
+  expect(await wrongEnvironment.unlinkAccount(call(), { linkId })).toMatchObject({
+    error: { code: "UNAVAILABLE" },
+  });
+  expect(await createInternalService(env, app).reconcileLinks(call(), { limit: 10 })).toMatchObject(
+    { error: { code: "INVALID_ARGUMENT" } },
+  );
+  // What a binding without props, or with another service's, would send.
+  for (const props of ["{}", '{"caller":"stats-web","environment":"test"}']) {
+    // SAFETY: deliberately wrong props; the service must check them itself.
+    const service = createInternalService(env, JSON.parse(props) as GamingInternalProps);
+    expect(await service.unlinkAccount(call(), { linkId })).toMatchObject({ ok: false });
+  }
+  expect(connections).toBe(0);
+});
+
+test("invalid arguments are refused", async () => {
+  const service = createInternalService(env, app);
+  const refused = { ok: false, error: { code: "INVALID_ARGUMENT" } };
+  expect(await service.unlinkAccount(call(), { linkId: "short" })).toMatchObject(refused);
+  expect(
+    await service.unlinkAccount({ requestId: "no-uuid", deadline: "" }, { linkId }),
+  ).toMatchObject(refused);
+  expect(connections).toBe(0);
+});
+
+test("beginLink sends Steam the exact return address and its origin as the realm", async () => {
+  const input = {
+    state: "s".repeat(32),
+    nonce: "n".repeat(32),
+    codeChallenge: "c".repeat(43),
+    returnTo: "https://mytuums.com/settings/link?state=abc",
+  };
+  const service = createInternalService(env, app);
+  const answer = await service.beginLink(call(), { ...input, provider: "steam" });
+  if (!answer.ok) throw new Error(answer.error.code);
+  const url = new URL(answer.data.authorizeUrl);
+  expect(url.origin + url.pathname).toBe("https://steamcommunity.com/openid/login");
+  expect(url.searchParams.get("openid.return_to")).toBe(input.returnTo);
+  expect(url.searchParams.get("openid.realm")).toBe("https://mytuums.com");
+  expect(await service.beginLink(call(), { ...input, provider: "riot" })).toMatchObject({
+    error: { code: "PROVIDER_DISABLED" },
+  });
+});
+
+test("a dead database throws without details, and health reports UNAVAILABLE", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(createInternalService(env, app).unlinkAccount(call(), { linkId })).rejects.toThrow(
+    /^gaming-api failed to answer unlinkAccount\.$/,
+  );
+  const stats = createPublicService(env, { caller: "stats-web", environment: "test" });
+  expect(await stats.health(call())).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+  expect(JSON.stringify(log.mock.calls)).not.toContain("hunter");
+  log.mockRestore();
+});

@@ -10,6 +10,29 @@
   "workers_dev": false,
   "preview_urls": false,
   "upload_source_maps": true,
+  "triggers": { "crons": ["* * * * *"] },
+  "r2_buckets": [
+    {
+      "binding": "PUBLIC_BUCKET",
+      "bucket_name": "mytuums-gaming-local-public",
+      "jurisdiction": "eu",
+      "remote": false,
+    },
+  ],
+  "vars": {
+    "ENVIRONMENT": "development",
+    "MAINTENANCE_MODE": "off",
+    "INGEST_MODE": "on",
+    // The mock of `pnpm --filter @mytuums-gaming/providers mock`: nothing local reaches a live
+    // provider. Hosted environments refuse these four.
+    "STEAM_API_BASE_URL": "http://127.0.0.1:3019",
+    "STEAM_OPENID_ENDPOINT": "http://127.0.0.1:3019/openid/login",
+    "IGDB_API_BASE_URL": "http://127.0.0.1:3019",
+    "IGDB_TOKEN_URL": "http://127.0.0.1:3019/oauth2/token",
+  },
+  "secrets": {
+    "required": ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"],
+  },
   "observability": {
     "enabled": true,
     "redact_query_string": true,

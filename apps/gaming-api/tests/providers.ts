@@ -1,0 +1,61 @@
+import { createServer } from "node:http";
+import { startMockProviderServer } from "@mytuums-gaming/providers/mock-server";
+
+/** The provider mock behind a proxy that notes every request and can act during one. */
+export async function startProviders() {
+  const mock = await startMockProviderServer({ port: 0 });
+  const requests: string[] = [];
+  const during = new Map<string, () => Promise<void>>();
+
+  const server = createServer((request, response) => {
+    void (async () => {
+      const path = request.url ?? "/";
+      const name =
+        path
+          .split("?")[0]
+          ?.split("/")
+          .filter((part) => !/^v?\d*$/.test(part))
+          .at(-1) ?? "";
+      requests.push(name);
+      request.setEncoding("utf8");
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      await during.get(name)?.();
+      const headers = new Headers();
+      for (const header of ["authorization", "client-id", "content-type"]) {
+        const value = request.headers[header];
+        if (value !== undefined) headers.set(header, String(value));
+      }
+      const answer = await fetch(mock.origin + path, {
+        method: request.method,
+        headers,
+        body: request.method === "POST" ? body : undefined,
+        redirect: "manual",
+      });
+      response
+        .writeHead(answer.status, Object.fromEntries(answer.headers))
+        .end(await answer.text());
+    })().catch(() => response.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!(address instanceof Object)) throw new Error("The proxy has no port.");
+  const origin = `http://127.0.0.1:${address.port}`;
+  return {
+    /** The last word of each path called, such as "GetOwnedGames", "login" or "token". */
+    requests,
+    /** Runs while the provider is being asked, before it answers. */
+    during,
+    env: {
+      STEAM_API_BASE_URL: origin,
+      STEAM_OPENID_ENDPOINT: `${origin}/openid/login`,
+      IGDB_API_BASE_URL: origin,
+      IGDB_TOKEN_URL: `${origin}/oauth2/token`,
+    },
+    async close() {
+      server.closeAllConnections();
+      server.close();
+      await mock.close();
+    },
+  };
+}

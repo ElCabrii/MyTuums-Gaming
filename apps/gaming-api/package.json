@@ -6,8 +6,9 @@
   "scripts": {
     "build": "wrangler deploy --dry-run --outdir .wrangler/dist",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test:unit": "vitest run --passWithNoTests"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tests/tsconfig.json",
+    "test:unit": "vitest run --exclude \"**/*.int.test.ts\"",
+    "test:integration": "vitest run .int.test.ts"
   },
   "dependencies": {
     "@mytuums-gaming/contract": "workspace:*",

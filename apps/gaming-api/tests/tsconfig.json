@@ -1,0 +1,8 @@
+{
+  // The database helpers need Node's types, which clash with those of Workers.
+  "extends": "@mytuums-gaming/tsconfig/node.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["."]
+}
