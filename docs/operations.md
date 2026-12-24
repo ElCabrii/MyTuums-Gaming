@@ -72,6 +72,14 @@ revoke connect on database mytuums_gaming from public;
 In production, also replace each `<record: ...>` in `packages/db/pg-environments.json`, with
 the roles written without `.<branch>`. Until then every production database URL is refused.
 
+The privacy policy promises that backups are gone within 90 days (`privacy_keep_backup` in
+`apps/stats-web/messages/en.json`). In production, check it now and whenever a backup or a
+schedule is added:
+
+- [ ] On the **Backups** page of `mytuums-gaming`, nothing is kept for more than 90 days, and no
+      backup has **Prevent backup deletion** on. PlanetScale's
+      [own backups](https://planetscale.com/docs/postgres/backups) last two days.
+
 ### 2. The time limits of PgBouncer
 
 Both are off by default. Without them, a Worker that is stopped halfway through a

@@ -54,8 +54,8 @@ No test reaches a live provider. The loopback mock stands in for Steam and IGDB:
 3. An unlink beats a late link.
 4. Unknown, private, paused and opted-out profiles answer the same `404`.
 5. No ID, display name, provider URL or secret reaches a log.
-6. A private Steam library is hidden at once, and hidden playtime never overwrites
-   known playtime.
+6. The first sync that reads a Steam library as private hides it, and hidden playtime
+   never overwrites known playtime.
 7. A database URL for another service, branch or environment is refused.
 8. The contract that MyTuums vendored is the one this repository serves.
 
