@@ -105,7 +105,8 @@ export const platformAccount = pgTable(
     tagLine: text("tag_line"),
     searchKey: text("search_key"),
     linkId: text("link_id").notNull().unique(),
-    linkRevision: integer("link_revision").notNull().default(1),
+    /** 0 until MyTuums sends the first preferences, which are revision 1. */
+    linkRevision: integer("link_revision").notNull().default(0),
     linkedAt: ts("linked_at").notNull(),
     publicProfile: boolean("public_profile").notNull().default(false),
     syncLibrary: boolean("sync_library").notNull().default(true),
@@ -123,7 +124,7 @@ export const platformAccount = pgTable(
       .on(t.provider, t.searchKey)
       .where(sql`${t.searchKey} is not null`),
     check("platform_account_provider", sql`${t.provider} in ('steam', 'riot')`),
-    check("platform_account_revisions", sql`${t.linkRevision} >= 1 and ${t.rev} >= 1`),
+    check("platform_account_revisions", sql`${t.linkRevision} >= 0 and ${t.rev} >= 1`),
   ],
 );
 

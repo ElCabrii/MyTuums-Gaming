@@ -26,6 +26,8 @@ export async function applyAppGrants(
   await client.query("begin");
   try {
     await client.query(`revoke all on database ${database} from ${role}`);
+    // Postgres lets every login create temporary tables unless PUBLIC loses the right.
+    await client.query(`revoke temporary on database ${database} from public`);
     for (const name of rows[0]?.has_ledger ? ["public", "drizzle"] : ["public"]) {
       await client.query(`revoke all on schema ${name} from ${role}`);
       await client.query(`revoke all on all tables in schema ${name} from ${role}`);

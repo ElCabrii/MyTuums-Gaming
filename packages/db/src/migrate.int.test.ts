@@ -30,7 +30,7 @@ test("an empty database is migrated once, however many runs start together", asy
         (select datlocale from pg_database where datname = current_database()) as locale`);
     return rows[0];
   }, database.migratorUrl);
-  expect(found).toEqual({ tables: 8, applied: 1, locale: "C.UTF-8" });
+  expect(found).toEqual({ tables: 8, applied: 2, locale: "C.UTF-8" });
   await check(database.appUrl);
 });
 
@@ -71,6 +71,7 @@ test("the app login can use the tables and nothing more", async () => {
   const { appUrl } = await newDatabase();
   for (const statement of [
     "create table extra (id int)",
+    "create temporary table extra (id int)",
     "alter table game_title add column extra int",
     "truncate game_title",
     "insert into environment_identity (environment) values ('preview')",
@@ -99,6 +100,7 @@ test("a login that can do more than the app needs is refused", async () => {
 
   const { appRole, appUrl } = database;
   const migratorRole = new URL(database.migratorUrl).username;
+  const databaseName = new URL(database.migratorUrl).pathname.slice(1);
   for (const [extra, undo] of [
     [`grant pg_read_all_data to ${appRole}`, `revoke pg_read_all_data from ${appRole}`],
     [`grant pg_write_all_data to ${appRole}`, `revoke pg_write_all_data from ${appRole}`],
@@ -106,6 +108,11 @@ test("a login that can do more than the app needs is refused", async () => {
     [
       `grant create on schema public to ${appRole}`,
       `revoke create on schema public from ${appRole}`,
+    ],
+    // What every login has in a new database.
+    [
+      `grant temporary on database ${databaseName} to public`,
+      `revoke temporary on database ${databaseName} from public`,
     ],
     [`alter role ${appRole} createrole`, `alter role ${appRole} nocreaterole`],
     [

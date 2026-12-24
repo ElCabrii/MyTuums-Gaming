@@ -15,19 +15,20 @@ export async function assertEnvironmentIdentity(
   environment: Environment,
 ): Promise<void> {
   const row = await readIdentity(db);
-  if (row?.can_do_more !== false) {
-    throw new EnvironmentMismatchError(
-      "role_privileges",
-      "The database login can change the schema or read beyond its grants.",
-    );
-  }
-  if (row.identity?.service !== "gaming") {
+  if (row?.identity?.service !== "gaming") {
     throw new EnvironmentMismatchError("service", "This is not a MyTuums-Gaming database.");
   }
   if (row.identity.environment !== environment) {
     throw new EnvironmentMismatchError(
       "environment",
       `This is not the ${environment} MyTuums-Gaming database.`,
+    );
+  }
+  // Last: in another service's database, whose it is says more than what the login may do.
+  if (row.can_do_more !== false) {
+    throw new EnvironmentMismatchError(
+      "role_privileges",
+      "The database login can change the schema or read beyond its grants.",
     );
   }
 }
@@ -48,7 +49,7 @@ async function readIdentity(db: Pick<Database, "execute">) {
         (select to_jsonb(e) from public.environment_identity e where e.id) as identity,
         (
           r.rolsuper or r.rolcreaterole or r.rolcreatedb
-          or has_database_privilege(current_database(), 'CREATE')
+          or has_database_privilege(current_database(), 'CREATE, TEMP')
           or has_table_privilege(
             'public.environment_identity', 'INSERT, UPDATE, DELETE, TRUNCATE'
           )

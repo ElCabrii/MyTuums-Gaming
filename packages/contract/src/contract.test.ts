@@ -6,7 +6,8 @@ import { hashContract } from "../scripts/contract-hash.js";
 import { CONTRACT_VERSION, callSchema, gamingInternalContract } from "./index.js";
 
 const LINK_ID = "aB3-dE5fG7hI9jK_";
-const { linkAccount, getSteamLibrary, getUserGamingSummary } = gamingInternalContract;
+const { linkAccount, updateLinkPreferences, getSteamLibrary, getUserGamingSummary } =
+  gamingInternalContract;
 
 const steamProof = {
   kind: "steam_openid",
@@ -69,6 +70,13 @@ describe("linkAccount", () => {
       linkAccount.result.parse({ ok: true, data: { ...linked, supersededLinkId: LINK_ID } }),
     ).toEqual({ ok: true, data: linked });
   });
+});
+
+it("bounds a link revision to what the database can store", () => {
+  const input = { linkId: LINK_ID, publicProfile: false, syncLibrary: true, paused: false };
+  const accepts = (linkRevision: number) =>
+    updateLinkPreferences.input.safeParse({ ...input, linkRevision }).success;
+  expect([0, 1, 2 ** 31 - 1, 2 ** 31].map(accepts)).toEqual([false, true, true, false]);
 });
 
 it("accepts common errors everywhere and a method's own errors only there", () => {

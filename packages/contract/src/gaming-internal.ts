@@ -19,7 +19,8 @@ import {
 
 const linkIds = z.array(opaqueIdSchema).min(1).max(10);
 const pageLimit = z.int().min(1).max(100);
-const revision = z.int().min(1);
+/** Gaming stores it as a Postgres `integer`, and a new link starts at 0. */
+const revision = z.int32().min(1);
 const token = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/);
 /** PKCE's alphabet and bounds (RFC 7636). */
 const codeVerifier = z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/);
