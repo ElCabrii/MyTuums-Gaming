@@ -49,9 +49,9 @@ writes, so build first.
 | `check:pages` | opens every page of the running server in a browser, in about a minute               |
 
 `check:pages` needs `agent-browser`. Run it after a visual change. In both languages, both
-themes and five widths, it looks for sideways scrolling, text wider than its box, a header
-on two rows, targets under 24 px, console errors, failed or foreign requests, cookies and
-axe violations.
+themes and seven widths, it looks for sideways scrolling, text wider than its box, a word
+cut in two, a header on two rows, targets under 24 px, console errors, failed or foreign
+requests, cookies and axe violations.
 
 The steps for Riot's domain check, `RIOT_VERIFY_TOKEN`, are in
 [docs/operations.md](../../docs/operations.md#prove-the-domain-to-riot).

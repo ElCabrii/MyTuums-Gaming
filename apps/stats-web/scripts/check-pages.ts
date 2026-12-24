@@ -19,8 +19,11 @@ const { values: options } = parseArgs({
 });
 const { origin } = new URL(options.origin);
 
-/** The narrowest phone, then every width where the layout changes, where it breaks first. */
-const WIDTHS = [320, 640, 768, 1024, 1280];
+/**
+ * The narrowest phone, the usual Android one, then every width where the layout changes,
+ * where it breaks first.
+ */
+const WIDTHS = [320, 360, 384, 640, 768, 1024, 1280];
 const MIN_TARGET_PX = 24;
 const PAGES = [
   ...Object.values(PATHS).map((path) => ({ path, status: 200 })),
@@ -81,6 +84,15 @@ async function inspect({ isLight, minTarget }: { isLight: boolean; minTarget: nu
   for (const element of document.body.querySelectorAll(":not(.sr-only)"))
     if (element.clientWidth && element.scrollWidth > element.clientWidth + 1)
       problems.push(`${name(element)} is wider than its box`);
+  // `wrap-break-word` cuts a word that does not fit, and then nothing is wider than its box.
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const word = document.createRange();
+  for (let node = texts.nextNode(); node; node = texts.nextNode())
+    for (const { 0: letters, index } of (node.nodeValue ?? "").matchAll(/[\p{L}\p{N}]+/gu)) {
+      word.setStart(node, index);
+      word.setEnd(node, index + letters.length);
+      if (word.getClientRects().length > 1) problems.push(`"${letters}" is cut in two`);
+    }
 
   const row = [...(document.querySelector("header > div")?.children ?? [])]
     .filter((element) => element.checkVisibility())

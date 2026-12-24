@@ -1,5 +1,5 @@
 import { readdir } from "node:fs/promises";
-import { connect, createServer } from "node:net";
+import { connect, createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { gamingInternalContract, type GamingInternalService } from "@mytuums-gaming/contract";
 import { createTestDatabase, type TestDatabase } from "@mytuums-gaming/db/testing";
@@ -17,12 +17,14 @@ import { createTestHarness, unstable_readConfig } from "wrangler";
 // loopback mock stands in for Steam and IGDB.
 
 const API = "mytuums-gaming-build-api";
+const STUCK_API = "mytuums-gaming-stuck-api";
 const STATS = "mytuums-gaming-build-stats";
 const PREVIEW_STATS = "mytuums-gaming-preview-stats";
 /** Plain HTTP, because that is what the harness hands to the first Worker. */
 const ORIGIN = "http://stats.example.test";
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 const statsConfig = unstable_readConfig({ config: path("../apps/stats-web/wrangler.jsonc") });
+const apiConfig = unstable_readConfig({ config: path("../apps/gaming-api/wrangler.jsonc") });
 
 /** The built stats-web, bound to gaming-api with the props of `environment`. */
 const statsWeb = (name: string, environment: string) => ({
@@ -42,13 +44,9 @@ const statsWeb = (name: string, environment: string) => ({
   },
 });
 
-/** PgBouncer behind a port that only these Workers use, so a test can take it away. */
-async function startDatabaseLine(target: URL) {
-  const server = createServer((client) => {
-    const upstream = connect(Number(target.port), target.hostname);
-    client.on("error", () => upstream.destroy()).pipe(upstream);
-    upstream.on("error", () => client.destroy()).pipe(client);
-  });
+/** The database of `target` behind a port that only these Workers use. `answer` serves it. */
+async function startDatabaseLine(target: URL, answer: (client: Socket) => void) {
+  const server = createServer(answer);
   const listen = (port: number) =>
     new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   await listen(0);
@@ -61,6 +59,7 @@ async function startDatabaseLine(target: URL) {
 
 let database: TestDatabase;
 let line: Awaited<ReturnType<typeof startDatabaseLine>>;
+let stuckLine: typeof line;
 let providers: MockProviderServer;
 let harness: ReturnType<typeof createTestHarness>;
 beforeAll(async () => {
@@ -68,10 +67,20 @@ beforeAll(async () => {
     createTestDatabase(),
     startMockProviderServer({ port: 0 }),
   ]);
-  line = await startDatabaseLine(new URL(database.pooledUrl));
-  const binding = (name: string, caller: string) => ({
+  const pooled = new URL(database.pooledUrl);
+  // A test can take PgBouncer away.
+  line = await startDatabaseLine(pooled, (client) => {
+    const upstream = connect(Number(pooled.port), pooled.hostname);
+    client.on("error", () => upstream.destroy()).pipe(upstream);
+    upstream.on("error", () => client.destroy()).pipe(client);
+  });
+  // Agrees to TLS and then says nothing, so a connection never opens.
+  stuckLine = await startDatabaseLine(pooled, (client) => {
+    client.on("error", () => {}).once("data", () => client.write("S"));
+  });
+  const binding = (name: string, caller: string, service = API) => ({
     binding: name,
-    service: API,
+    service,
     entrypoint: "GamingInternalService",
     props: { caller, environment: "test" },
   });
@@ -99,10 +108,29 @@ beforeAll(async () => {
       },
       {
         config: {
+          name: STUCK_API,
+          main: path("../apps/gaming-api/.wrangler/dist/index.js"),
+          no_bundle: true,
+          compatibility_date: apiConfig.compatibility_date,
+          compatibility_flags: apiConfig.compatibility_flags,
+          vars: {
+            ...apiConfig.vars,
+            ENVIRONMENT: "test",
+            DATABASE_URL: `${stuckLine.url}?sslmode=require`,
+            STEAM_WEB_API_KEY: "mock-key",
+          },
+        },
+      },
+      {
+        config: {
           name: "caller",
           main: path("caller.ts"),
           compatibility_date: statsConfig.compatibility_date,
-          services: [binding("APP", "core-app"), binding("STATS_AS_CORE", "stats-web")],
+          services: [
+            binding("APP", "core-app"),
+            binding("STUCK_APP", "core-app", STUCK_API),
+            binding("STATS_AS_CORE", "stats-web"),
+          ],
         },
       },
     ],
@@ -112,6 +140,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await harness.close();
   line.cut();
+  stuckLine.cut();
   await providers.close();
   await database.drop();
 });
@@ -126,10 +155,11 @@ async function rpc<Method extends keyof typeof gamingInternalContract>(
   binding: string,
   method: Method,
   input: Parameters<GamingInternalService[Method]>[1],
+  deadlineInMs = 10_000,
 ) {
   const call = {
     requestId: crypto.randomUUID(),
-    deadline: new Date(Date.now() + 10_000).toISOString(),
+    deadline: new Date(Date.now() + deadlineInMs).toISOString(),
   };
   const response = await harness.getWorker("caller").fetch("/", {
     method: "POST",
@@ -220,4 +250,15 @@ test("the binding's props decide who may call, and HTTP answers 404", async () =
     refused,
   );
   expect((await askWorker(API, "/")).status).toBe(404);
+});
+
+test("a call ends at its deadline while the database leaves a TLS handshake unanswered", async () => {
+  const started = Date.now();
+  const linkIds = ["worker-link-0001"];
+  const answer = await rpc("STUCK_APP", "getUserGamingSummary", { linkIds }, 500);
+  const took = Date.now() - started;
+  expect(answer).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+  // A wrong setting would answer the same, but at once.
+  expect(took).toBeGreaterThanOrEqual(500);
+  expect(took).toBeLessThan(3_000);
 });

@@ -243,14 +243,14 @@ function updateLinkPreferences(context: RpcContext, input: Input<"updateLinkPref
     const { nextSyncAt, lastSuccessAt, failures, sourceState, platformAccountId } = accountSync;
     const isSynced = syncLibrary && !paused;
     // Out of the Cron's queue, or back in it a day after the last success and not at once,
-    // so nobody skips the wait by pausing and resuming. After a failed or a private reading
-    // that success is old or missing, so the day starts now. `private_since` stays as it is:
-    // neither may extend the seven days.
+    // so nobody skips the wait by pausing and resuming. After a reading that failed, was
+    // private or found nobody, that success is old or missing, so the day starts now.
+    // `private_since` stays as it is: neither may extend the seven days.
     await tx
       .update(accountSync)
       .set({
         nextSyncAt: isSynced
-          ? sql`case when ${failures} > 0 or ${sourceState} = 'private'
+          ? sql`case when ${failures} > 0 or ${sourceState} in ('private', 'not_found')
               then now() + interval '1 day'
               else coalesce(${lastSuccessAt} + interval '1 day', now()) end`
           : null,

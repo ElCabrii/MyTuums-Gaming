@@ -21,7 +21,7 @@ export function MatchRow({ match, locale }: { match: MatchCardDto; locale: Local
 
   return (
     <li
-      class={`bg-card grid grid-cols-[4.5rem_1fr_auto] items-center gap-x-3 gap-y-1 rounded-sm border-l-4 px-4 py-3 max-[22rem]:grid-cols-[3.5rem_1fr_auto] max-[22rem]:gap-x-2 max-[22rem]:px-3 max-[22rem]:text-sm md:grid-cols-[4.5rem_1fr_9rem_8rem_8rem] ${isGood ? "border-l-win" : "border-l-loss"}`}
+      class={`bg-card grid grid-cols-[4.5rem_1fr_auto] items-center gap-x-3 gap-y-1 rounded-sm border-l-4 px-4 py-3 max-[24rem]:grid-cols-[3.5rem_1fr_auto] max-[24rem]:gap-x-2 max-[24rem]:px-3 max-[24rem]:text-sm md:grid-cols-[4.5rem_1fr_9rem_8rem_8rem] ${isGood ? "border-l-win" : "border-l-loss"}`}
     >
       <p class="font-semibold">{outcome}</p>
       <p class={`min-w-0 font-semibold wrap-break-word ${stats ? "" : "max-md:col-span-2"}`}>

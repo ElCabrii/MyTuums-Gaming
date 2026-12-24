@@ -725,21 +725,28 @@ describe("the library", () => {
   );
 
   test.each([
-    ["failed", MOCK_STEAM_IDS.serverError, { failures: 1, sourceState: "unknown" }],
-    ["was private", MOCK_STEAM_IDS.privateLibrary, { failures: 0, sourceState: "private" }],
+    ["library", "failed", MOCK_STEAM_IDS.serverError, { failures: 1, sourceState: "unknown" }],
+    [
+      "library",
+      "was private",
+      MOCK_STEAM_IDS.privateLibrary,
+      { failures: 0, sourceState: "private" },
+    ],
+    // The mock has no such account, so its answer lists nobody.
+    ["profile", "found nobody", "76561190000000099", { failures: 0, sourceState: "not_found" }],
   ])(
-    "waits a day after a resume when its last sync %s, however old its last success",
-    async (_name, steamId, state) => {
-      const update = preferences(await linked(steamId));
+    "waits a day after a resume when its last %s sync %s, however old its last success",
+    async (scope, _name, steamId, state) => {
+      const update = preferences(await linked(MOCK_STEAM_IDS.publicLibrary));
+      await steamNowAnswersLike(steamId);
       await runCron(env);
-      const [sync] = await inDb((db) =>
-        db.select().from(accountSync).where(eq(accountSync.scope, "library")),
-      );
+      const ofScope = eq(accountSync.scope, scope);
+      const [sync] = await inDb((db) => db.select().from(accountSync).where(ofScope));
       expect(sync).toMatchObject({ ...state, lastSuccessAt: null });
 
       const day = 24 * 60 * 60_000;
       for (const [index, lastSuccessAt] of [null, new Date(0)].entries()) {
-        await changeSync({ lastSuccessAt });
+        await inDb((db) => db.update(accountSync).set({ lastSuccessAt }).where(ofScope));
         await update(2 * index + 1, true, true);
         expect(await nextSyncs()).toEqual([null, null]);
         const resumedAt = Date.now();

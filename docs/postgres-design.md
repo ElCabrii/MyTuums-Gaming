@@ -84,8 +84,8 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
 - **It is null while an account is paused or its sync is off**, which keeps the row out of the
   index and out of the queue.
 - **Resuming sets it to a day after the last success**, or to now if there was none. When the
-  last sync failed or found the library private, it is a day from now. Nobody gets an earlier
-  sync by pausing and resuming.
+  last sync failed, found the account private or did not find it, it is a day from now. Nobody
+  gets an earlier sync by pausing and resuming.
 - **Neither touches `private_since`**, so neither moves the seven days after which a private
   library is deleted.
 

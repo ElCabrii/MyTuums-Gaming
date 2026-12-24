@@ -32,11 +32,13 @@ test("messages written while corked leave as one write, then their callbacks run
   expect(writes).toEqual(["PBDES", "Q"]);
 });
 
-test("node-postgres gives up in time on a Worker's socket that never opens", async () => {
+test.each([
+  ["has no cork", { cork: undefined, uncork: undefined }],
+  // As a later pg-cloudflare may. A `Duplex` brings its own.
+  ["can cork", {}],
+])("node-postgres gives up in time on a socket that never opens and %s", async (_name, corks) => {
   // Like pg-cloudflare's while TCP or TLS gets no answer: `destroy` ends in no "close".
-  const socket = Object.assign(new Duplex(), {
-    cork: undefined,
-    uncork: undefined,
+  const socket = Object.assign(new Duplex(), corks, {
     connect() {},
     setNoDelay() {},
     destroy() {
