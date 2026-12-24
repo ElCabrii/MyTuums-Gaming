@@ -1,22 +1,46 @@
 # MyTuums-Gaming
 
-The gaming companion to [MyTuums](https://mytuums.com): linked Steam and Riot
-accounts, libraries, ranks and match history, plus the public stats site at
-`stats.mytuums.com`.
+The gaming companion to [MyTuums](https://mytuums.com): linked gaming accounts and
+their libraries, plus the public stats site at `stats.mytuums.com`.
 
-The repository holds its foundation so far: tooling, the shared RPC contract and
-the logging rules. The Workers, the database and the provider clients are
-placeholders. [TRD.md](TRD.md) describes what is being built and why. Agents start
-at [AGENTS.md](AGENTS.md).
+Phase 1A is implemented: Steam linking and library sync, matching with IGDB, and the
+bilingual stats site with sample pages. Nothing is deployed yet. Riot accounts, ranks
+and match history are Phase 1B. [TRD.md](TRD.md) describes what is being built and
+why. Agents start at [AGENTS.md](AGENTS.md).
 
 ## Setup
 
-You need Node 24 (`.nvmrc`) and pnpm 12.
+You need Node 24 (`.nvmrc`), pnpm 12 and Docker.
 
 ```bash
 pnpm install
-pnpm verify:ci
+pnpm verify
 ```
+
+## Run it locally
+
+Create `apps/gaming-api/.dev.vars`, which git ignores. The mock accepts any key:
+
+```bash
+DATABASE_URL=postgres://gaming_app:gaming_local_only@127.0.0.1:55444/mytuums_gaming_development
+STEAM_WEB_API_KEY=mock
+IGDB_CLIENT_ID=mock
+IGDB_CLIENT_SECRET=mock
+```
+
+Then, with one terminal for each of the last three:
+
+```bash
+pnpm dev:db:reset                                   # deletes the development data
+pnpm --filter @mytuums-gaming/providers mock        # Steam and IGDB, on 3019
+pnpm --filter @mytuums-gaming/gaming-api exec wrangler dev
+pnpm --filter @mytuums-gaming/stats-web dev         # http://localhost:3011
+```
+
+`http://localhost:3011/health` answers `ok` once `stats-web` reaches `gaming-api` and
+`gaming-api` reaches Postgres. To start the database again and keep its data, run
+`docker compose -f packages/db/compose.dev.yml up -d --wait dev`. The other ports are in
+[CONTEXT.md](CONTEXT.md#local-ports).
 
 ## Commands
 
@@ -27,16 +51,33 @@ pnpm verify:ci
 | `pnpm format`                               | Prettier; checked separately from `pnpm lint`                                |
 | `pnpm test:unit`                            | unit tests                                                                   |
 | `pnpm verify:fast` · `verify:ci` · `verify` | narrowest to widest gate ([levels](TESTING_STRATEGY.md#verification-levels)) |
+| `pnpm db:test:setup`                        | starts the test Postgres (`55442`) and PgBouncer (`55443`)                   |
+| `pnpm test:integration`                     | the Postgres suites of `packages/db` and `apps/gaming-api`                   |
+| `pnpm db:generate`                          | writes a migration after a schema change                                     |
+| `pnpm dev:db:reset`                         | **deletes** the development data, then creates and migrates the database     |
+| `pnpm dev:db:down`                          | stops the development Postgres and keeps its data                            |
 | `pnpm contract:hash`                        | records the hash of `packages/contract/src` after a change                   |
 
-`pnpm db:generate`, `db:test:setup`, `dev:db:down` and `dev:db:reset` call scripts
-that arrive with `packages/db`; until then they fail.
+## Before the first deploy
+
+There is no deploy command yet. These need the owner:
+
+| What                                                                                                                                                                             | Where                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Create the production database cluster, and prepare the roles and database in both environments                                                                                  | [packages/db/CONTEXT.md](packages/db/CONTEXT.md#before-the-first-hosted-migration) |
+| Replace the production `<record: ...>` placeholders. Until then every production database URL is refused                                                                         | `packages/db/pg-environments.json`                                                 |
+| Create the Access application and service token for `preview-stats.mytuums.com`, then set `ACCESS_AUDIENCE`. While it is empty, preview answers `500` to every request           | `apps/stats-web/wrangler.preview.jsonc`                                            |
+| Create the EU R2 buckets `mytuums-gaming-preview-public` and `mytuums-gaming-production-public`                                                                                  | Cloudflare                                                                         |
+| Set the secrets `DATABASE_URL`, `STEAM_WEB_API_KEY`, `IGDB_CLIENT_ID` and `IGDB_CLIENT_SECRET`. The IGDB pair comes from a Twitch application separate from the one MyTuums uses | the `gaming-api` Worker of each environment                                        |
+
+`stats-web` takes no secret. Deploy `gaming-api` first: `stats-web` binds to it.
 
 ## Documentation
 
-| Document                                   | Answers                                     |
-| ------------------------------------------ | ------------------------------------------- |
-| [TRD.md](TRD.md)                           | what are we building, and what was decided? |
-| [CONTEXT.md](CONTEXT.md)                   | where does this change go?                  |
-| [AGENTS.md](AGENTS.md)                     | how should an agent work here?              |
-| [TESTING_STRATEGY.md](TESTING_STRATEGY.md) | does this need a test, and at which layer?  |
+| Document                                         | Answers                                     |
+| ------------------------------------------------ | ------------------------------------------- |
+| [TRD.md](TRD.md)                                 | what are we building, and what was decided? |
+| [CONTEXT.md](CONTEXT.md)                         | where does this change go?                  |
+| [packages/db/CONTEXT.md](packages/db/CONTEXT.md) | how do the database and its guards work?    |
+| [AGENTS.md](AGENTS.md)                           | how should an agent work here?              |
+| [TESTING_STRATEGY.md](TESTING_STRATEGY.md)       | does this need a test, and at which layer?  |

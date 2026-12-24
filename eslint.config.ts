@@ -11,7 +11,7 @@ export default tseslint.config(
       "**/.turbo/**",
       "**/.wrangler/**",
       "apps/stats-web/src/paraglide/**",
-      "packages/db/drizzle/**",
+      "packages/db/drizzle-pg/**",
     ],
   },
   js.configs.recommended,

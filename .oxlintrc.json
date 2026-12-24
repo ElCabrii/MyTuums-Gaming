@@ -8,7 +8,7 @@
     "**/.turbo/**",
     "**/.wrangler/**",
     "apps/stats-web/src/paraglide/**",
-    "packages/db/drizzle/**"
+    "packages/db/drizzle-pg/**"
   ],
   "jsPlugins": [{ "name": "anti-slop", "specifier": "./tools/oxlint/anti-slop/index.ts" }],
   "rules": {

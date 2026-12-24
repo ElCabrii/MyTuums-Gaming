@@ -12,8 +12,10 @@ coverage. The rules are those of MyTuums.
 | `pnpm verify:ci`   | `verify:fast` plus the migration metadata check               | Node   |
 | `pnpm verify`      | `verify:ci` plus the Postgres suites. Run it before finishing | Docker |
 
-Until `packages/db` lands, `pnpm verify` stops at `db:test:setup`, which does not
-exist yet. Use `pnpm verify:ci`.
+`pnpm verify` starts the test databases itself. To run the Postgres suites alone, run
+`pnpm db:test:setup` once, then `pnpm test:integration`, which covers `packages/db`
+and `apps/gaming-api`. They use Postgres on `55442` and PgBouncer on `55443`; each
+test file creates and drops its own `*_test` database.
 
 ## Layers
 
@@ -22,10 +24,14 @@ Use the cheapest layer that can catch the failure.
 1. **Unit** (`*.test.ts`): rules, parsers, codecs and schemas. No database, no network.
 2. **Integration** (`*.int.test.ts`): real Postgres 18, and PgBouncer where pooling
    is the point. Migrations, grants, transactions, races.
-3. **Artifact**: the built Worker. Status codes, headers, CSP and refusals.
+3. **Artifact**: what the build produced. `apps/gaming-api/tests/worker.int.test.ts`
+   calls the built Worker over RPC inside workerd. The `stats-web` tests run its
+   handler over the built assets: status codes, headers, CSP and refusals.
 
-No test reaches a live provider. The loopback mock on `:3019` stands in for
-Steam, Riot and IGDB.
+Tests also read the `wrangler*.jsonc` files: names, bindings, props and logging.
+
+No test reaches a live provider. The loopback mock stands in for Steam and IGDB: on
+`:3019` for local development, on a free port in tests.
 
 ## Critical behaviors
 

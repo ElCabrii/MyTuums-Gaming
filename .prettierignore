@@ -7,7 +7,7 @@ apps/stats-web/project.inlang/.meta.json
 apps/stats-web/project.inlang/README.md
 apps/stats-web/project.inlang/cache/
 # drizzle-kit owns its snapshots; formatting them would churn every db:generate
-packages/db/drizzle/
+packages/db/drizzle-pg/
 # Vendored from MyTuums; keeps its own tab-based style
 tools/oxlint/anti-slop/
 pnpm-lock.yaml

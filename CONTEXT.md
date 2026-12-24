@@ -4,29 +4,39 @@ MyTuums-Gaming links gaming accounts to MyTuums and serves `stats.mytuums.com`.
 pnpm 12 + Turborepo on Node 24, strict TypeScript, Cloudflare Workers and
 PlanetScale Postgres. The design and its reasons are in [TRD.md](TRD.md).
 
-| Workspace                | Package                         | Owns                                                                | State       |
-| ------------------------ | ------------------------------- | ------------------------------------------------------------------- | ----------- |
-| `apps/gaming-api`        | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, proof verification   | placeholder |
-| `apps/stats-web`         | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                         | placeholder |
-| `packages/db`            | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, deploy CLI                      | placeholder |
-| `packages/providers`     | `@mytuums-gaming/providers`     | Steam, Riot and IGDB clients, fixtures, the loopback mock           | placeholder |
-| `packages/contract`      | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec | done        |
-| `packages/observability` | `@mytuums-gaming/observability` | what may be logged                                                  | done        |
-| `packages/tsconfig`      | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                      | done        |
+| Workspace                | Package                         | Owns                                                                                        |
+| ------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------- |
+| `apps/gaming-api`        | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, proof verification                           |
+| `apps/stats-web`         | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                                                 |
+| `packages/db`            | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards ([context](packages/db/CONTEXT.md)) |
+| `packages/providers`     | `@mytuums-gaming/providers`     | Steam and IGDB clients, the loopback mock                                                   |
+| `packages/contract`      | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec                         |
+| `packages/observability` | `@mytuums-gaming/observability` | what may be logged                                                                          |
+| `packages/tsconfig`      | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                                              |
 
-`apps/gaming-ingest` arrives with Phase 1B.
+Phase 1A is implemented and not deployed. Phase 1B adds `apps/gaming-ingest` and the
+Riot client. A deploy CLI and CI workflows do not exist yet.
 
 ## Where a change goes
 
-| Change                                  | Go to                                                                              |
-| --------------------------------------- | ---------------------------------------------------------------------------------- |
-| An RPC method, its input or its errors  | `packages/contract/src/gaming-internal.ts` or `stats-public.ts`                    |
-| A value that crosses the binding        | `packages/contract/src/dto.ts`                                                     |
-| Which profiles are public or indexed    | `packages/contract/src/publication.ts`                                             |
-| Profile URLs, regions, the `/fr` prefix | `packages/contract/src/url.ts`                                                     |
-| A new logged event or field             | `packages/observability/src/events.ts`; a new field needs its own check there      |
-| A new readable route in logs            | the word lists in `packages/observability/src/route.ts`; until then it logs as `*` |
-| Lint, TypeScript, shared versions       | root configs, `packages/tsconfig`, the catalog in `pnpm-workspace.yaml`            |
+| Change                                    | Go to                                                                              |
+| ----------------------------------------- | ---------------------------------------------------------------------------------- |
+| An RPC method, its input or its errors    | `packages/contract/src/gaming-internal.ts` or `stats-public.ts`                    |
+| A value that crosses the binding          | `packages/contract/src/dto.ts`                                                     |
+| Which profiles are public or indexed      | `packages/contract/src/publication.ts`                                             |
+| Profile URLs, regions, the `/fr` prefix   | `packages/contract/src/url.ts`                                                     |
+| What an RPC method does                   | `apps/gaming-api/src/internal-service.ts` or `public-service.ts`                   |
+| Who may call, and what each call logs     | `apps/gaming-api/src/rpc.ts`                                                       |
+| Steam sync, IGDB matching, cleanup        | `apps/gaming-api/src/cron.ts`                                                      |
+| A table, an index or a constraint         | `packages/db/src/schema/gaming.ts`, then `pnpm db:generate`                        |
+| A provider call or its parsing            | `packages/providers/src`, and the same answer in `mock-server.ts`                  |
+| A public page                             | `apps/stats-web/src/pages`, with its path in `src/site.ts`                         |
+| Text on a public page                     | `apps/stats-web/messages/en.json` and `fr.json`                                    |
+| Host, Access check, security headers      | `apps/stats-web/src/handler.ts` and `access.ts`                                    |
+| A Worker variable, binding or secret name | all three `wrangler*.jsonc` of that app                                            |
+| A new logged event or field               | `packages/observability/src/events.ts`; a new field needs its own check there      |
+| A new readable route in logs              | the word lists in `packages/observability/src/route.ts`; until then it logs as `*` |
+| Lint, TypeScript, shared versions         | root configs, `packages/tsconfig`, the catalog in `pnpm-workspace.yaml`            |
 
 ## Cross-cutting invariants
 
@@ -40,16 +50,33 @@ PlanetScale Postgres. The design and its reasons are in [TRD.md](TRD.md).
   opted-out profiles must look identical from outside: the same `404`.
 - **`stats-web` holds no database URL and no provider key.** ESLint refuses its
   import of `db`, `providers` or `gaming-api`.
+- **The two Workers must name each other exactly.** `stats-web` binds
+  `mytuums-gaming-<environment>-api`, entrypoint `StatsPublicService`, with props
+  `{ caller: "stats-web", environment }`; `gaming-api` refuses any other caller or
+  environment. Tests in both apps pin these names.
+- **Placement belongs on `stats-web`.** Cloudflare ignores it on an RPC callee.
 - **Logged fields are a closed list.** No field exists for a link ID, SteamID,
   PUUID, display name or URL, and every value is checked again at run time.
 - **TypeScript 7 and 6 are both intentional.** `@typescript/native` is the `tsc`
   every typecheck runs; `typescript` resolves to the TypeScript 6 API that
   typescript-eslint still loads.
 
+## Local ports
+
+| Port    | What listens                     |
+| ------- | -------------------------------- |
+| `55444` | development Postgres             |
+| `55442` | test Postgres, in memory         |
+| `55443` | PgBouncer over the test Postgres |
+| `3011`  | `stats-web`                      |
+| `3019`  | the provider mock                |
+
 ## Generated files
 
-| File                                   | Produced by          |
-| -------------------------------------- | -------------------- |
-| `packages/contract/contract-hash.json` | `pnpm contract:hash` |
+| File                                          | Produced by          |
+| --------------------------------------------- | -------------------- |
+| `packages/contract/contract-hash.json`        | `pnpm contract:hash` |
+| `packages/db/drizzle-pg/`                     | `pnpm db:generate`   |
+| `apps/stats-web/src/paraglide/` (git-ignored) | `pnpm build`         |
 
 `tools/oxlint/anti-slop` is copied from MyTuums. Update it there first.
