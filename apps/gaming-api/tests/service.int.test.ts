@@ -441,9 +441,11 @@ describe("the library", () => {
     await changeSync({ privateSince: new Date(Date.now() - 6 * day) });
     await syncNow(1);
     expect(await inDb((db) => db.$count(gameOwnership))).toBe(2);
-    await changeSync({ privateSince: new Date(Date.now() - 8 * day) });
+    // Before the eighth day only a reading can delete it.
+    await changeSync({ privateSince: new Date(Date.now() - 7.5 * day) });
     await syncNow(1);
     expect(await inDb((db) => db.$count(gameOwnership))).toBe(0);
+    expect(await inDb((db) => db.$count(accountSync, sql`private_since is not null`))).toBe(0);
 
     // Public again: listed in full, and a new private period starts from zero.
     await steamNowAnswersLike(MOCK_STEAM_IDS.publicLibrary);
@@ -452,7 +454,7 @@ describe("the library", () => {
     expect(await inDb((db) => db.$count(accountSync, sql`private_since is not null`))).toBe(0);
   });
 
-  describe("last read as private, of an account nobody reads any more", () => {
+  describe("last read as private, without a new reading", () => {
     const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60_000);
     const privateSince = async () => {
       const [sync] = await inDb((db) =>
@@ -476,7 +478,7 @@ describe("the library", () => {
         await changeSync({ privateSince: daysAgo(6) });
         await syncNow();
         expect(await inDb((db) => db.$count(gameOwnership))).toBe(2);
-        await changeSync({ privateSince: daysAgo(8) });
+        await changeSync({ privateSince: daysAgo(7.5) });
         await syncNow();
         expect(providers.requests).toEqual([]);
         expect(await inDb((db) => db.$count(gameOwnership))).toBe(0);
@@ -494,41 +496,34 @@ describe("the library", () => {
           paused,
         });
 
-    test("counts its private days again once the account is read again", async () => {
+    test("keeps counting its private days when it is paused and resumed", async () => {
       const update = preferences(await privateLibrary());
-      await update(1, true, false);
-      const stale = daysAgo(8);
-      await changeSync({ privateSince: stale });
-      // Still not read, so still due for deletion.
-      await update(2, false, false);
-      expect(await privateSince()).toEqual(stale);
+      const since = daysAgo(6);
+      await changeSync({ privateSince: since });
+      await update(1, true, true);
+      expect(await privateSince()).toEqual(since);
+      await update(2, false, true);
+      expect(await privateSince()).toEqual(since);
+      await update(3, false, false);
+      await update(4, false, true);
+      expect(await privateSince()).toEqual(since);
 
-      await update(3, false, true);
-      const restarted = await privateSince();
-      expect(restarted?.getTime()).toBeGreaterThan(Date.now() - 60_000);
+      // Neither does a private reading start the count again.
       await syncNow();
       expect(providers.requests).toContain("GetOwnedGames");
       expect(await inDb((db) => db.$count(gameOwnership))).toBe(2);
-      expect(await privateSince()).toEqual(restarted);
+      expect(await privateSince()).toEqual(since);
     });
 
-    test("is still deleted when sync goes off, on and off again before a reading", async () => {
-      const update = preferences(await privateLibrary());
-      await update(1, false, false);
-      await update(2, false, true);
-      await update(3, false, false);
-      const since = await privateSince();
-      expect(since?.getTime()).toBeGreaterThan(Date.now() - 60_000);
-      await changeSync({ privateSince: daysAgo(8) });
+    test("is deleted a day later when Steam keeps failing for an active account", async () => {
+      await privateLibrary();
+      await steamNowAnswersLike(MOCK_STEAM_IDS.serverError);
+      await changeSync({ privateSince: daysAgo(7.5) });
+      await syncNow();
+      expect(await inDb((db) => db.$count(gameOwnership))).toBe(2);
+      await changeSync({ privateSince: daysAgo(8.1) });
       await syncNow();
       expect(await inDb((db) => db.$count(gameOwnership))).toBe(0);
-    });
-
-    test("a visible library that is read again has no private days to count", async () => {
-      const update = preferences(await linked(MOCK_STEAM_IDS.publicLibrary));
-      await runCron(env);
-      await update(1, false, false);
-      await update(2, false, true);
       expect(await privateSince()).toBeNull();
     });
 
@@ -538,7 +533,7 @@ describe("the library", () => {
       const paused = { ...env, INGEST_MODE: "paused" } as const;
       await runCron(paused);
       expect(await inDb((db) => db.$count(gameOwnership))).toBe(2);
-      await changeSync({ privateSince: daysAgo(8) });
+      await changeSync({ privateSince: daysAgo(7.5) });
       await runCron(paused);
       expect(await inDb((db) => db.$count(gameOwnership))).toBe(0);
     });

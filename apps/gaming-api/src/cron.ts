@@ -315,6 +315,7 @@ type Library = Awaited<ReturnType<typeof readLibrary>>;
 
 /** Hidden at once by its state, and deleted after seven days without interruption. */
 async function storePrivateLibrary(db: Database, claim: Claim): Promise<number> {
+  const isExpired = sql`${accountSync.privateSince} <= now() - interval '7 days'`;
   await finish(db, claim, async (tx) => {
     await tx.delete(gameOwnership).where(
       and(
@@ -323,13 +324,14 @@ async function storePrivateLibrary(db: Database, claim: Claim): Promise<number> 
           select from ${accountSync}
           where ${accountSync.platformAccountId} = ${claim.accountId}
             and ${accountSync.scope} = 'library'
-            and ${accountSync.privateSince} < now() - interval '7 days'
+            and ${isExpired}
         )`,
       ),
     );
     return succeeded({
       sourceState: "private",
-      privateSince: sql`coalesce(${accountSync.privateSince}, now())`,
+      // Cleared with the deletion above, like in `deleteUnreadPrivateLibraries`.
+      privateSince: sql`case when ${isExpired} then null else coalesce(${accountSync.privateSince}, now()) end`,
       // The next visible reading is a full one, and empty readings must follow each other.
       cursor: {},
     });
@@ -616,7 +618,8 @@ function deleteExpired({ config }: Run): Promise<void> {
 /**
  * A private library is deleted when a reading confirms its seventh day, but a paused
  * or opted-out account is never read again, so the last reading decides. While
- * ingestion is paused that is every account.
+ * ingestion is paused that is every account. The others get one more day for that
+ * reading, which comes daily; after it, Steam keeps failing and the last one decides too.
  */
 function deleteUnreadPrivateLibraries(db: Database, isNobodyRead: boolean): Promise<void> {
   return db.transaction(async (tx) => {
@@ -629,7 +632,11 @@ function deleteUnreadPrivateLibraries(db: Database, isNobodyRead: boolean): Prom
         and(
           isNobodyRead
             ? undefined
-            : or(eq(platformAccount.paused, true), eq(platformAccount.syncLibrary, false)),
+            : or(
+                eq(platformAccount.paused, true),
+                eq(platformAccount.syncLibrary, false),
+                lte(accountSync.privateSince, sql`now() - interval '8 days'`),
+              ),
           eq(accountSync.scope, "library"),
           eq(accountSync.sourceState, "private"),
           lte(accountSync.privateSince, sql`now() - interval '7 days'`),

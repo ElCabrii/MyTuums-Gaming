@@ -453,13 +453,12 @@ export function createInternalService(
               .select({
                 id: platformAccount.id,
                 appliedRevision: platformAccount.linkRevision,
-                wasRead: sql<boolean>`${platformAccount.syncLibrary} and not ${platformAccount.paused}`,
               })
               .from(platformAccount)
               .where(eq(platformAccount.linkId, linkId))
               .for("no key update");
             if (!account) return failure("NOT_FOUND");
-            const { id, appliedRevision, wasRead } = account;
+            const { id, appliedRevision } = account;
             if (appliedRevision >= linkRevision) return success({ appliedRevision });
             await tx
               .update(platformAccount)
@@ -471,18 +470,7 @@ export function createInternalService(
                 rev: sql`${platformAccount.rev} + ((${platformAccount.publicProfile}, ${platformAccount.syncLibrary}, ${platformAccount.paused}) is distinct from (${publicProfile}::boolean, ${syncLibrary}::boolean, ${paused}::boolean))::int`,
               })
               .where(eq(platformAccount.id, id));
-            // Nobody read the library meanwhile, so the seven private days start again. They
-            // start now, or an account turned off before its next sync would keep it for good.
-            if (!wasRead && syncLibrary && !paused) {
-              await tx
-                .update(accountSync)
-                .set({
-                  privateSince: sql`case when ${accountSync.sourceState} = 'private' then now() end`,
-                })
-                .where(
-                  and(eq(accountSync.platformAccountId, id), eq(accountSync.scope, "library")),
-                );
-            }
+            // `private_since` stays as it is: pausing and resuming must not extend the seven days.
             return success({ appliedRevision: linkRevision });
           }),
       ),

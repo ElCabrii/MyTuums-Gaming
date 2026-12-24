@@ -80,6 +80,9 @@ deploy. In order, a deploy:
 4. waits for `/live` and `/health` to answer `ok` in production. Access protects preview,
    so check `https://preview-stats.mytuums.com/health` yourself.
 
+With both flags, unreadable live modes are only a warning. A flag that ends a live freeze or
+pause prints a warning too.
+
 It does not check which branch you are on or whether CI passed.
 
 | Flag                                  | What it does                                                                   |

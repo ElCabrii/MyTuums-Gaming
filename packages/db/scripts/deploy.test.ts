@@ -139,6 +139,27 @@ describe("the live modes", () => {
     expect(changes).toEqual(deployed("off", "paused"));
   });
 
+  test("both flags still show the live modes, and warn about what they end", () => {
+    const flags = { ...PREVIEW, maintenance: "off", ingest: "on" } as const;
+    const modes = { maintenance: "off", ingest: "on" };
+    const warnings = () => printed.filter((line) => line.startsWith("WARNING: "));
+
+    const frozen = pretend({ versions: { v1: running("writes-blocked", "paused") } });
+    expect(resolveModes(flags, frozen.system)).toEqual(modes);
+    expect(printed).toContain(
+      "live on mytuums-gaming-preview-api: maintenance writes-blocked, ingest paused",
+    );
+    expect(warnings()).toEqual([
+      expect.stringContaining("--maintenance=off ends the freeze"),
+      expect.stringContaining("--ingest=on resumes it"),
+    ]);
+
+    printed.length = 0;
+    const neverDeployed = pretend({ status: new DeployError(NEVER_DEPLOYED) });
+    expect(resolveModes(flags, neverDeployed.system)).toEqual(modes);
+    expect(warnings()).toEqual([]);
+  });
+
   test("a freeze that starts during the migration still stops both Workers", async () => {
     const { world, system, changes } = pretend();
     system.migrate = () => {
@@ -187,8 +208,10 @@ describe("the live modes", () => {
     await expect(deploy(PREVIEW, system)).rejects.toThrow(/Cannot read the live modes/);
     await expect(deploy({ ...PREVIEW, maintenance: "off" }, system)).rejects.toThrow(/Pass both/);
     expect(changes).toEqual([]);
+    printed.length = 0;
     await deploy({ ...PREVIEW, maintenance: "off", ingest: "paused" }, system);
     expect(changes).toEqual(deployed("off", "paused"));
+    expect(printed.join("\n")).toContain("WARNING: Cannot read the live modes");
   });
 });
 

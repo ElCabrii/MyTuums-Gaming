@@ -152,27 +152,42 @@ export function readLiveModes(target: Target, system: Pick<System, "read">): Mod
   };
 }
 
-/** The flags win; without one the live mode stays, and frozen writes stop the deploy. */
+/**
+ * The flags win; without one the live mode stays, and frozen writes stop the deploy. The
+ * live modes are read and printed even when both flags are given, to show what they end.
+ */
 export function resolveModes(
   { target, maintenance, ingest }: DeployOptions,
   system: Pick<System, "read">,
 ): Modes {
-  if (maintenance && ingest) return { maintenance, ingest };
+  const worker = apiWorker(target);
   let live: Modes;
   try {
     live = readLiveModes(target, system);
   } catch (error) {
-    const detail = error instanceof DeployError ? error.message : "wrangler's answer has changed.";
+    const said = error instanceof DeployError ? error.message : "wrangler's answer has changed.";
+    const problem = `Cannot read the live modes of ${worker}, so writes may be frozen.`;
+    const detail = `Detail: ${said.slice(0, 500)}`;
+    if (maintenance && ingest) {
+      console.log(`WARNING: ${problem} The flags decide. ${detail}`);
+      return { maintenance, ingest };
+    }
     throw new DeployError(
-      `Cannot read the live modes of ${apiWorker(target)}, so writes may be frozen. Pass both ` +
-        `--maintenance and --ingest to deploy anyway. Detail: ${detail.slice(0, 500)}`,
+      `${problem} Pass both --maintenance and --ingest to deploy anyway. ${detail}`,
     );
   }
+  console.log(`live on ${worker}: maintenance ${live.maintenance}, ingest ${live.ingest}`);
   if (!maintenance && live.maintenance === "writes-blocked") {
     throw new DeployError(
-      `Writes are frozen on ${apiWorker(target)}. Pass --maintenance=writes-blocked to deploy and ` +
+      `Writes are frozen on ${worker}. Pass --maintenance=writes-blocked to deploy and ` +
         "keep the freeze, or --maintenance=off to end it on purpose.",
     );
+  }
+  if (live.maintenance === "writes-blocked" && maintenance === "off") {
+    console.log(`WARNING: writes are frozen on ${worker}, and --maintenance=off ends the freeze.`);
+  }
+  if (live.ingest === "paused" && ingest === "on") {
+    console.log(`WARNING: ingestion is paused on ${worker}, and --ingest=on resumes it.`);
   }
   return { maintenance: maintenance ?? live.maintenance, ingest: ingest ?? live.ingest };
 }

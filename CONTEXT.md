@@ -64,6 +64,8 @@ the Postgres suites, and deploys nothing.
 - **`MAINTENANCE_MODE=writes-blocked` stops every write, the Cron included.**
   `INGEST_MODE=paused` stops only the providers: expired nonces, ended links and private
   libraries are still deleted on time.
+- **While the Cron runs, no private library outlives its eighth day.** Only a public reading or the
+  deletion clears `private_since`; pausing, resuming or a failing Steam does not.
 - **`STEAM_LINKING_STATUS` tells the public what is true.** It stays `coming-soon` in
   production until MyTuums lets people link Steam.
 - **Placement belongs on `stats-web`.** Cloudflare ignores it on an RPC callee.
