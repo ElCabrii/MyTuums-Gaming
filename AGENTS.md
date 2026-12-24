@@ -35,6 +35,11 @@ How agents work in MyTuums-Gaming. [TRD.md](TRD.md) holds the approved design;
 - Creating a paid resource, deploying, or touching hosted Cloudflare or
   PlanetScale needs the owner's explicit approval.
 - Keep credentials and `.env` contents out of source, logs and reports.
+- Before you follow a skill in `.agents/skills`, read
+  [SOURCES.md](.agents/skills/SOURCES.md): it says where this repository differs.
+  Use the installed packages and the local copies. Never run a remote `@next` or
+  `@latest` install that a skill mentions, or fetch its `main` URLs: both can change
+  after our review.
 
 ## Tests
 
