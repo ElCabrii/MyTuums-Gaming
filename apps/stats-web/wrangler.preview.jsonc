@@ -1,0 +1,51 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "mytuums-gaming-preview-stats",
+  "account_id": "734f3b84571b1967e6940140a0b7d75f",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "upload_source_maps": true,
+  "routes": [{ "pattern": "preview-stats.mytuums.com", "custom_domain": true }],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "none",
+    "not_found_handling": "none",
+  },
+  // On the caller, because Cloudflare ignores placement on an RPC callee.
+  "placement": { "region": "aws:eu-central-1" },
+  "services": [
+    {
+      "binding": "GAMING_PUBLIC",
+      "service": "mytuums-gaming-preview-api",
+      "entrypoint": "StatsPublicService",
+      "props": { "caller": "stats-web", "environment": "preview" },
+    },
+  ],
+  "vars": {
+    "ENVIRONMENT": "preview",
+    "STATS_ORIGIN": "https://preview-stats.mytuums.com",
+    "ACCESS_MODE": "access",
+    "ACCESS_TEAM_DOMAIN": "https://mytuums.cloudflareaccess.com",
+    // The audience tag of the Access application for preview-stats.mytuums.com.
+    // While it is empty the Worker refuses every request.
+    "ACCESS_AUDIENCE": "",
+    "PUBLIC_PROFILE_SCOPE": "opted-in",
+  },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "issues": { "enabled": true },
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": false,
+      "persist": true,
+    },
+    "traces": { "enabled": false },
+  },
+}

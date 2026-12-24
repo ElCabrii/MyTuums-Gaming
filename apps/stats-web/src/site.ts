@@ -1,0 +1,25 @@
+import type { Environment, Locale } from "@mytuums-gaming/contract";
+
+export const SITE_NAME = "MyTuums Gaming Stats";
+export const MYTUUMS_ORIGIN = "https://mytuums.com";
+export const CONTACT_EMAIL = "contact@mytuums.com";
+export const LEGAL_UPDATED = "2026-12-24T00:00:00.000Z";
+
+/**
+ * Riot's required notice, word for word from developer.riotgames.com/policies/general
+ * (read 2026-12-24). It stays in English on French pages.
+ */
+export const RIOT_DISCLAIMER = `${SITE_NAME} isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.`;
+
+/** What every page needs to render itself. The locale comes from the URL alone. */
+export type PageContext = { locale: Locale; origin: string; environment: Environment };
+
+/** English paths; `localizePath` adds `/fr`. */
+export const PATHS = {
+  home: "/",
+  sampleLol: "/sample/lol/euw/elcabrii-euw",
+  sampleTft: "/sample/tft/euw/elcabrii-euw",
+  privacy: "/legal/privacy",
+  terms: "/legal/terms",
+  optOut: "/opt-out",
+} as const;

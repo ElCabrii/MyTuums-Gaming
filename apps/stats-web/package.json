@@ -4,10 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "wrangler deploy --dry-run --outdir .wrangler/dist",
+    "dev": "pnpm paraglide && vite build && wrangler dev --port 3011",
+    "paraglide": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide --strategy baseLocale",
+    "build": "pnpm paraglide && vite build && wrangler deploy --dry-run --outdir .wrangler/dist",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test:unit": "vitest run --passWithNoTests"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p client/tsconfig.json",
+    "test:unit": "vitest run"
   },
   "dependencies": {
     "@mytuums-gaming/contract": "workspace:*",

@@ -1,0 +1,91 @@
+@import "tailwindcss" source("../src");
+
+/* MyTuums' own font and palette, copied from its apps/branding. */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/inter-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+/* Set by client/theme.ts, so a control that needs it stays hidden without it. */
+@custom-variant js (&:is(.js *));
+@custom-variant light (&:is(.light *));
+
+@theme inline {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-link: var(--link);
+  --color-ring: var(--ring);
+  --color-win: var(--win);
+  --color-loss: var(--loss);
+  --color-notice: var(--notice);
+  --color-notice-foreground: var(--notice-foreground);
+  --color-tier-platinum: var(--tier-platinum);
+  --color-tier-emerald: var(--tier-emerald);
+  --color-tier-diamond: var(--tier-diamond);
+}
+
+:root {
+  color-scheme: dark;
+  --background: oklch(0.141 0.005 285.823);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.21 0.006 285.885);
+  --muted: oklch(0.274 0.006 286.033);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --border: oklch(1 0 0 / 12%);
+  --primary: oklch(0.525 0.223 3.958);
+  --primary-foreground: oklch(0.985 0 0);
+  --link: oklch(0.7 0.18 4);
+  --ring: oklch(0.7 0.18 4);
+  --win: oklch(0.67 0.13 235);
+  --loss: oklch(0.66 0.17 40);
+  --notice: oklch(0.86 0.14 88);
+  --notice-foreground: oklch(0.2 0.03 88);
+  --tier-platinum: oklch(0.74 0.09 195);
+  --tier-emerald: oklch(0.72 0.15 155);
+  --tier-diamond: oklch(0.72 0.12 275);
+}
+
+.light {
+  color-scheme: light;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.141 0.005 285.823);
+  --card: oklch(0.975 0.001 286.375);
+  --muted: oklch(0.94 0.002 286.375);
+  --muted-foreground: oklch(0.5 0.016 285.938);
+  --border: oklch(0.88 0.004 286.32);
+  --link: oklch(0.525 0.223 3.958);
+  --ring: oklch(0.525 0.223 3.958);
+  --win: oklch(0.55 0.13 240);
+  --loss: oklch(0.58 0.18 38);
+  --tier-platinum: oklch(0.55 0.09 195);
+  --tier-emerald: oklch(0.55 0.13 155);
+  --tier-diamond: oklch(0.52 0.16 275);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    @apply font-sans;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  :focus-visible {
+    @apply outline-ring outline-2 outline-offset-2;
+  }
+  button {
+    cursor: pointer;
+  }
+}
