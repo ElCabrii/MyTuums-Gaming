@@ -7,13 +7,18 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./mock-server": {
+      "types": "./src/mock-server.ts",
+      "default": "./src/mock-server.ts"
     }
   },
   "scripts": {
     "build": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test:unit": "vitest run --passWithNoTests"
+    "test:unit": "vitest run",
+    "mock": "tsx src/mock-server.ts"
   },
   "dependencies": {
     "@mytuums-gaming/observability": "workspace:*",
