@@ -1,0 +1,60 @@
+# `packages/db`
+
+The Postgres schema, its migrations and grants, and the only way a Worker opens a
+database. The design is in [TRD.md](../../TRD.md), "Data model".
+
+| File                          | Owns                                                                   |
+| ----------------------------- | ---------------------------------------------------------------------- |
+| `src/schema/gaming.ts`        | the tables                                                             |
+| `drizzle-pg/`                 | the committed migrations, written by `pnpm db:generate`                |
+| `pg-environments.json`        | the host, branch, database and roles of preview and production         |
+| `src/database-url.ts`         | which database URL each environment accepts                            |
+| `src/environment-identity.ts` | the check that a connected database and login are the right ones       |
+| `src/request-database.ts`     | `withDb`: one connection for one unit of work, timeouts, retries       |
+| `src/link-lock.ts`            | the lock that linking and unlinking share                              |
+| `src/grants.ts`               | what the app login may do                                              |
+| `src/migrate.ts`              | `migrateDatabase`: migrations, then the identity row, then grants      |
+| `src/testing/`                | a throwaway database with its own two logins                           |
+| `compose.dev.yml`             | local Postgres: `55444` dev, `55442` test, `55443` PgBouncer over test |
+
+## Invariants
+
+- **Never hold a connection across a provider call.** End `withDb`, call the
+  provider, then start another.
+- **A `db.transaction` callback may run three times**, after a deadlock or a
+  serialization failure. It must change nothing outside the database.
+- **`lockLink` comes first** in the transaction that links and in the one that
+  unlinks. The unlink writes `ended_link`; the link refuses an ID it finds there.
+- **Errors leave `withDb` as `DatabaseError`**, with a code and no SQL, value or
+  host. Inside the callback, read a code with `safeErrorDetails(error).dbCode`.
+- **The app login never owns anything.** Grants name each table, so a new table is
+  reachable only after `migrateDatabase` runs.
+- **Only a local database whose name ends in `_test` may be dropped by a test.**
+- Provider text goes through `stripNul` before it is written.
+
+## Commands
+
+| Command              | What it does                                                             |
+| -------------------- | ------------------------------------------------------------------------ |
+| `pnpm db:test:setup` | starts the test Postgres and PgBouncer and removes leftover databases    |
+| `pnpm dev:db:reset`  | **deletes** the development data, then creates and migrates the database |
+| `pnpm dev:db:down`   | stops the development Postgres and keeps its data                        |
+| `pnpm db:generate`   | writes a migration from a schema change; add `--name <what-changed>`     |
+
+## Before the first hosted migration
+
+No command here touches a hosted database yet; the deploy CLI will call
+`migrateDatabase`. The owner prepares each cluster once:
+
+1. Create the migration and app logins. The app login gets no inherited role, not
+   even `pg_read_all_data`: `assertEnvironmentIdentity` refuses it.
+2. Create the database, owned by the migration login. Its locale cannot be changed
+   later:
+
+   ```sql
+   create database mytuums_gaming owner <migration role>
+     locale_provider builtin builtin_locale 'C.UTF-8' template template0;
+   ```
+
+3. Production only: replace each `<record: ...>` in `pg-environments.json`. A role is
+   written without its `.<branch>` ending. Until then every production URL is refused.

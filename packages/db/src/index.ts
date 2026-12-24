@@ -1,2 +1,15 @@
-/** Placeholder until the Phase 1A schema lands. See TRD.md, "Data model". */
-export {};
+/**
+ * What a Worker uses. Migrations, grants and test helpers need Node and stay in
+ * `./migrate` and `./testing`.
+ */
+export {
+  EnvironmentMismatchError,
+  readDatabaseUrl,
+  type Environment,
+  type EnvironmentCheck,
+} from "./database-url.js";
+export { assertEnvironmentIdentity } from "./environment-identity.js";
+export { lockLink } from "./link-lock.js";
+export { DatabaseError, withDb, type Database } from "./request-database.js";
+export { newId, stripNul } from "./values.js";
+export * as schema from "./schema/index.js";

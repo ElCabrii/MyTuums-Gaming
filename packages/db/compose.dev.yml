@@ -1,0 +1,65 @@
+# Local Postgres 18 for development and tests, and PgBouncer in front of the test
+# server. Nothing here is production: images are pinned by digest, passwords are
+# fixed local-only values, and every port listens on 127.0.0.1 only.
+name: mytuums-gaming-dev
+services:
+  # Keeps its data between restarts. `pnpm dev:db:reset` empties and migrates it.
+  dev:
+    image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_USER: gaming
+      POSTGRES_PASSWORD: gaming_local_only
+      POSTGRES_DB: mytuums_gaming_development
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8"
+    ports:
+      - "127.0.0.1:55444:5432"
+    volumes:
+      - dev-data:/var/lib/postgresql
+    # Over TCP: the image's temporary first-run server answers only on the socket.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gaming -d mytuums_gaming_development"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+
+  # In memory: stopping it throws the data away. Tests create their own databases.
+  test:
+    image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_USER: gaming
+      POSTGRES_PASSWORD: gaming_local_only
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:55442:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gaming -d postgres"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+
+  # Any test database, any test login: it looks passwords up as DB_USER.
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+    environment:
+      DB_HOST: test
+      DB_USER: gaming
+      DB_PASSWORD: gaming_local_only
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      # Small, so that a test can show clients sharing server connections.
+      DEFAULT_POOL_SIZE: "2"
+    ports:
+      - "127.0.0.1:55443:5432"
+    depends_on:
+      test:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 5432"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+volumes:
+  dev-data:
+    name: mytuums-gaming-dev-data

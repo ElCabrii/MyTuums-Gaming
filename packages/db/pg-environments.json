@@ -1,0 +1,16 @@
+{
+  "preview": {
+    "host": "aws-eu-central-1-2.pg.psdb.cloud",
+    "branch": "5cvdpl88im3b",
+    "database": "mytuums_gaming",
+    "migratorRole": "gaming_migrator",
+    "appRole": "gaming_app"
+  },
+  "production": {
+    "host": "<record: host of the mytuums-gaming cluster>",
+    "branch": "<record: branch id, the part after the dot in a login>",
+    "database": "mytuums_gaming",
+    "migratorRole": "<record: role that owns the database, without the branch>",
+    "appRole": "<record: role the Worker uses, without the branch>"
+  }
+}

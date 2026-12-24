@@ -1,0 +1,132 @@
+import { afterAll, expect, test } from "vitest";
+import { assertEnvironmentIdentity } from "./environment-identity.js";
+import { migrateDatabase } from "./migrate.js";
+import { withDb } from "./request-database.js";
+import { asAdmin, createTestDatabase, type TestDatabase } from "./testing/index.js";
+
+const databases: TestDatabase[] = [];
+async function newDatabase(options?: { migrated: boolean }): Promise<TestDatabase> {
+  const database = await createTestDatabase(options);
+  databases.push(database);
+  return database;
+}
+afterAll(async () => {
+  for (const database of databases) await database.drop();
+});
+
+const migrate = (database: TestDatabase) =>
+  migrateDatabase(database.migratorUrl, "test", database.appRole);
+const check = (url: string, environment: "test" | "preview" = "test") =>
+  withDb(url, (db) => assertEnvironmentIdentity(db, environment));
+
+test("an empty database is migrated once, however many runs start together", async () => {
+  const database = await newDatabase({ migrated: false });
+  await Promise.all([migrate(database), migrate(database), migrate(database)]);
+  const found = await asAdmin(async (client) => {
+    const { rows } = await client.query<{ tables: number; applied: number; locale: string }>(`
+      select
+        (select count(*)::int from pg_tables where schemaname = 'public') as tables,
+        (select count(*)::int from drizzle.__drizzle_migrations) as applied,
+        (select datlocale from pg_database where datname = current_database()) as locale`);
+    return rows[0];
+  }, database.migratorUrl);
+  expect(found).toEqual({ tables: 8, applied: 1, locale: "C.UTF-8" });
+  await check(database.appUrl);
+});
+
+test("a database that belongs to MyTuums is neither migrated nor used", async () => {
+  const database = await newDatabase({ migrated: false });
+  // MyTuums's own table: the same name, without `service`.
+  await asAdmin(async (client) => {
+    await client.query(
+      "create table environment_identity (id boolean primary key, environment text)",
+    );
+    await client.query("insert into environment_identity values (true, 'test')");
+    await client.query(`grant select on environment_identity to ${database.appRole}`);
+  }, database.migratorUrl);
+  await expect(migrate(database)).rejects.toMatchObject({ check: "service" });
+  await expect(check(database.appUrl)).rejects.toMatchObject({ check: "service" });
+});
+
+test("a database of another environment is neither migrated nor used", async () => {
+  const database = await newDatabase();
+  await expect(check(database.appUrl, "preview")).rejects.toMatchObject({ check: "environment" });
+  await asAdmin(
+    (client) => client.query("update environment_identity set environment = 'preview'"),
+    database.migratorUrl,
+  );
+  await expect(migrate(database)).rejects.toMatchObject({ check: "environment" });
+  await expect(check(database.appUrl)).rejects.toMatchObject({ check: "environment" });
+});
+
+test("a database without an identity is refused", async () => {
+  const database = await newDatabase();
+  await asAdmin((client) => client.query("delete from environment_identity"), database.migratorUrl);
+  await expect(check(database.appUrl)).rejects.toMatchObject({ check: "service" });
+  await asAdmin((client) => client.query("drop table environment_identity"), database.migratorUrl);
+  await expect(check(database.appUrl)).rejects.toMatchObject({ check: "service" });
+});
+
+test("the app login can use the tables and nothing more", async () => {
+  const { appUrl } = await newDatabase();
+  for (const statement of [
+    "create table extra (id int)",
+    "alter table game_title add column extra int",
+    "truncate game_title",
+    "insert into environment_identity (environment) values ('preview')",
+    "update environment_identity set environment = 'preview'",
+    "delete from environment_identity",
+    "select * from drizzle.__drizzle_migrations",
+  ]) {
+    await expect(
+      withDb(appUrl, (db) => db.execute(statement)),
+      statement,
+    ).rejects.toMatchObject({ code: "42501" });
+  }
+  const { rows } = await withDb(appUrl, (db) =>
+    db.execute(`
+      select from pg_class
+      where relnamespace = 'public'::regnamespace and relkind = 'r'
+        and has_table_privilege(oid, 'SELECT') and has_table_privilege(oid, 'INSERT')
+        and has_table_privilege(oid, 'UPDATE') and has_table_privilege(oid, 'DELETE')`),
+  );
+  expect(rows).toHaveLength(7);
+});
+
+test("a login that can do more than the app needs is refused", async () => {
+  const database = await newDatabase();
+  await expect(check(database.migratorUrl)).rejects.toMatchObject({ check: "role_privileges" });
+
+  const { appRole, appUrl } = database;
+  const migratorRole = new URL(database.migratorUrl).username;
+  for (const [extra, undo] of [
+    [`grant pg_read_all_data to ${appRole}`, `revoke pg_read_all_data from ${appRole}`],
+    [`grant pg_write_all_data to ${appRole}`, `revoke pg_write_all_data from ${appRole}`],
+    [`grant ${migratorRole} to ${appRole}`, `revoke ${migratorRole} from ${appRole}`],
+    [
+      `grant create on schema public to ${appRole}`,
+      `revoke create on schema public from ${appRole}`,
+    ],
+    [`alter role ${appRole} createrole`, `alter role ${appRole} nocreaterole`],
+    [
+      `grant update on environment_identity to ${appRole}`,
+      `revoke update on environment_identity from ${appRole}`,
+    ],
+  ] as const) {
+    await asAdmin((client) => client.query(extra), database.migratorUrl);
+    await expect(check(appUrl), extra).rejects.toMatchObject({ check: "role_privileges" });
+    await asAdmin((client) => client.query(undo), database.migratorUrl);
+    await check(appUrl);
+  }
+});
+
+test("a later migration run takes back a grant the owner made by hand", async () => {
+  const database = await newDatabase();
+  await withDb(database.migratorUrl, async (db) => {
+    await db.execute(`grant insert on environment_identity to ${database.appRole}`);
+    await db.execute(`grant create on schema public to ${database.appRole}`);
+  });
+  await expect(check(database.appUrl)).rejects.toMatchObject({ check: "role_privileges" });
+  await migrate(database);
+  await check(database.appUrl);
+});
