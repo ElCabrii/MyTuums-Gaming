@@ -30,7 +30,7 @@ services:
       POSTGRES_PASSWORD: gaming_local_only
       POSTGRES_DB: postgres
     ports:
-      - "127.0.0.1:55442:5432"
+      - "127.0.0.1:${PG_TEST_PORT:-55442}:5432"
     tmpfs:
       - /var/lib/postgresql
     healthcheck:
@@ -51,7 +51,7 @@ services:
       # Small, so that a test can show clients sharing server connections.
       DEFAULT_POOL_SIZE: "2"
     ports:
-      - "127.0.0.1:55443:5432"
+      - "127.0.0.1:${PGBOUNCER_TEST_PORT:-55443}:5432"
     depends_on:
       test:
         condition: service_healthy

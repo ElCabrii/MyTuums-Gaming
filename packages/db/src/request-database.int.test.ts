@@ -72,8 +72,9 @@ test("a failed query reaches the caller without its SQL or its values", async ()
 });
 
 test("a failed connection reaches the caller without the host or the login", async () => {
-  const closedPort = database.appUrl.replace(":55442", ":1");
-  await expect(withDb(closedPort, () => Promise.resolve())).rejects.toMatchObject({
+  const closedPort = new URL(database.appUrl);
+  closedPort.port = "1";
+  await expect(withDb(closedPort.href, () => Promise.resolve())).rejects.toMatchObject({
     code: "ECONNREFUSED",
     message: "The database failed (ECONNREFUSED).",
   });

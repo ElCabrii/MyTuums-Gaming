@@ -2,45 +2,51 @@
 
 MyTuums-Gaming links gaming accounts to MyTuums and serves `stats.mytuums.com`.
 pnpm 12 + Turborepo on Node 24, strict TypeScript, Cloudflare Workers and
-PlanetScale Postgres. The design and its reasons are in [TRD.md](TRD.md).
+PlanetScale Postgres. The design and its reasons are in [TRD.md](TRD.md), and how the parts
+work together is in [docs/architecture.md](docs/architecture.md). Read the context of the
+workspace you change: it has the invariants.
 
-| Workspace                | Package                         | Owns                                                                                                        |
-| ------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `apps/gaming-api`        | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, proof verification                                           |
-| `apps/stats-web`         | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                                                                 |
-| `packages/db`            | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI ([context](packages/db/CONTEXT.md)) |
-| `packages/providers`     | `@mytuums-gaming/providers`     | Steam and IGDB clients, the loopback mock                                                                   |
-| `packages/contract`      | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec                                         |
-| `packages/observability` | `@mytuums-gaming/observability` | what may be logged                                                                                          |
-| `packages/tsconfig`      | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                                                              |
+| Workspace                                                               | Package                         | Owns                                                                    |
+| ----------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------- |
+| `apps/gaming-api` ([context](apps/gaming-api/CONTEXT.md))               | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, proof verification       |
+| `apps/stats-web` ([context](apps/stats-web/CONTEXT.md))                 | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                             |
+| `packages/db` ([context](packages/db/CONTEXT.md))                       | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI |
+| `packages/providers` ([context](packages/providers/CONTEXT.md))         | `@mytuums-gaming/providers`     | Steam and IGDB clients, the loopback mock                               |
+| `packages/contract` ([context](packages/contract/CONTEXT.md))           | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec     |
+| `packages/observability` ([context](packages/observability/CONTEXT.md)) | `@mytuums-gaming/observability` | what may be logged                                                      |
+| `packages/tsconfig`                                                     | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                          |
+| `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of both built Workers together                                 |
 
 Phase 1A is implemented and not deployed. Phase 1B adds `apps/gaming-ingest` and the
-Riot client. Only the owner deploys, with the deploy CLI
-([README](README.md#deploy)). CI (`.github/workflows/ci.yml`) runs `pnpm verify:ci` and
-the Postgres suites, and deploys nothing.
+Riot client. Only the owner deploys ([how](docs/operations.md#deploy)). CI runs the same
+checks as `pnpm verify` and deploys nothing ([context](.github/CONTEXT.md)).
 
 ## Where a change goes
 
-| Change                                    | Go to                                                                              |
-| ----------------------------------------- | ---------------------------------------------------------------------------------- |
-| An RPC method, its input or its errors    | `packages/contract/src/gaming-internal.ts` or `stats-public.ts`                    |
-| A value that crosses the binding          | `packages/contract/src/dto.ts`                                                     |
-| Which profiles are public or indexed      | `packages/contract/src/publication.ts`                                             |
-| Profile URLs, regions, the `/fr` prefix   | `packages/contract/src/url.ts`                                                     |
-| What an RPC method does                   | `apps/gaming-api/src/internal-service.ts` or `public-service.ts`                   |
-| Who may call, and what each call logs     | `apps/gaming-api/src/rpc.ts`                                                       |
-| Steam sync, IGDB matching, cleanup        | `apps/gaming-api/src/cron.ts`                                                      |
-| A table, an index or a constraint         | `packages/db/src/schema/gaming.ts`, then `pnpm db:generate`                        |
-| A provider call or its parsing            | `packages/providers/src`, and the same answer in `mock-server.ts`                  |
-| A public page                             | `apps/stats-web/src/pages`, with its path in `src/site.ts`                         |
-| Text on a public page                     | `apps/stats-web/messages/en.json` and `fr.json`                                    |
-| Host, Access check, security headers      | `apps/stats-web/src/handler.ts` and `access.ts`                                    |
-| A Worker variable, binding or secret name | all three `wrangler*.jsonc` of that app                                            |
-| A new logged event or field               | `packages/observability/src/events.ts`; a new field needs its own check there      |
-| A new readable route in logs              | the word lists in `packages/observability/src/route.ts`; until then it logs as `*` |
-| What a deploy checks, and its order       | `packages/db/scripts/deploy.ts`                                                    |
-| What CI runs                              | `.github/workflows/ci.yml`                                                         |
-| Lint, TypeScript, shared versions         | root configs, `packages/tsconfig`, the catalog in `pnpm-workspace.yaml`            |
+| Change                                    | Go to                                                                                                                                         |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| An RPC method, its input or its errors    | `packages/contract/src/gaming-internal.ts` or `stats-public.ts`                                                                               |
+| A value that crosses the binding          | `packages/contract/src/dto.ts`                                                                                                                |
+| Which profiles are public or indexed      | `packages/contract/src/publication.ts`                                                                                                        |
+| Profile URLs, regions, the `/fr` prefix   | `packages/contract/src/url.ts`                                                                                                                |
+| What an RPC method does                   | `apps/gaming-api/src/internal-service.ts` or `public-service.ts`                                                                              |
+| Who may call, and what each call logs     | `apps/gaming-api/src/rpc.ts`                                                                                                                  |
+| How a library is sorted                   | `librarySorts` in `apps/gaming-api/src/internal-service.ts`, with an index for it                                                             |
+| Steam sync, IGDB matching, cleanup        | `apps/gaming-api/src/cron.ts`                                                                                                                 |
+| A table, an index or a constraint         | `packages/db/src/schema/gaming.ts`, then `pnpm db:generate`                                                                                   |
+| A provider call or its parsing            | `packages/providers/src`, and the same answer in `mock-server.ts`                                                                             |
+| A public page                             | `apps/stats-web/src/pages`, its path in `apps/stats-web/src/site.ts` (`INDEXED_PATHS` too, if search engines may list it), then `check:pages` |
+| A public file, or a header of one         | `apps/stats-web/public`, its rule in `_headers` there, and its route in `apps/stats-web/src/app.tsx`                                          |
+| Text on a public page                     | `apps/stats-web/messages/en.json` and `fr.json`                                                                                               |
+| Host, Access check, security headers      | `apps/stats-web/src/handler.ts` and `access.ts`; the headers also in `apps/stats-web/public/_headers`                                         |
+| A Worker variable, binding or secret name | all three `wrangler*.jsonc` of that app, and the list in `docs/operations.md`                                                                 |
+| A new logged event or field               | `packages/observability/src/events.ts`; a new field needs its own check there                                                                 |
+| A new readable route in logs              | the word lists in `packages/observability/src/route.ts`; until then it logs as `*`                                                            |
+| What a deploy checks, and its order       | `packages/db/scripts/deploy.ts`                                                                                                               |
+| What CI runs                              | `.github/workflows/ci.yml`                                                                                                                    |
+| Lint, TypeScript, shared versions         | root configs, `packages/tsconfig`, the catalog in `pnpm-workspace.yaml`                                                                       |
+| How large a Worker may be                 | `scripts/check-bundles.ts`                                                                                                                    |
+| What the documentation must hold          | `scripts/check-docs.ts`                                                                                                                       |
 
 ## Cross-cutting invariants
 
@@ -54,13 +60,18 @@ the Postgres suites, and deploys nothing.
   opted-out profiles must look identical from outside: the same `404`.
 - **`stats-web` holds no database URL and no provider key.** ESLint refuses its
   import of `db`, `providers` or `gaming-api`.
+- **Import Zod as `import * as z from "zod"`.** `import { z }` puts all of Zod in the Worker.
+  ESLint refuses it, and it refuses test helpers in a Worker's source.
 - **The two Workers must name each other exactly.** `stats-web` binds
   `mytuums-gaming-<environment>-api`, entrypoint `StatsPublicService`, with props
   `{ caller: "stats-web", environment }`; `gaming-api` refuses any other caller or
   environment. Tests in both apps pin these names.
 - **Never run a raw `wrangler deploy` of `gaming-api`.** It writes the configured
   `MAINTENANCE_MODE=off` and `INGEST_MODE=on` over the live values, which ends a freeze.
-  The deploy CLI keeps the live ones and stops while writes are frozen.
+  The deploy CLI keeps the live ones and stops while writes are frozen. `wrangler rollback`
+  brings back those of the older version ([how to roll back](docs/operations.md#roll-back)).
+- **A migration leaves the version before it working.** It runs before the Workers are
+  replaced, and a rollback does not undo it.
 - **`MAINTENANCE_MODE=writes-blocked` stops every write, the Cron included.**
   `INGEST_MODE=paused` stops only the providers: expired nonces, ended links and private
   libraries are still deleted on time.

@@ -1,0 +1,23 @@
+{
+  "name": "@mytuums-gaming/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:e2e": "vitest run"
+  },
+  "devDependencies": {
+    "@mytuums-gaming/contract": "workspace:*",
+    "@mytuums-gaming/db": "workspace:*",
+    "@mytuums-gaming/gaming-api": "workspace:*",
+    "@mytuums-gaming/providers": "workspace:*",
+    "@mytuums-gaming/stats-web": "workspace:*",
+    "@mytuums-gaming/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  }
+}

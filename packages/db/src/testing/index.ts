@@ -3,9 +3,9 @@ import pg from "pg";
 import { assertDisposableDatabase } from "../database-url.js";
 import { migrateDatabase } from "../migrate.js";
 
-/** The fixed local logins of compose.dev.yml. */
-const ADMIN = "postgres://gaming:gaming_local_only@127.0.0.1:55442/postgres";
-const POOLED_HOST = "127.0.0.1:55443";
+/** The fixed local logins of compose.dev.yml, which reads the same two ports. */
+const ADMIN = `postgres://gaming:gaming_local_only@127.0.0.1:${process.env.PG_TEST_PORT || "55442"}/postgres`;
+const POOLED_HOST = `127.0.0.1:${process.env.PGBOUNCER_TEST_PORT || "55443"}`;
 const PASSWORD = "gaming_local_only";
 const PREFIX = "gaming_test_";
 

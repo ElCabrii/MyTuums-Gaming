@@ -1,0 +1,99 @@
+# Security
+
+What protects the service, and where each check lives. To report a problem, see
+[SECURITY.md](../SECURITY.md).
+
+## Trust boundaries
+
+| Who sends it                        | What is checked                                                        | Where                                                                        |
+| ----------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| a visitor of the public site        | the address, the method and, in preview, Access                        | `apps/stats-web/src/handler.ts`                                              |
+| another Worker, over its binding    | who it is, its environment, the method it may use, and its input       | `apps/gaming-api/src/rpc.ts`                                                 |
+| Steam, through the person's browser | the sign-in proof, below                                               | `packages/providers/src/steam-openid.ts`                                     |
+| Steam or IGDB, answering a request  | time, size, no redirect, and the shape of the answer                   | `packages/providers/src/http.ts`                                             |
+| the database URL and what it opens  | host, port, branch, login, TLS, name, and whose database it says it is | `packages/db/src/database-url.ts`, `packages/db/src/environment-identity.ts` |
+
+`gaming-api` has no address on the internet: no route, no `workers.dev` and no preview URL.
+
+## Steam sign-in
+
+A proof that arrives with the browser can be forged, so all of this must hold:
+
+1. There are only fields that OpenID 2.0 defines, each one once and at most 2 KiB long.
+2. It is a positive answer (`id_res`) of OpenID 2.0.
+3. It names Steam's endpoint, letter for letter.
+4. It was made for exactly the return address of this sign-in.
+5. The claimed ID is a Steam account, and the same as the identity.
+6. Steam signed every field that matters: endpoint, claimed ID, identity, return address,
+   nonce and handle.
+7. The nonce was made within five minutes of now.
+8. Steam confirms the signature when Gaming asks it directly, at the fixed address
+   `https://steamcommunity.com/openid/login`. A redirect, five seconds without an answer, more
+   than 4 KiB, or two verdicts count as no.
+9. The nonce was never used before. Its hash is stored in the same transaction as the link,
+   for 24 hours.
+
+MyTuums ties the sign-in to the person's session with a `state` of its own, before it calls
+Gaming. Apart from that hash, Gaming keeps only the account's ID and name.
+
+## The public site
+
+- **It holds no secret:** no database URL and no key. A test reads its wrangler files for one,
+  and ESLint refuses an import of `db`, `providers` or `gaming-api`. Whoever broke into it
+  could ask only what `StatsPublicService` answers to everyone.
+- **The policy starts from `default-src 'none'`.** Scripts, styles and fonts come from the
+  site itself, nothing runs inline, no other site can frame it, and it sets no cookie.
+- **Production files get the same headers** from `apps/stats-web/public/_headers`. A test
+  compares the two lists.
+- **A profile that is unknown, private, paused or opted out is the same 404**, so nobody can
+  tell that a person opted out. The reason stays in `publicationDecision()`.
+- **`/health` opens a connection at most once every five seconds** for each running copy of
+  the Worker while all is well, however often it is asked.
+
+## Access on preview
+
+Cloudflare Access protects preview, and the Worker verifies it again, so a wrong route or DNS
+record exposes nothing. The token of a request must:
+
+- be signed with RS256 by a key of the Access team, and no other algorithm;
+- name the team as its issuer and this one application as its audience;
+- have an end date that has not passed, and be at most 16 KiB long.
+
+The keys are kept for ten minutes. A token with an unknown key loads them again, at most once
+every 30 seconds. Anything else is a `403` that does not say why, and a missing setting is a
+`500` for everyone, never an open door.
+
+## Database logins
+
+- **The Worker's login can only read and write rows.** It owns nothing and inherits nothing,
+  not even `pg_read_all_data`. Each deploy takes back every right and grants exactly the ones
+  it needs, table by table (`packages/db/src/grants.ts`).
+- **The Worker checks that itself** on the first connection of each copy: the right service,
+  the right environment, and a login that can do no more. If not, it answers `UNAVAILABLE`.
+- **`PUBLIC` loses `TEMPORARY`** on this database at every deploy. Postgres would otherwise
+  let every login create temporary tables.
+- **`PUBLIC` must also lose `CONNECT`**, because preview shares its cluster with MyTuums and
+  Postgres lets every login open every database. No code does this. The owner does it
+  [when they create the database](operations.md#1-the-roles-and-the-database), which keeps
+  MyTuums's logins out of this one. The other way round, `gaming_app` can still open MyTuums's
+  preview database, though it can read no table there. Closing that needs a `grant connect` to
+  MyTuums's own login first ([TRD.md](../TRD.md#open-questions), question 1).
+- **The migration login stays on the owner's machine.** No Worker and no CI job has it.
+
+## Secrets
+
+- Only the `gaming-api` Workers hold secrets, set with `wrangler secret put`. Local ones are
+  in `apps/gaming-api/.dev.vars`, which git ignores, and are fake.
+- CI has none. The deploy uses the owner's own `gh` and wrangler logins.
+- An error about a database URL says what is wrong with it, never what it is.
+- To change one, set the new value, which takes effect at once, and then end the old one at its
+  source. A later [rollback](operations.md#roll-back) can bring the old value back.
+- No setting can send a key elsewhere: another address for Steam or IGDB is accepted only
+  outside preview and production, and only on the same machine.
+
+## Logs
+
+`packages/observability` is the only way to write a line. It has a closed list of fields, none
+of which can hold an ID, a name, an address with its query, an error message, SQL or a
+secret. Each value is checked again when it is written, and a wrong one becomes `[redacted]`.
+Cloudflare's own request logs and traces are off.

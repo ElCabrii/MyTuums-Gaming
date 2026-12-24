@@ -27,6 +27,15 @@ export default tseslint.config(
       "@typescript-eslint/no-floating-promises": "error",
       "@typescript-eslint/no-misused-promises": "error",
       "@typescript-eslint/require-await": "error",
+      // `z` as one object keeps all of Zod in the bundle, every language included.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "ImportDeclaration[source.value='zod'] > :matches(ImportDefaultSpecifier, ImportSpecifier[imported.name='z'])",
+          message: 'Use `import * as z from "zod"`, so a Worker bundles only what it uses.',
+        },
+      ],
     },
   },
   // Every Worker bundles observability, and it decides what may be logged, so it
@@ -59,6 +68,24 @@ export default tseslint.config(
             {
               regex: "^(?!\\./[a-z-]+\\.js$|zod$)",
               message: "packages/contract/src is vendored into MyTuums: import only zod.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  // The block below refuses the same two to stats-web, with the packages they belong to.
+  {
+    files: ["apps/gaming-api/src/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "^@mytuums-gaming/(db/testing|providers/mock-server)$",
+              message: "Test helpers stay out of a deployed Worker.",
             },
           ],
         },

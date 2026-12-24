@@ -26,6 +26,8 @@ jobs:
       - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
         with: { runtime: node@24, cache: true, require-lockfile: true }
       - run: pnpm verify:ci
+      # Both Workers, bundled for preview and for production.
+      - run: pnpm check:bundles
 
   postgres:
     name: Postgres suites
@@ -36,4 +38,6 @@ jobs:
         with: { persist-credentials: false }
       - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
         with: { runtime: node@24, cache: true, require-lockfile: true }
-      - run: pnpm db:test:setup && pnpm test:integration
+      - run: pnpm db:test:setup
+      - run: pnpm test:integration
+      - run: pnpm test:e2e

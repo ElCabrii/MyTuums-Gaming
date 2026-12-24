@@ -1,20 +1,21 @@
 # `apps/gaming-api`
 
 The private Worker: `GamingInternalService` for MyTuums, `StatsPublicService` for
-`stats-web`, and a Cron that syncs Steam every minute. It has no public URL. The design
-is in [TRD.md](../../TRD.md), "Architecture" and "API contract".
+`stats-web`, and a Cron that syncs Steam every minute. It has no public URL. What happens in
+a call, in a link and in a run of the Cron is in
+[docs/architecture.md](../../docs/architecture.md).
 
-| File                      | Owns                                                                         |
-| ------------------------- | ---------------------------------------------------------------------------- |
-| `src/index.ts`            | the two entrypoints and the Cron trigger                                     |
-| `src/rpc.ts`              | `runRpc`: who may call, valid input, maintenance, and what a failure becomes |
-| `src/db-guard.ts`         | `withGamingDb`: the right database, and only until the caller's deadline     |
-| `src/internal-service.ts` | what each method does for MyTuums                                            |
-| `src/public-service.ts`   | what each method does for `stats-web`                                        |
-| `src/cursor.ts`           | the cursors of a library's pages                                             |
-| `src/cron.ts`             | Steam syncs, IGDB matches and the deletions we promise                       |
-| `src/config.ts`           | the Worker's variables and secrets, checked                                  |
-| `tests/`                  | the suites that need Postgres; one runs the built Worker in `workerd`        |
+| File                      | Owns                                                                                   |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `src/index.ts`            | the two entrypoints and the Cron trigger                                               |
+| `src/rpc.ts`              | `runRpc`: who may call, valid input, maintenance, and what a failure becomes           |
+| `src/db-guard.ts`         | `withGamingDb`: the right database, and only until the caller's deadline               |
+| `src/internal-service.ts` | what each method does for MyTuums                                                      |
+| `src/public-service.ts`   | what each method does for `stats-web`                                                  |
+| `src/cursor.ts`           | the cursors of a library's pages                                                       |
+| `src/cron.ts`             | Steam syncs, IGDB matches and the deletions we promise                                 |
+| `src/config.ts`           | the Worker's variables and secrets, checked                                            |
+| `tests/`                  | the suites that need Postgres; the built Worker is tested in `e2e/two-workers.test.ts` |
 
 ## Invariants
 

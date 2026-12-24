@@ -5,17 +5,26 @@ coverage. The rules are those of MyTuums.
 
 ## Verification levels
 
-| Command            | What it runs                                                  | Needs  |
-| ------------------ | ------------------------------------------------------------- | ------ |
-| `pnpm test:unit`   | unit tests                                                    | Node   |
-| `pnpm verify:fast` | build, lint, typecheck, format check, unit tests              | Node   |
-| `pnpm verify:ci`   | `verify:fast` plus the migration metadata check               | Node   |
-| `pnpm verify`      | `verify:ci` plus the Postgres suites. Run it before finishing | Docker |
+| Command            | What it runs                                                                                               | Needs  |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- | ------ |
+| `pnpm test:unit`   | unit tests                                                                                                 | Node   |
+| `pnpm verify:fast` | documentation, build, lint, typecheck, format check, unit tests                                            | Node   |
+| `pnpm verify:ci`   | `verify:fast` plus the migration metadata check                                                            | Node   |
+| `pnpm verify`      | `verify:ci`, the size of the Workers, the Postgres suites and the end-to-end test. Run it before finishing | Docker |
 
 `pnpm verify` starts the test databases itself. To run the Postgres suites alone, run
 `pnpm db:test:setup` once, then `pnpm test:integration`, which covers `packages/db`
-and `apps/gaming-api`. They use Postgres on `55442` and PgBouncer on `55443`; each
-test file creates and drops its own `*_test` database.
+and `apps/gaming-api`, or `pnpm test:e2e`. Each test file creates and drops its own
+`*_test` database.
+
+They use Postgres on `55442` and PgBouncer on `55443`. To run two checkouts at the same
+time, give one its own ports, and so its own containers:
+
+```bash
+export PG_TEST_PORT=55452 PGBOUNCER_TEST_PORT=55453
+pnpm verify
+docker compose -p mytuums-gaming-test-55452-55453 -f packages/db/compose.dev.yml down
+```
 
 ## Layers
 
@@ -24,9 +33,14 @@ Use the cheapest layer that can catch the failure.
 1. **Unit** (`*.test.ts`): rules, parsers, codecs and schemas. No database, no network.
 2. **Integration** (`*.int.test.ts`): real Postgres 18, and PgBouncer where pooling
    is the point. Migrations, grants, transactions, races.
-3. **Artifact**: what the build produced. `apps/gaming-api/tests/worker.int.test.ts`
-   calls the built Worker over RPC inside workerd. The `stats-web` tests run its
-   handler over the built assets: status codes, headers, CSP and refusals.
+3. **Artifact**: what the build produced. The `stats-web` tests run its handler over the
+   built assets: status codes, headers, CSP and refusals.
+4. **End to end** (`e2e/two-workers.test.ts`): both built Workers in one workerd, bound as
+   they are deployed, over real Postgres and PgBouncer. Only for what needs both Workers or
+   workerd itself. It takes about eight seconds, five of them for the health check to expire.
+
+A public page is also opened in a real browser after a visual change, with `check:pages`
+([how](apps/stats-web/CONTEXT.md#commands)). That one is not part of `pnpm verify`.
 
 Tests also read the `wrangler*.jsonc` files: names, bindings, props and logging.
 

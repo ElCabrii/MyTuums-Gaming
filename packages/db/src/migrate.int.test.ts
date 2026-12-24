@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { afterAll, expect, test } from "vitest";
 import { assertEnvironmentIdentity } from "./environment-identity.js";
-import { migrateDatabase } from "./migrate.js";
+import { migrateDatabase, pendingMigrations } from "./migrate.js";
 import { withDb } from "./request-database.js";
 import { asAdmin, createTestDatabase, type TestDatabase } from "./testing/index.js";
 
@@ -33,6 +33,25 @@ test("an empty database is migrated once, however many runs start together", asy
   }, database.migratorUrl);
   expect(found).toEqual({ tables: 8, applied: 4, locale: "C.UTF-8" });
   await check(database.appUrl);
+});
+
+test("the pending migrations are those a database still needs, and asking runs none", async () => {
+  const database = await newDatabase({ migrated: false });
+  const pending = () => pendingMigrations(database.migratorUrl, "test");
+  const all = await pending();
+  expect(all.slice(0, 3)).toEqual([
+    "0000_init",
+    "0001_link-revision-zero",
+    "0002_game-external-id-miss-index",
+  ]);
+  expect(await pending()).toEqual(all);
+  await migrate(database);
+  expect(await pending()).toEqual([]);
+  await asAdmin(
+    (client) => client.query("delete from drizzle.__drizzle_migrations where id > 2"),
+    database.migratorUrl,
+  );
+  expect(await pending()).toEqual(all.slice(2));
 });
 
 test("0003 takes only the accounts that do not sync out of the queue", async () => {

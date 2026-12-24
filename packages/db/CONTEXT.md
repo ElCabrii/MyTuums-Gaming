@@ -1,22 +1,22 @@
 # `packages/db`
 
 The Postgres schema, its migrations and grants, and the only way a Worker opens a
-database. The design is in [TRD.md](../../TRD.md), "Data model".
+database. The reasons are in [docs/postgres-design.md](../../docs/postgres-design.md).
 
-| File                          | Owns                                                                   |
-| ----------------------------- | ---------------------------------------------------------------------- |
-| `src/schema/gaming.ts`        | the tables                                                             |
-| `drizzle-pg/`                 | the committed migrations, written by `pnpm db:generate`                |
-| `pg-environments.json`        | the host, branch, database and roles of preview and production         |
-| `src/database-url.ts`         | which database URL each environment accepts                            |
-| `src/environment-identity.ts` | the check that a connected database and login are the right ones       |
-| `src/request-database.ts`     | `withDb`: one connection for one unit of work, its deadline, retries   |
-| `src/link-lock.ts`            | the lock that linking and unlinking share                              |
-| `src/grants.ts`               | what the app login may do                                              |
-| `src/migrate.ts`              | `migrateDatabase`: migrations, then the identity row, then grants      |
-| `scripts/deploy.ts`           | the deploy CLI ([README](../../README.md#deploy))                      |
-| `src/testing/`                | a throwaway database with its own two logins                           |
-| `compose.dev.yml`             | local Postgres: `55444` dev, `55442` test, `55443` PgBouncer over test |
+| File                          | Owns                                                                                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/schema/gaming.ts`        | the tables                                                                                                                            |
+| `drizzle-pg/`                 | the committed migrations, written by `pnpm db:generate`                                                                               |
+| `pg-environments.json`        | the host, branch, database and roles of preview and production                                                                        |
+| `src/database-url.ts`         | which database URL each environment accepts                                                                                           |
+| `src/environment-identity.ts` | the check that a connected database and login are the right ones                                                                      |
+| `src/request-database.ts`     | `withDb`: one connection for one unit of work, its deadline, retries                                                                  |
+| `src/link-lock.ts`            | the lock that linking and unlinking share                                                                                             |
+| `src/grants.ts`               | what the app login may do                                                                                                             |
+| `src/migrate.ts`              | `migrateDatabase`: migrations, then the identity row, then grants; `pendingMigrations` only lists them                                |
+| `scripts/deploy.ts`           | the deploy CLI ([how it is used](../../docs/operations.md#deploy))                                                                    |
+| `src/testing/`                | a throwaway database with its own two logins                                                                                          |
+| `compose.dev.yml`             | local Postgres: `55444` dev, `55442` test, `55443` PgBouncer over test ([other ports](../../TESTING_STRATEGY.md#verification-levels)) |
 
 ## Invariants
 
@@ -46,20 +46,5 @@ database. The design is in [TRD.md](../../TRD.md), "Data model".
 | `pnpm dev:db:down`   | stops the development Postgres and keeps its data                        |
 | `pnpm db:generate`   | writes a migration from a schema change; add `--name <what-changed>`     |
 
-## Before the first hosted migration
-
-Only the deploy CLI touches a hosted database, through `migrateDatabase`. The owner
-prepares each cluster once:
-
-1. Create the migration and app logins. The app login gets no inherited role, not
-   even `pg_read_all_data`: `assertEnvironmentIdentity` refuses it.
-2. Create the database, owned by the migration login. Its locale cannot be changed
-   later:
-
-   ```sql
-   create database mytuums_gaming owner <migration role>
-     locale_provider builtin builtin_locale 'C.UTF-8' template template0;
-   ```
-
-3. Production only: replace each `<record: ...>` in `pg-environments.json`. A role is
-   written without its `.<branch>` ending. Until then every production URL is refused.
+Only the deploy CLI touches a hosted database, through `migrateDatabase`. The owner prepares
+each one once: [the steps](../../docs/operations.md#1-the-roles-and-the-database).

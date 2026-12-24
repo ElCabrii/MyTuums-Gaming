@@ -1,0 +1,240 @@
+# Operations
+
+How the hosted environments are set up, deployed and repaired. Only the owner does any of
+this, and a paid resource needs their approval first.
+
+## Resources
+
+|              | Preview                                                                               | Production                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Site         | `preview-stats.mytuums.com`, behind Access                                            | `stats.mytuums.com`                                                                                |
+| Workers      | `mytuums-gaming-preview-api`, `mytuums-gaming-preview-stats`                          | `mytuums-gaming-production-api`, `mytuums-gaming-production-stats`                                 |
+| Postgres 18  | the database `mytuums_gaming` on MyTuums's own preview branch, `5cvdpl88im3b`: **$0** | its own PlanetScale cluster `mytuums-gaming`, one PS-5 node, branch `8turrfs1kds0`: **$5 a month** |
+| EU R2 bucket | `mytuums-gaming-preview-public`                                                       | `mytuums-gaming-production-public`                                                                 |
+
+One node has no standby: while PlanetScale repairs or resizes it, the database is away.
+
+The wrangler files and `packages/db/pg-environments.json` are the source of truth. The
+account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
+
+## Configuration
+
+`pnpm docs:check` compares the names with the preview and production wrangler files.
+
+<!-- docs:check=worker-variables -->
+
+| Name                   | Worker       | What it does                                                                |
+| ---------------------- | ------------ | --------------------------------------------------------------------------- |
+| `ENVIRONMENT`          | both         | `development`, `test`, `preview` or `production`                            |
+| `MAINTENANCE_MODE`     | `gaming-api` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers)) |
+| `INGEST_MODE`          | `gaming-api` | `on` or `paused`                                                            |
+| `DATABASE_URL`         | `gaming-api` | secret: the app login on the pooled port `6432`, with `sslmode=require`     |
+| `STEAM_WEB_API_KEY`    | `gaming-api` | secret                                                                      |
+| `IGDB_CLIENT_ID`       | `gaming-api` | secret, from a Twitch application of its own, not the one MyTuums uses      |
+| `IGDB_CLIENT_SECRET`   | `gaming-api` | secret, from the same application                                           |
+| `STATS_ORIGIN`         | `stats-web`  | the only address the site answers on                                        |
+| `ACCESS_MODE`          | `stats-web`  | `access` in preview, `public` in production                                 |
+| `ACCESS_TEAM_DOMAIN`   | `stats-web`  | preview only: the Access team                                               |
+| `ACCESS_AUDIENCE`      | `stats-web`  | preview only: the audience tag of the Access application                    |
+| `PUBLIC_PROFILE_SCOPE` | `stats-web`  | which profiles can be public at most: `sample` or `opted-in`                |
+| `STEAM_LINKING_STATUS` | `stats-web`  | `coming-soon` or `live` ([when to change it](#open-steam-linking))          |
+| `RIOT_VERIFY_TOKEN`    | `stats-web`  | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))       |
+
+`stats-web` takes no secret. A value typed in the Cloudflare dashboard is lost at the next
+deploy, except for a secret.
+
+## Set up an environment
+
+Once for each environment, in this order.
+
+### 1. The roles and the database
+
+Connect to port `5432` as PlanetScale's default role, `postgres`. Create the roles with SQL,
+because the dashboard gives a role a name of its own.
+
+```sql
+create role gaming_migrator login password '<one password>';
+create role gaming_app login password '<another>' connection limit 5;
+-- Postgres gives a database only to a role that you may become.
+grant gaming_migrator to current_user with set true;
+create database mytuums_gaming owner gaming_migrator
+  locale_provider builtin builtin_locale 'C.UTF-8' template template0;
+-- MyTuums's logins share the preview cluster. Without this they can open this database.
+revoke connect on database mytuums_gaming from public;
+```
+
+- The locale can never be changed later.
+- Grant `gaming_app` nothing, not even `pg_read_all_data`: the Worker refuses to run with a
+  login that can do more than its job. Each deploy gives it exactly the rights it needs.
+- The limit of 5 is for the shared preview cluster. Leave it out in production.
+- A login is written `<role>.<branch>` in a database URL.
+
+In production, also replace each `<record: ...>` in `packages/db/pg-environments.json`, with
+the roles written without `.<branch>`. Until then every production database URL is refused.
+
+### 2. The time limits of PgBouncer
+
+Both are off by default. Without them, a Worker that is stopped halfway through a
+transaction can leave its locks behind.
+
+- [ ] `query_timeout` = 30 seconds
+- [ ] `idle_transaction_timeout` = 30 seconds
+
+```bash
+pscale branch resize mytuums-gaming <branch name> --wait \
+  --parameters pgbouncer.query_timeout=30 --parameters pgbouncer.idle_transaction_timeout=30
+```
+
+The dashboard has them under Clusters, on the PgBouncers tab. They apply without a restart,
+and only to port `6432`, so a long migration is safe.
+
+Preview shares its PgBouncer with MyTuums, which reports both as set since 2026-12-05. Check
+them there, and change nothing without looking at MyTuums too.
+
+### 3. The bucket
+
+```bash
+pnpm --filter @mytuums-gaming/gaming-api exec wrangler r2 bucket create \
+  mytuums-gaming-preview-public --jurisdiction eu
+```
+
+The jurisdiction can never be changed later. A deploy never creates a bucket: it stops when
+this one is missing.
+
+### 4. The secrets
+
+Set each secret of the [list above](#configuration). The first one creates the Worker.
+
+```bash
+pnpm --filter @mytuums-gaming/gaming-api exec wrangler secret put DATABASE_URL \
+  --config wrangler.preview.jsonc
+```
+
+### 5. Access, for preview
+
+Create an Access application for `preview-stats.mytuums.com`, with a service token of its
+own. Put its audience tag in `ACCESS_AUDIENCE` of `apps/stats-web/wrangler.preview.jsonc`.
+While it is empty, preview answers `500` to everyone, and a deploy stops.
+
+Then [deploy](#deploy), with a dry run first.
+
+## Deploy
+
+Sign in to `gh` and to wrangler. Set `MIGRATION_DATABASE_URL` to the address of the migration
+login of that environment, on the direct port `5432`. Then:
+
+```bash
+pnpm --filter @mytuums-gaming/db run deploy -- --target=production --dry-run
+pnpm --filter @mytuums-gaming/db run deploy -- --target=production
+```
+
+Keep the word `run`: without it, pnpm starts its own `deploy` command.
+
+It first checks everything below. A dry run makes the same checks and changes nothing. It
+prints the commit, the CI results, the versions and modes that are live, and the migrations
+to run.
+
+| Check                                                                        | Preview     | Production |
+| ---------------------------------------------------------------------------- | ----------- | ---------- |
+| the git tree is clean                                                        | stops       | stops      |
+| the commit is `main` on GitHub                                               | not checked | stops      |
+| `Verify` and `Postgres suites` passed on exactly this commit                 | warns       | stops      |
+| writes are not frozen, or a flag says what to do                             | stops       | stops      |
+| `MIGRATION_DATABASE_URL` opens the recorded database, as its migration login | stops       | stops      |
+| `gaming-api` has its four secrets, and its EU bucket exists                  | stops       | stops      |
+| `ACCESS_AUDIENCE` is set                                                     | stops       | not needed |
+
+Then it builds, migrates the database, reads the live modes again, and deploys `gaming-api`
+and then `stats-web`, each tagged with the commit. It ends only once that commit answers.
+Cloudflare has to confirm it for `gaming-api`. In production `/live` must name it and
+`/health` must say `ok`. Access protects preview, so open
+`https://preview-stats.mytuums.com/health` yourself.
+
+A deploy that stops halfway can be run again. When the new version still does not answer after
+two minutes, it fails, and the old one may need to [come back](#roll-back).
+
+**Never run a raw `wrangler deploy` of `gaming-api`.** It writes the `off` and `on` of the
+wrangler file over the live modes, which ends a freeze.
+
+### Freeze writes or pause the providers
+
+Both modes stay as they are at the next deploy, unless a flag changes them. While writes are
+frozen, a deploy without `--maintenance` stops.
+
+| Flag                           | What stops                                                                       | What goes on                                 |
+| ------------------------------ | -------------------------------------------------------------------------------- | -------------------------------------------- |
+| `--maintenance=writes-blocked` | every change that MyTuums asks for, which gets `MAINTENANCE`, and the whole Cron | reading, and the public site                 |
+| `--ingest=paused`              | the Cron's calls to Steam and IGDB, and a refresh that a person asks for         | linking, unlinking, and the Cron's deletions |
+
+`--maintenance=off` and `--ingest=on` end them. Keep a freeze short: it also stops the
+deletions that the privacy policy promises.
+
+If the live modes cannot be read, a deploy stops, because writes may be frozen. Passing both
+flags deploys anyway.
+
+## Roll back
+
+A rollback puts an older version of one Worker back within seconds. A version holds the code,
+the files, the variables **and the secrets** of its time. The database stays as it is.
+
+1. List the versions. The tag of each one is its commit. Cloudflare keeps the last 100.
+
+   ```bash
+   pnpm --filter @mytuums-gaming/stats-web exec wrangler versions list \
+     --config wrangler.production.jsonc
+   ```
+
+2. Before you roll back `gaming-api`, look at the version you want. `MAINTENANCE_MODE` and
+   `INGEST_MODE` belong to a version, so one from before a freeze **ends the freeze**. If
+   writes must stay frozen, fix the code and deploy with `--maintenance=writes-blocked`.
+
+   ```bash
+   pnpm --filter @mytuums-gaming/gaming-api exec wrangler versions view <version ID> \
+     --config wrangler.production.jsonc
+   ```
+
+3. Roll back `stats-web` first and `gaming-api` second, the reverse of a deploy: an older
+   `gaming-api` may lack a method that a newer caller uses. That includes MyTuums.
+
+   ```bash
+   pnpm --filter @mytuums-gaming/stats-web exec wrangler rollback <version ID> \
+     --config wrangler.production.jsonc
+   ```
+
+   Do not add `--yes`. Wrangler asks before it brings back a secret that has changed since,
+   such as an old database password, and that question is the only warning.
+
+4. Check that `https://stats.mytuums.com/live` names the older commit, and that `/health`
+   says `ok`.
+5. Revert the change on `main`, or the next deploy brings the problem back.
+
+No migration is ever undone. That is why a migration must leave the version before it
+working ([the rule](postgres-design.md#migrations)).
+
+## Prove the domain to Riot
+
+Riot asks for a text at `/riot.txt` to know who owns `stats.mytuums.com`. The text is public.
+
+1. Put it in `RIOT_VERIFY_TOKEN` of `apps/stats-web/wrangler.production.jsonc`, and deploy.
+2. Check that `https://stats.mytuums.com/riot.txt` shows exactly that text, then let Riot
+   verify it.
+3. Empty the variable and deploy again. `/riot.txt` is a 404 while it is empty.
+
+## Open Steam linking
+
+Once MyTuums lets people link Steam, set `STEAM_LINKING_STATUS` to `live` in
+`apps/stats-web/wrangler.production.jsonc`, move `LEGAL_UPDATED` in
+`apps/stats-web/src/site.ts` with it, and deploy. Until then the site says that it is coming.
+
+## Logs
+
+Both Workers write one line per request to Cloudflare Workers Logs. No line holds an ID, a
+name, an address with its query, SQL or a secret ([why](security.md#logs)).
+
+| Event                                       | What it tells                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `steam_cron_completed`                      | the Cron is alive: one line a minute, with its failures. None while writes are frozen      |
+| `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which |
+| `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                             |
+| `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day |
+| `db_query_failed`, `db_slow_query`          | a query that failed, or took half a second or more                                         |

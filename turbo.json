@@ -32,7 +32,12 @@
     },
     "test:integration": {
       "dependsOn": ["build"],
-      "passThroughEnv": ["PG_TEST_ADMIN_URL", "PG_TEST_PORT"],
+      "passThroughEnv": ["PG_TEST_PORT", "PGBOUNCER_TEST_PORT"],
+      "cache": false
+    },
+    "test:e2e": {
+      "dependsOn": ["^build"],
+      "passThroughEnv": ["PG_TEST_PORT", "PGBOUNCER_TEST_PORT"],
       "cache": false
     },
     "db:check": {

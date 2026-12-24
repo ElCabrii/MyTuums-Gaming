@@ -1,0 +1,125 @@
+# Postgres design
+
+How the database is built, and why. The tables are in
+`packages/db/src/schema/gaming.ts`, what they are for is in
+[TRD.md](../TRD.md#data-model), and the commands are in
+[packages/db/CONTEXT.md](../packages/db/CONTEXT.md).
+
+## Rules for every table
+
+| Rule                                             | Why                                                                |
+| ------------------------------------------------ | ------------------------------------------------------------------ |
+| The database sorts with `C.UTF-8`                | The same order on every machine. It can never be changed later     |
+| IDs are 96 random bits, as 16 characters of text | Both services can make one without asking the database             |
+| Times are `timestamptz(3)`                       | JavaScript keeps milliseconds, so no row is lost between two pages |
+| `CHECK` rules, not enums                         | Easier to change                                                   |
+| List indexes are ascending                       | Postgres reads them backwards for "newest first"                   |
+| Every foreign key has an index on its own side   | Deleting the other row would otherwise read the whole table        |
+| Text from a provider goes through `stripNul`     | Postgres refuses a NUL                                             |
+
+## Connections
+
+A Worker opens one connection for one piece of work (`withDb`), through PlanetScale's
+PgBouncer on port `6432`. It runs in transaction mode: after each transaction, the server
+connection goes to another client. So nothing may outlive a transaction: no `SET`, no
+`LISTEN` and no session lock. A named lock is `pg_advisory_xact_lock`. Migrations need a
+session, so they use the direct port `5432`.
+
+| Limit                     | Where                                 | Value                                            |
+| ------------------------- | ------------------------------------- | ------------------------------------------------ |
+| opening a connection      | `withDb`                              | 5 s, or less if the caller's deadline is nearer  |
+| one statement             | `withDb`                              | 10 s, or less if the caller's deadline is nearer |
+| a commit                  | `commitInTime`                        | refused after the caller's deadline              |
+| one query on the server   | PgBouncer, `query_timeout`            | 30 s                                             |
+| an open, idle transaction | PgBouncer, `idle_transaction_timeout` | 30 s                                             |
+
+The last two are the safety net. When a Worker is stopped halfway, nobody else ends its
+transaction, and its locks would stay ([set them once](operations.md#2-the-time-limits-of-pgbouncer)).
+
+## Indexes
+
+| Index                                                 | What it serves                                  |
+| ----------------------------------------------------- | ----------------------------------------------- |
+| `game_ownership_playtime_idx`, only games still owned | a library sorted by playtime                    |
+| `game_ownership_recent_idx`, only games still owned   | a library sorted by the last time played        |
+| `game_ownership_external_id_idx`                      | the foreign key to the game                     |
+| `game_external_id_pending_idx`, only `pending`        | games that wait for their IGDB match            |
+| `game_external_id_miss_idx`, only `miss`              | games that IGDB did not know, longest ago first |
+| `account_sync_due_idx`, only with a next sync         | the queue of the Cron                           |
+| `account_sync_private_since_idx`, only private ones   | libraries whose seven days may be over          |
+
+- **`recent` is an index on an expression**, `coalesce(last_played_at, to_timestamp(0))`. A
+  game never played counts as 1970, so it sorts last, and one plain comparison finds the next
+  page. Postgres uses the index only for exactly this expression, so every query takes it from
+  `lastPlayedOrNever`.
+- **A partial index stays small.** Almost every library is public and almost every game is
+  matched. An index with only the exceptions costs next to nothing to keep and to read.
+- **One partial index, one query.** A single query for "pending or missed" could use neither
+  of the two, so the Cron asks twice.
+
+`apps/gaming-api/tests/service.int.test.ts` asks Postgres for its plan, and fails when a
+library page or the search for private libraries stops using its index.
+
+## Syncs write only what changed
+
+Postgres never changes a row in place: an update writes a new copy, and the old one waits for
+a cleanup. Writing every library again each day would copy every row to change a few.
+
+So a sync locks the account, reads the rows it has, compares them with Steam's answer, and
+writes only the differences. `game_ownership.synced_at` is therefore when a row last
+**changed**. When an account was last read is `account_sync.last_success_at`.
+
+- Only the full list proves that a game is gone. It then gets a `removed_at` and keeps its row.
+- An empty library counts only when two full readings, 15 minutes apart, both say so.
+- Playtime that is suddenly zero for every game is hidden, not lost: the old values stay.
+
+## The queue
+
+`account_sync.next_sync_at` is when an account is read next. The Cron takes due rows with
+`for update skip locked` and a lease, so two runs never take the same one.
+
+- **It is null while an account is paused or its sync is off**, which keeps the row out of the
+  index and out of the queue.
+- **Resuming sets it to a day after the last success**, or to now if there was none. Nobody
+  gets an earlier sync by pausing and resuming.
+- **Neither touches `private_since`**, so neither moves the seven days after which a private
+  library is deleted.
+
+## Locks
+
+Two writers that take the same rows in a different order can block each other for good. So
+there is one order:
+
+1. the lock of the `linkId` (`lockLink`), when linking or unlinking;
+2. `platform_account`, then its `account_sync` rows;
+3. `game_external_id` rows in the text order of their IDs, and `game_title` rows by IGDB ID.
+
+If Postgres still has to stop one of them, `withDb` runs the transaction again, up to three
+times in all. The callback of a transaction must therefore change nothing outside the
+database.
+
+## Migrations
+
+A deploy migrates the database before it replaces the Workers, and a
+[rollback](operations.md#roll-back) undoes no migration. The version before always runs on
+the new tables for a while. So **add first, use it, and remove only in a later deploy**.
+
+All the migrations of a deploy run in one transaction, and adding an index blocks writes to
+its table until the end. That is short at this size. For a large table, freeze writes first.
+
+## Phase 1B: ready for partitions
+
+Nothing here is built yet. Matches are kept for 13 months. One day it will be cheaper to drop
+a month than to delete its rows, and that needs a table with one partition per month.
+
+Postgres cannot turn a table into a partitioned one. It can attach an existing table as the
+first partition, if every primary key and unique rule already contains the date that the
+partitions split on. So, from the first migration of `match` and `match_participant`:
+
+- both tables hold the start of the match, and it is part of every primary key, unique rule
+  and foreign key between them. The start of a match never changes, so the pair is as unique
+  as the match's own ID;
+- every query for a list of matches also filters on that start, so that Postgres can skip the
+  other months later.
+
+Both begin as plain tables. Partition them only when the monthly deletion becomes slow.

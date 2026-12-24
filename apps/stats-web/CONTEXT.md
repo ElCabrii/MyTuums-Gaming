@@ -53,9 +53,5 @@ themes and five widths, it looks for sideways scrolling, text wider than its box
 on two rows, targets under 24 px, console errors, failed or foreign requests, cookies and
 axe violations.
 
-## Riot's domain check
-
-Riot asks for a text at `/riot.txt` to prove who owns the domain. Put it in
-`RIOT_VERIFY_TOKEN` of `wrangler.production.jsonc` and deploy. It is public, not a secret,
-and a value typed in the dashboard is lost at the next deploy. Once Riot has verified the
-domain, empty it and deploy again: `/riot.txt` is then a 404.
+The steps for Riot's domain check, `RIOT_VERIFY_TOKEN`, are in
+[docs/operations.md](../../docs/operations.md#prove-the-domain-to-riot).

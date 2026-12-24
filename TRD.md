@@ -9,7 +9,7 @@ A standalone gaming identity, library, rank, and match-history service companion
 **Two consumers, one canonical model:**
 
 1. **MyTuums Core (`mytuums.com`)** over a private Cloudflare Service Binding — verified gaming account links, Steam libraries linked to MyTuums's IGDB catalog, live rank badges, match history, shared matches between linked users, and immutable match-card snapshots in posts.
-2. **Public stats (`stats.mytuums.com`)** — fast server-rendered, bilingual (`en`/`fr`) profile and legal pages with "Claim on MyTuums" conversion into MyTuums Core.
+2. **Public stats (`stats.mytuums.com`)** — fast server-rendered, bilingual (`en`/`fr`) profile and legal pages with a "Create a MyTuums account" link.
 
 **Phased scope (decoupled from Riot approval latency):**
 
@@ -54,6 +54,9 @@ MyTuums-Gaming/
   packages/contract/      Shared Zod schemas & RPC interfaces (vendored into MyTuums Core with CI hash check), publicationDecision()
   packages/observability/ Content-free structured events (same policy as MyTuums Core)
   packages/tsconfig/      Shared strict TypeScript presets
+  e2e/                    Both built Workers in one workerd, over real Postgres 18 and PgBouncer
+  docs/                   Architecture, operations, security, Postgres design
+  scripts/                Checks of the documentation and of the size of the Workers
 ```
 
 **Critical architectural invariants:**
@@ -68,7 +71,7 @@ MyTuums-Gaming/
 
 - **`GamingInternalService` (`WorkerEntrypoint` on `gaming-api`):** Bound by Core `apps/server` (`caller: "core-app"`) and Core `apps/jobs` (`caller: "core-jobs"`), validated against `props.environment`. Phase 1A methods: `beginLink`, `linkAccount`, `unlinkAccount`, `updateLinkPreferences`, `getUserGamingSummary`, `getSteamLibrary`, `requestRefresh`, `reconcileLinks` (`core-jobs` only). Phase 1B adds `listRecentMatches`, `getMatchCard`, `getSharedMatches`. Expected errors return `{ ok: false, error: { code, retryAfterSeconds? } }`; thrown errors always indicate infrastructure failures. Already-linked gaming accounts owned by another user are rejected with `ALREADY_LINKED` (never transferred).
 - **`StatsPublicService` (`WorkerEntrypoint` on `gaming-api`):** Bound exclusively by `stats-web` (`caller: "stats-web"`). Phase 1A exposes `health`; Phase 1B adds `resolveProfile`, `loadProfilePage`, `loadMatchPage`, `requestPublicRefresh`, `beginOptOut`, `completeOptOut`.
-- **Public `stats.mytuums.com` (`stats-web`):** URL-only locale (`/` en, `/fr` fr). Phase 1A serves `/`, `/sample/*` (`noindex`), `/legal/privacy`, `/legal/terms`, `/opt-out`, `/robots.txt`, `/live`, `/health`. Unknown, un-opted-in, paused, and opted-out profiles always return an identical `404` (never `410`) with `Cache-Control: private, no-store`. Old Riot IDs after a rename return `404` (never `301`).
+- **Public `stats.mytuums.com` (`stats-web`):** URL-only locale (`/` en, `/fr` fr). Phase 1A serves `/`, `/sample/*` (`noindex`), `/legal/privacy`, `/legal/terms`, `/opt-out`, `/robots.txt`, `/sitemap.xml` (production only), `/riot.txt` (404 while `RIOT_VERIFY_TOKEN` is empty), `/.well-known/security.txt`, `/favicon.ico`, `/live` (`{ status, version }`, where `version` is the deployed commit) and `/health`. Unknown, un-opted-in, paused, and opted-out profiles always return an identical `404` (never `410`) with `Cache-Control: private, no-store`. Old Riot IDs after a rename return `404` (never `301`).
 - **Contract parity:** `packages/contract` exports versioned Zod schemas & RPC interfaces, vendored into MyTuums Core as `packages/gaming-contract` with a CI hash check. Additive-only evolution; breaking changes become `GamingInternalServiceV2`. Deploy Gaming before Core.
 
 ## Data model
@@ -76,6 +79,8 @@ MyTuums-Gaming/
 Postgres 18 (`C.UTF-8`, `timestamptz(3)`, 16-char 96-bit base64url IDs, `CHECK` constraints instead of PG enums, ascending list indexes, NUL-stripped text).
 
 - **Phase 1A (8 tables):** `environment_identity(service='gaming')`, `game_title`, `game_external_id`, `platform_account`, `ended_link`, `openid_nonce`, `account_sync`, `game_ownership`.
+- **Steam syncs write only what changed.** `game_ownership.synced_at` is when a row last changed, and `account_sync.last_success_at` is when the account was last read. `account_sync.next_sync_at` is `NULL` while an account is paused or its sync is off. Resuming sets it to `coalesce(last_success_at + interval '1 day', now())`. Neither touches `private_since`.
+- **Library sorted by last played:** `game_ownership_recent_idx` holds the expression `coalesce(last_played_at, to_timestamp(0))`, and queries must use exactly that one. Partial indexes serve the IGDB misses and the private libraries. The reasons are in [docs/postgres-design.md](docs/postgres-design.md).
 - **Phase 1B additions:** `current_rank`, `rank_snapshot`, `match` & `match_participant` (partition-ready, unpartitioned initially, `platform_account_id = NULL` for unlinked co-players in `opted-in` mode), `suppression` (HMAC-only, deleting `platform_account` on opt-out + 90-day ordered R2 `state` journal), `privacy_epoch`.
 - **Retention:** Steam library deleted immediately on unlink (or after 7 continuous days private, as last read: pausing, resuming or turning sync off and on never restarts the count, and only a public reading or the deletion ends it. An active account's 7th day is confirmed by a reading; if Steam keeps failing, the library is deleted on day 8 anyway; hidden immediately when private; never overwrites non-zero playtime with all-zero hidden playtime). Phase 1B Riot matches & rank snapshots kept 13 months uniformly; zero raw provider blobs stored. Core bans and 30-day deletion grace push `paused = true` immediately via `gaming_sync_intent`.
 
@@ -98,11 +103,15 @@ Same Cloudflare account (`734f3b84571b1967e6940140a0b7d75f`), zone `mytuums.com`
 | PlanetScale PG         | Docker PG 18 (`55444` dev / `55442` test / `55443` PgBouncer) | Isolated DB `mytuums_gaming` on Core preview branch `5cvdpl88im3b` (`$0/mo`, `gaming_migrator` + `gaming_app`, `CONNECTION LIMIT 5`) | Dedicated single-node PS-5 cluster `mytuums-gaming` on branch `8turrfs1kds0` (`$5/mo`, upgradeable in-place to HA `$15/mo`) |
 | EU R2 buckets          | local                                                         | `mytuums-gaming-preview-public` (+ `-state` in 1B)                                                                                   | `mytuums-gaming-production-public` (+ `-state` in 1B)                                                                       |
 | `PUBLIC_PROFILE_SCOPE` | `opted-in`                                                    | `opted-in`                                                                                                                           | `sample` (1A) → `opted-in` (1B)                                                                                             |
+| `RIOT_VERIFY_TOKEN`    | empty                                                         | empty                                                                                                                                | the text Riot asks for at `/riot.txt`, only while it verifies the domain                                                    |
+| Static files           | without the Worker                                            | through the Worker, which checks Access (`run_worker_first: true`)                                                                   | without the Worker (`run_worker_first: false`), with the headers of `public/_headers`                                       |
+| PgBouncer time limits  | none                                                          | `query_timeout` and `idle_transaction_timeout` 30 s, shared with Core                                                                | `query_timeout` and `idle_transaction_timeout` 30 s                                                                         |
 | `STEAM_LINKING_STATUS` | `live`                                                        | `live`                                                                                                                               | `coming-soon` → `live` once Core opens Steam linking                                                                        |
 
-- `MAINTENANCE_MODE` (`off | writes-blocked`) and `INGEST_MODE` (`on | paused`) are `gaming-api` vars. The deploy CLI (`packages/db/scripts/deploy.ts`) reads and prints the live values from Cloudflare and passes them on, stops while writes are frozen or when it cannot read them, and changes them only through `--maintenance` / `--ingest`, with a warning when a flag ends a live freeze or pause. With both flags, live values it cannot read are a warning, not a stop. A raw `wrangler deploy` resets both, so it is forbidden.
+- `MAINTENANCE_MODE` (`off | writes-blocked`) and `INGEST_MODE` (`on | paused`) are `gaming-api` vars. The deploy CLI (`packages/db/scripts/deploy.ts`) reads and prints the live values from Cloudflare and passes them on, stops while writes are frozen or when it cannot read them, and changes them only through `--maintenance` / `--ingest`, with a warning when a flag ends a live freeze or pause. With both flags, live values it cannot read are a warning, not a stop. A raw `wrangler deploy` resets both, so it is forbidden. Both belong to a Worker version, so a rollback brings back those of the older version.
 - `writes-blocked` stops every write, the Cron included. `paused` stops only the Steam and IGDB calls: retention deletes keep running.
-- Deploy order: checks, build, migrations + grants, live modes again, `gaming-api`, `stats-web`, then `/live` and `/health` (production only; preview sits behind Access). The CLI requires a clean git tree, the required Worker secrets, and a preview `ACCESS_AUDIENCE`. It does not check the branch or CI results.
+- Deploy order: checks, build, migrations + grants, live modes again, `gaming-api`, `stats-web`, then proof that this commit is what answers: Cloudflare confirms `gaming-api`, and in production `/live` names the commit and `/health` says `ok` (preview sits behind Access, so Cloudflare confirms `stats-web` too). The CLI requires a clean git tree, the recorded database, the required Worker secrets, the EU bucket and a preview `ACCESS_AUDIENCE`. Production also requires that the commit is `main` on GitHub with `Verify` and `Postgres suites` green; preview only warns about CI. `--no-x-provision` keeps wrangler from creating a missing bucket.
+- Both Workers are deployed minified. Setup, deploys and rollbacks are described in [docs/operations.md](docs/operations.md).
 - Deploy/migration guards validate exact host, branch, port, role AND database name (`mytuums_gaming`) plus `environment_identity(service='gaming')`, and refuse an environment that is not fully recorded in `pg-environments.json`.
 - Observability: Cloudflare Workers Logs + Issues (100% head sampling, query strings redacted, invocation logs off, Traces OFF).
 
@@ -110,13 +119,16 @@ Same Cloudflare account (`734f3b84571b1967e6940140a0b7d75f`), zone `mytuums.com`
 
 - Bilingual `en` / `fr` via Paraglide.
 - Core summary RPC timeout 800 ms (degrades to `200 { status: "unavailable" }`), tabs 1,500 ms, `linkAccount` 12,000 ms (1 idempotent retry).
+- The caller's `deadline` bounds every database statement of a call. One that is cut off answers `UNAVAILABLE`, and nothing commits after the deadline.
+- Before compression, `gaming-api` is about 345 KiB and `stats-web` about 247 KiB. CI refuses more than 400 KiB and 300 KiB.
+- IGDB is asked for 250 apps at a time, up to 500 a run, and the Twitch token is kept for each isolate.
 - Phase 1A Steam Cron caps at ≤ 40 accounts/min (≤ 57,600/day vs Steam's 100k/day limit).
 - Phase 1B `RateLimitCoordinator` SQLite DO counts in memory with ~1 s SQLite checkpoints, conservative cold-start gap recovery, 50-slot end-of-slot expiry, and 2 Queues (`interactive`, `background`).
 - Riot mandatory disclaimer on every Riot surface; Art. 14 privacy notice naming Valve & Riot; per-link consent (no global consent bump); full DPIA + legal review covering minors before ever enabling `official-public`.
 
 ## Testing & verification
 
-Mirrors MyTuums `TESTING_STRATEGY.md` (`pnpm verify:fast`, `pnpm verify`, `pnpm verify:ci`, `pnpm db:test:setup`), GitHub-hosted runners initially, loopback mock provider server on `:3019` so local/CI tests never touch live Steam/Riot APIs.
+Mirrors MyTuums `TESTING_STRATEGY.md` (`pnpm verify:fast`, `pnpm verify`, `pnpm verify:ci`, `pnpm db:test:setup`), GitHub-hosted runners initially, loopback mock provider server on `:3019` so local/CI tests never touch live Steam/Riot APIs. `pnpm test:e2e` runs both built Workers in one workerd over real Postgres 18 and PgBouncer. `pnpm docs:check` and `pnpm check:bundles` guard the documentation and the size of the Workers.
 
 ## Decisions log
 
@@ -130,6 +142,13 @@ Mirrors MyTuums `TESTING_STRATEGY.md` (`pnpm verify:fast`, `pnpm verify`, `pnpm 
 - **2026-12-24 — Uniform `404` (never `410`) for unknown/un-opted-in/paused/opted-out profiles; HMAC-only `suppression` + 90-day R2 journal; revisioned `caches.default` keyed by `(release, locale, page, accountId, rev, privacyEpoch)` (approved)** — prevents opt-out existence leaks, eliminates raw PUUID retention, and avoids Cloudflare Free-tier tag-purge limits — _rejected:_ `410 Gone`, blanked raw-PUUID rows, `s-maxage` on personal profiles.
 - **2026-12-24 — Strictly `opted-in` Phase 1B Riot (null unlinked co-players, zero raw blobs, 13-month retention, partition-ready unpartitioned match tables, no profile-icon challenge, per-link consent, pause on Core ban/deletion grace) (owner approved)** — minimizes GDPR/Riot compliance risk and Phase 1 complexity — _rejected:_ storing strangers before DPIA, raw payload archives, profile-icon fallback, global consent bump.
 - **2026-12-24 — Phase 1B `RateLimitCoordinator` DO counts in memory with ~1 s SQLite checkpoints and 2 Queues (approved)** — avoids ~$600/mo DO row-write amplification while staying exact — _rejected:_ per-request SQLite writes, 4-queue sprawl.
+- **2026-12-24 — Steam syncs write only the rows that changed, `synced_at` means "last changed", and a paused account leaves the queue (`next_sync_at = NULL`)** — writing every library again each day copies every row to change a few, and the queue should hold only accounts that will be read — _rejected:_ updating every row at each sync, keeping paused accounts in the queue and skipping them.
+- **2026-12-24 — Library pages sorted by last played use an index on `coalesce(last_played_at, to_timestamp(0))`** — Postgres reads one page instead of sorting the whole library, and a game never played sorts last — _rejected:_ an index on the bare column, which this sort cannot use.
+- **2026-12-24 — The caller's `deadline` bounds every database statement and the commit** — a caller that has given up must not hold a connection, nor find later that its change was made — _rejected:_ a fixed 10 s for each statement alone, `SET statement_timeout`, which PgBouncer would leave on a connection that others use.
+- **2026-12-24 — PgBouncer ends a query or an idle transaction after 30 s in both environments** — a Worker that is stopped halfway cannot end its own transaction, and its locks would stay — _rejected:_ PlanetScale's default, which is no limit.
+- **2026-12-24 — In production, static files skip `stats-web` and take their headers from `public/_headers`; preview keeps the Worker first, because it checks Access** — files come from the nearest data center instead of Frankfurt and cost no Worker request — _rejected:_ the Worker first everywhere.
+- **2026-12-24 — Minified Workers, Zod imported as a namespace, and size limits in CI (400 KiB `gaming-api`, 300 KiB `stats-web`)** — a Worker is loaded at every cold start, and one `import { z }` brings all of Zod back unnoticed — _rejected:_ one clean-up without a guard.
+- **2026-12-24 — A production deploy requires `main` on GitHub with green CI, an existing EU bucket, and proof that the deployed commit is what answers** — nothing checked the branch or CI, wrangler creates a missing bucket without asking, and an old version also says `ok` — _rejected:_ trusting the local checkout, a deploy job in GitHub Actions, which would need the Cloudflare and database credentials there.
 
 ## Open questions
 

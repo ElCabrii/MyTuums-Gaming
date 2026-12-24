@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
+import journal from "../drizzle-pg/meta/_journal.json" with { type: "json" };
 import { EnvironmentMismatchError, readDatabaseUrl, type Environment } from "./database-url.js";
 import { applyAppGrants } from "./grants.js";
 
@@ -17,14 +18,7 @@ export async function migrateDatabase(
   environment: Environment,
   appRole: string,
 ): Promise<void> {
-  const client = new pg.Client({
-    connectionString: readDatabaseUrl(databaseUrl, environment, "direct"),
-    application_name: "mytuums-gaming-migrate",
-  });
-  // A lost connection also emits "error", which would crash the process. Queries still reject.
-  client.on("error", () => {});
-  await client.connect();
-  try {
+  await asOwner(databaseUrl, environment, async (client) => {
     // Held by the session, so closing the connection releases it.
     await client.query("select pg_advisory_lock(hashtext('mytuums_gaming_migrate'))");
     await assertOwnDatabase(client, environment);
@@ -34,6 +28,46 @@ export async function migrateDatabase(
       [environment],
     );
     await applyAppGrants(client, appRole);
+  });
+}
+
+/** The committed migrations this database still needs, oldest first. It runs none of them. */
+export function pendingMigrations(
+  databaseUrl: string | undefined,
+  environment: Environment,
+): Promise<string[]> {
+  return asOwner(databaseUrl, environment, async (client) => {
+    await assertOwnDatabase(client, environment);
+    const ledger = await client.query<{ exists: boolean }>(
+      "select to_regclass('drizzle.__drizzle_migrations') is not null as exists",
+    );
+    // As Drizzle decides it: everything newer than the newest migration it has recorded.
+    let newest = 0;
+    if (ledger.rows[0]?.exists) {
+      const { rows } = await client.query<{ newest: string | null }>(
+        "select max(created_at) as newest from drizzle.__drizzle_migrations",
+      );
+      newest = Number(rows[0]?.newest ?? 0);
+    }
+    return journal.entries.filter(({ when }) => when > newest).map(({ tag }) => tag);
+  });
+}
+
+async function asOwner<T>(
+  databaseUrl: string | undefined,
+  environment: Environment,
+  run: (client: pg.Client) => Promise<T>,
+): Promise<T> {
+  const client = new pg.Client({
+    connectionString: readDatabaseUrl(databaseUrl, environment, "direct"),
+    application_name: "mytuums-gaming-migrate",
+    connectionTimeoutMillis: 10_000,
+  });
+  // A lost connection also emits "error", which would crash the process. Queries still reject.
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    return await run(client);
   } finally {
     await client.end();
   }
