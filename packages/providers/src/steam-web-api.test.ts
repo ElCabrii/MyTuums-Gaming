@@ -63,16 +63,18 @@ describe("getOwnedGames", () => {
     await expect(steam.getOwnedGames(MOCK_STEAM_IDS[scenario])).rejects.toMatchObject(expected);
   });
 
-  it.each(['{"response":{"game_count":3}}', '{"response":{"game_count":3,"games":[]}}', "{}"])(
-    "does not read %s as an emptied or a private library",
-    async (body) => {
-      const client = createSteamWebApiClient({
-        apiKey: "k",
-        fetchImpl: () => Promise.resolve(new Response(body)),
-      });
-      await expect(client.getOwnedGames("1")).rejects.toMatchObject({ code: "BAD_RESPONSE" });
-    },
-  );
+  it.each([
+    '{"response":{"game_count":3}}',
+    '{"response":{"game_count":3,"games":[]}}',
+    '{"response":{"game_count":2,"games":[{"appid":570,"playtime_forever":1}]}}',
+    "{}",
+  ])("does not read %s as a complete, an emptied or a private library", async (body) => {
+    const client = createSteamWebApiClient({
+      apiKey: "k",
+      fetchImpl: () => Promise.resolve(new Response(body)),
+    });
+    await expect(client.getOwnedGames("1")).rejects.toMatchObject({ code: "BAD_RESPONSE" });
+  });
 });
 
 it("keeps known playtime only when every incoming game says zero", () => {

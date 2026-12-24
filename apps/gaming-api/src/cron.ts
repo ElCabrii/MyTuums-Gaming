@@ -31,6 +31,8 @@ const IGDB_APPS_PER_RUN = 500;
 const ROWS_PER_WRITE = 1000;
 
 const MINUTE_MS = 60_000;
+/** How soon a library that suddenly reads as empty is read again. */
+const CONFIRM_EMPTY_MS = 15 * MINUTE_MS;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const WEEK_MS = 7 * DAY_MS;
 
@@ -39,6 +41,12 @@ type SyncUpdate = PgUpdateSetSource<typeof accountSync>;
 
 /** Up to a tenth later, so accounts linked together drift apart. */
 const inAbout = (delayMs: number) => new Date(Date.now() + delayMs * (1 + Math.random() / 10));
+
+/**
+ * The one order in which every writer takes `game_external_id` rows, so two of them
+ * cannot deadlock on the games they share.
+ */
+const byText = (a: string, b: string) => (a < b ? -1 : Number(a > b));
 
 function chunks<T>(items: readonly T[], size: number): T[][] {
   return Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
@@ -148,18 +156,51 @@ interface Run {
   failures: number;
 }
 
-/** Stores one answer. A write that fails is recorded too, or it would be retried every 5 minutes. */
+/** Reports a failure of `work` and carries on. Only the wrong database stops the whole run. */
+async function isolate(run: Run, operation: string, work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    if (error instanceof EnvironmentMismatchError) throw error;
+    run.failures += 1;
+    const event = { service: "gaming-api", requestId: run.requestId } as const;
+    if (error instanceof ProviderError) {
+      emitStructuredEvent({
+        ...event,
+        event: "provider_call_failed",
+        level: "warn",
+        provider: error.provider,
+        operation: error.operation,
+        outcome: error.code,
+        status: error.status,
+      });
+    } else {
+      reportBackendFailure({ ...event, event: "steam_sync_failed", operation }, error);
+    }
+  }
+}
+
+interface Answered<T> {
+  claim: Claim;
+  answer: { value: T } | { error: ProviderError };
+}
+type Store<T> = (db: Database, claim: Claim, value: T) => Promise<number>;
+
+const eventOf = (run: Run, { scope }: Claim) =>
+  ({
+    service: "gaming-api",
+    provider: "steam",
+    scope: scope === "library" ? "library" : "profile",
+    requestId: run.requestId,
+  }) as const;
+
 async function settle<T>(
   run: Run,
   db: Database,
-  claim: Claim,
-  answer: { value: T } | { error: ProviderError },
-  store: (value: T) => Promise<number>,
+  { claim, answer }: Answered<T>,
+  store: Store<T>,
 ): Promise<void> {
-  const scope = claim.scope === "library" ? "library" : "profile";
-  const event = { service: "gaming-api", provider: "steam", scope } as const;
-  const { requestId } = run;
-  run.handled += 1;
+  const event = eventOf(run, claim);
   if ("error" in answer) {
     const { code, status, operation, retryAfterSeconds } = answer.error;
     run.failures += 1;
@@ -167,7 +208,6 @@ async function settle<T>(
       ...event,
       event: "steam_sync_failed",
       level: "warn",
-      requestId,
       operation,
       outcome: code,
       status,
@@ -175,20 +215,42 @@ async function settle<T>(
     await recordFailure(db, claim, code, retryAfterSeconds);
     return;
   }
-  try {
-    const count = await store(answer.value);
-    emitStructuredEvent({
-      ...event,
-      event: "steam_sync_completed",
-      level: "info",
-      requestId,
-      outcome: "ok",
-      count,
-    });
-  } catch (error) {
-    run.failures += 1;
-    reportBackendFailure({ ...event, event: "steam_sync_failed", requestId }, error);
-    await recordFailure(db, claim, safeErrorDetails(error).dbCode ?? "INTERNAL");
+  const count = await store(db, claim, answer.value);
+  emitStructuredEvent({
+    ...event,
+    event: "steam_sync_completed",
+    level: "info",
+    outcome: "ok",
+    count,
+  });
+}
+
+/**
+ * Stores a group's answers over one connection. A write that fails is recorded, or
+ * it would be retried every 5 minutes, and the rest go on: both over a new
+ * connection, because a timeout closes the old one.
+ */
+async function settleAll<T>(run: Run, answers: Answered<T>[], store: Store<T>): Promise<void> {
+  run.handled += answers.length;
+  const left = [...answers];
+  while (left.length > 0) {
+    try {
+      await withGamingDb(run.config, async (db) => {
+        for (let next = left[0]; next; next = left[0]) {
+          await settle(run, db, next, store);
+          left.shift();
+        }
+      });
+    } catch (error) {
+      const failed = left.shift();
+      if (!failed || error instanceof EnvironmentMismatchError) throw error;
+      const { claim } = failed;
+      run.failures += 1;
+      reportBackendFailure({ ...eventOf(run, claim), event: "steam_sync_failed" }, error);
+      const code = safeErrorDetails(error).dbCode ?? "INTERNAL";
+      // When this fails too the database is down: give up the group, whose leases expire.
+      await withGamingDb(run.config, (db) => recordFailure(db, claim, code));
+    }
   }
 }
 
@@ -228,12 +290,18 @@ async function storeProfile(
 }
 
 /**
- * Lists every game once a week, the first time, on a manual refresh, and when the
- * library was not visible before. In between, the last two weeks are enough.
+ * Lists every game once a week, the first time, on a manual refresh, when the
+ * library was not visible before, and to confirm that it is empty. In between, the
+ * last two weeks are enough.
  */
 function needsFullSync({ priorityTier, sourceState, cursor }: Claim): boolean {
   const lastFullSync = Date.parse(String(cursor.lastFullSyncAt));
-  return priorityTier === 0 || sourceState !== "visible" || !(Date.now() - lastFullSync < WEEK_MS);
+  return (
+    priorityTier === 0 ||
+    sourceState !== "visible" ||
+    Boolean(cursor.emptyFullReadings) ||
+    !(Date.now() - lastFullSync < WEEK_MS)
+  );
 }
 
 async function readLibrary(steam: SteamWebApiClient, claim: Claim) {
@@ -262,6 +330,8 @@ async function storePrivateLibrary(db: Database, claim: Claim): Promise<number> 
     return succeeded({
       sourceState: "private",
       privateSince: sql`coalesce(${accountSync.privateSince}, now())`,
+      // The next visible reading is a full one, and empty readings must follow each other.
+      cursor: {},
     });
   });
   return 0;
@@ -294,15 +364,28 @@ async function storeGames(db: Database, games: SteamGame[]): Promise<void> {
 
 async function storeLibrary(db: Database, claim: Claim, library: Library): Promise<number> {
   if (library === null) return storePrivateLibrary(db, claim);
-  // One order for everyone, so two accounts cannot deadlock on the games they share.
   const games = [...new Map(library.games.map((game) => [game.appId, game])).values()].sort(
-    (a, b) => a.appId - b.appId,
+    (a, b) => byText(String(a.appId), String(b.appId)),
   );
   await storeGames(db, games);
 
   await finish(db, claim, async (tx) => {
     const syncedAt = new Date();
     const ofAccount = eq(gameOwnership.platformAccountId, claim.accountId);
+    // Steam can answer "no games" by mistake, so a second reading must agree.
+    if (library.isFull && games.length === 0 && !claim.cursor.emptyFullReadings) {
+      const live = await tx
+        .select({ externalId: gameOwnership.externalId })
+        .from(gameOwnership)
+        .where(and(ofAccount, isNull(gameOwnership.removedAt)))
+        .limit(1);
+      if (live.length > 0) {
+        return succeeded({
+          nextSyncAt: inAbout(CONFIRM_EMPTY_MS),
+          cursor: { ...claim.cursor, emptyFullReadings: 1 },
+        });
+      }
+    }
     const played = await tx
       .select({ externalId: gameOwnership.externalId })
       .from(gameOwnership)
@@ -365,15 +448,15 @@ async function syncSteam(run: Run): Promise<void> {
 
   const profiles = claims.filter((claim) => claim.scope === "profile");
   if (profiles.length > 0) {
-    const answer = await ask(() =>
-      steam.getPlayerSummaries(profiles.map((claim) => claim.steamId64)),
-    );
-    await withGamingDb(config, async (db) => {
-      for (const claim of profiles) {
-        await settle(run, db, claim, answer, (summaries) =>
-          storeProfile(db, claim, summaries.get(claim.steamId64)),
-        );
-      }
+    await isolate(run, "syncSteam", async () => {
+      const answer = await ask(() =>
+        steam.getPlayerSummaries(profiles.map((claim) => claim.steamId64)),
+      );
+      await settleAll(
+        run,
+        profiles.map((claim) => ({ claim, answer })),
+        (db, claim, summaries) => storeProfile(db, claim, summaries.get(claim.steamId64)),
+      );
     });
   }
 
@@ -382,23 +465,22 @@ async function syncSteam(run: Run): Promise<void> {
     claims.filter((claim) => claim.scope === "library"),
     PARALLEL_CALLS,
   )) {
-    const answers = await Promise.all(
-      group.map(async (claim) => ({
-        claim,
-        answer: await ask(() => readLibrary(steam, claim)),
-      })),
-    );
-    await withGamingDb(config, async (db) => {
-      for (const { claim, answer } of answers) {
-        await settle(run, db, claim, answer, (library) => storeLibrary(db, claim, library));
-      }
+    await isolate(run, "syncSteam", async () => {
+      const answers = await Promise.all(
+        group.map(async (claim) => ({
+          claim,
+          answer: await ask(() => readLibrary(steam, claim)),
+        })),
+      );
+      await settleAll(run, answers, storeLibrary);
     });
   }
 }
 
 /**
- * Takes games that wait for their IGDB match. While a game is pending,
- * `igdb_checked_at` is when it was last taken, so a failed lookup waits 5 minutes.
+ * Takes games that wait for their IGDB match, then those IGDB did not know a month
+ * ago, which become pending again. While a game is pending, `igdb_checked_at` is
+ * when it was last taken, so a failed lookup waits 5 minutes.
  */
 function claimPendingGames(db: Database): Promise<string[]> {
   return db.transaction(async (tx) => {
@@ -408,21 +490,29 @@ function claimPendingGames(db: Database): Promise<string[]> {
       .where(
         and(
           eq(gameExternalId.provider, "steam"),
-          eq(gameExternalId.igdbStatus, "pending"),
           or(
-            isNull(gameExternalId.igdbCheckedAt),
-            lt(gameExternalId.igdbCheckedAt, sql`now() - interval '5 minutes'`),
+            and(
+              eq(gameExternalId.igdbStatus, "pending"),
+              or(
+                isNull(gameExternalId.igdbCheckedAt),
+                lt(gameExternalId.igdbCheckedAt, sql`now() - interval '5 minutes'`),
+              ),
+            ),
+            and(
+              eq(gameExternalId.igdbStatus, "miss"),
+              lt(gameExternalId.igdbCheckedAt, sql`now() - interval '30 days'`),
+            ),
           ),
         ),
       )
-      .orderBy(asc(gameExternalId.externalId))
+      .orderBy(sql`${gameExternalId.igdbStatus} = 'miss'`, asc(gameExternalId.externalId))
       .limit(IGDB_APPS_PER_RUN)
       .for("update", { skipLocked: true });
     const appIds = pending.map((row) => row.externalId);
     if (appIds.length > 0) {
       await tx
         .update(gameExternalId)
-        .set({ igdbCheckedAt: sql`now()` })
+        .set({ igdbStatus: "pending", igdbCheckedAt: sql`now()` })
         .where(
           and(eq(gameExternalId.provider, "steam"), inArray(gameExternalId.externalId, appIds)),
         );
@@ -481,13 +571,15 @@ async function matchGames({ config }: Run): Promise<void> {
     await db
       .insert(gameExternalId)
       .values(
-        [...matches].map(([externalId, match]) => ({
-          provider: "steam" as const,
-          externalId,
-          igdbStatus: match.status,
-          gameTitleId: match.status === "matched" ? titleIds.get(match.igdbId) : null,
-          igdbCheckedAt: sql`now()`,
-        })),
+        [...matches]
+          .sort(([a], [b]) => byText(a, b))
+          .map(([externalId, match]) => ({
+            provider: "steam" as const,
+            externalId,
+            igdbStatus: match.status,
+            gameTitleId: match.status === "matched" ? titleIds.get(match.igdbId) : null,
+            igdbCheckedAt: sql`now()`,
+          })),
       )
       .onConflictDoUpdate({
         target: [gameExternalId.provider, gameExternalId.externalId],
@@ -504,6 +596,40 @@ function deleteExpired({ config }: Run): Promise<void> {
   return withGamingDb(config, async (db) => {
     await db.delete(endedLink).where(lt(endedLink.endedAt, sql`now() - interval '7 days'`));
     await db.delete(openidNonce).where(lt(openidNonce.expiresAt, sql`now()`));
+    await deleteUnreadPrivateLibraries(db);
+  });
+}
+
+/**
+ * A private library is deleted when a reading confirms its seventh day, but a paused
+ * or opted-out account is never read again, so the last reading decides.
+ */
+function deleteUnreadPrivateLibraries(db: Database): Promise<void> {
+  return db.transaction(async (tx) => {
+    // Both rows are locked, so an account that resumes right now is left alone.
+    const expired = await tx
+      .select({ accountId: platformAccount.id })
+      .from(platformAccount)
+      .innerJoin(accountSync, eq(accountSync.platformAccountId, platformAccount.id))
+      .where(
+        and(
+          or(eq(platformAccount.paused, true), eq(platformAccount.syncLibrary, false)),
+          eq(accountSync.scope, "library"),
+          eq(accountSync.sourceState, "private"),
+          lte(accountSync.privateSince, sql`now() - interval '7 days'`),
+        ),
+      )
+      .limit(CLAIMS_PER_RUN)
+      .for("no key update", { skipLocked: true });
+    const accountIds = expired.map((row) => row.accountId);
+    if (accountIds.length === 0) return;
+    await tx.delete(gameOwnership).where(inArray(gameOwnership.platformAccountId, accountIds));
+    await tx
+      .update(accountSync)
+      .set({ privateSince: null })
+      .where(
+        and(eq(accountSync.scope, "library"), inArray(accountSync.platformAccountId, accountIds)),
+      );
   });
 }
 
@@ -521,29 +647,7 @@ export async function runCron(env: GamingEnv): Promise<void> {
     });
     const run: Run = { config, steam, requestId, handled: 0, failures: 0 };
     for (const step of [syncSteam, matchGames, deleteExpired]) {
-      try {
-        await step(run);
-      } catch (error) {
-        if (error instanceof EnvironmentMismatchError) throw error;
-        run.failures += 1;
-        if (error instanceof ProviderError) {
-          const { provider, operation, code, status } = error;
-          emitStructuredEvent({
-            ...event,
-            event: "provider_call_failed",
-            level: "warn",
-            provider,
-            operation,
-            outcome: code,
-            status,
-          });
-        } else {
-          reportBackendFailure(
-            { ...event, event: "steam_sync_failed", operation: step.name },
-            error,
-          );
-        }
-      }
+      await isolate(run, step.name, () => step(run));
     }
     emitStructuredEvent({
       ...event,

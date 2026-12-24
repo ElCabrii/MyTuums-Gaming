@@ -194,6 +194,10 @@ export function createSteamWebApiClient({
       const library = readGames(operation, response.game_count, response.games);
       if (library.status !== "found") return library;
       const { games } = library.value;
+      // The full list proves which games are gone, so one cut short must not pass for it.
+      if (games.length < (response.game_count ?? 0)) {
+        throw new ProviderError({ provider: "steam", operation, code: "BAD_RESPONSE" });
+      }
       return {
         status: "found",
         value: { games, playtimeHidden: detectHiddenPlaytime(games, true) },

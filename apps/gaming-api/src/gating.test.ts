@@ -74,6 +74,15 @@ test.each<[string, Partial<GamingEnv>]>([
   expect(connections).toBe(0);
 });
 
+test("a refresh is refused, without using up its cooldown, while ingestion is paused", async () => {
+  const service = createInternalService({ ...env, INGEST_MODE: "paused" }, app);
+  expect(await service.requestRefresh(call(), { linkId })).toMatchObject({
+    ok: false,
+    error: { code: "UNAVAILABLE" },
+  });
+  expect(connections).toBe(0);
+});
+
 test("a caller from another environment, or without the right, is refused", async () => {
   const wrongEnvironment = createInternalService(env, { ...app, environment: "production" });
   expect(await wrongEnvironment.unlinkAccount(call(), { linkId })).toMatchObject({

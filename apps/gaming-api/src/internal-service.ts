@@ -14,7 +14,7 @@ import {
   ProviderError,
   verifySteamOpenId,
 } from "@mytuums-gaming/providers";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { GamingConfig, GamingEnv } from "./config.js";
 import { decodeLibraryCursor, encodeLibraryCursor } from "./cursor.js";
@@ -449,7 +449,19 @@ export function createInternalService(
         input,
         (context, { linkId, linkRevision, publicProfile, syncLibrary, paused }) =>
           commitInTime(context, async (tx) => {
-            const [applied] = await tx
+            const [account] = await tx
+              .select({
+                id: platformAccount.id,
+                appliedRevision: platformAccount.linkRevision,
+                wasRead: sql<boolean>`${platformAccount.syncLibrary} and not ${platformAccount.paused}`,
+              })
+              .from(platformAccount)
+              .where(eq(platformAccount.linkId, linkId))
+              .for("no key update");
+            if (!account) return failure("NOT_FOUND");
+            const { id, appliedRevision, wasRead } = account;
+            if (appliedRevision >= linkRevision) return success({ appliedRevision });
+            await tx
               .update(platformAccount)
               .set({
                 linkRevision,
@@ -458,19 +470,15 @@ export function createInternalService(
                 paused,
                 rev: sql`${platformAccount.rev} + ((${platformAccount.publicProfile}, ${platformAccount.syncLibrary}, ${platformAccount.paused}) is distinct from (${publicProfile}::boolean, ${syncLibrary}::boolean, ${paused}::boolean))::int`,
               })
-              .where(
-                and(
-                  eq(platformAccount.linkId, linkId),
-                  lt(platformAccount.linkRevision, linkRevision),
-                ),
-              )
-              .returning({ appliedRevision: platformAccount.linkRevision });
-            if (applied) return success(applied);
-            const [current] = await tx
-              .select({ appliedRevision: platformAccount.linkRevision })
-              .from(platformAccount)
-              .where(eq(platformAccount.linkId, linkId));
-            return current ? success(current) : failure("NOT_FOUND");
+              .where(eq(platformAccount.id, id));
+            // Nobody read the library meanwhile, so the seven private days start again.
+            if (!wasRead && syncLibrary && !paused) {
+              await tx
+                .update(accountSync)
+                .set({ privateSince: null })
+                .where(eq(accountSync.platformAccountId, id));
+            }
+            return success({ appliedRevision: linkRevision });
           }),
       ),
 
@@ -518,8 +526,10 @@ export function createInternalService(
         { ...rpc, method: "requestRefresh", input: contract.requestRefresh.input, writes: true },
         call,
         input,
-        (context, { linkId }) =>
-          commitInTime(context, async (tx) => {
+        async (context, { linkId }) => {
+          // Nothing would come of it, and the user would lose the refresh for 15 minutes.
+          if (context.config.INGEST_MODE === "paused") return failure("UNAVAILABLE");
+          return commitInTime(context, async (tx) => {
             const [account] = await tx
               .select({ id: platformAccount.id, ...syncFields })
               .from(platformAccount)
@@ -545,7 +555,8 @@ export function createInternalService(
                 ),
               );
             return refresh("queued", cooldownEnd(now));
-          }),
+          });
+        },
       ),
 
     reconcileLinks: (call, input) =>

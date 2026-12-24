@@ -6,7 +6,7 @@ import {
   MOCK_STEAM_APPS,
   MOCK_STEAM_IDS,
 } from "@mytuums-gaming/providers/mock-server";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { startProviders } from "./providers.js";
 import type { GamingEnv } from "../src/config.js";
@@ -204,11 +204,16 @@ test("preferences apply in the order of their revisions, and bump rev only on a 
     service.updateLinkPreferences(call(), { ...base, linkRevision, paused });
   const applied = (appliedRevision: number) => ({ ok: true, data: { appliedRevision } });
 
+  // The first revision MyTuums sends for a new link is 1.
+  expect(await update(1, false)).toEqual(applied(1));
+  const [fresh] = await inDb((db) => db.select().from(platformAccount));
+  expect(fresh).toMatchObject({ publicProfile: true, linkRevision: 1, rev: 2 });
+
   expect(await update(5, true)).toEqual(applied(5));
   expect(await update(4, false)).toEqual(applied(5));
   expect(await update(6, true)).toEqual(applied(6));
   const [account] = await inDb((db) => db.select().from(platformAccount));
-  expect(account).toMatchObject({ paused: true, publicProfile: true, linkRevision: 6, rev: 2 });
+  expect(account).toMatchObject({ paused: true, publicProfile: true, linkRevision: 6, rev: 3 });
 
   expect(
     await service.updateLinkPreferences(call(), {
@@ -366,6 +371,43 @@ describe("the library", () => {
     expect(providers.requests).toContain("GetOwnedGames");
   });
 
+  test("reads as empty only when two full readings in a row say so", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    const before = await library(linkId);
+    const readAs = async (steamId: string) => {
+      await steamNowAnswersLike(steamId);
+      await syncNow(1);
+      expect(providers.requests).toContain("GetOwnedGames");
+    };
+
+    await changeSync({ cursor: { lastFullSyncAt: new Date(0).toISOString() } });
+    await readAs(MOCK_STEAM_IDS.emptyLibrary);
+    expect((await library(linkId)).items).toEqual(before.items);
+    const [sync] = await inDb((db) =>
+      db.select().from(accountSync).where(eq(accountSync.scope, "library")),
+    );
+    // Not counted as the weekly full reading, and read again soon.
+    expect(sync?.cursor).toEqual({
+      lastFullSyncAt: new Date(0).toISOString(),
+      emptyFullReadings: 1,
+    });
+    expect(sync?.nextSyncAt?.getTime()).toBeLessThan(Date.now() + 60 * 60_000);
+
+    // A reading with games, or a private one, starts the count again.
+    await readAs(MOCK_STEAM_IDS.publicLibrary);
+    await changeSync({ cursor: {} });
+    await readAs(MOCK_STEAM_IDS.emptyLibrary);
+    await readAs(MOCK_STEAM_IDS.privateLibrary);
+    await readAs(MOCK_STEAM_IDS.emptyLibrary);
+    const live = () => inDb((db) => db.$count(gameOwnership, isNull(gameOwnership.removedAt)));
+    expect(await live()).toBe(2);
+
+    await readAs(MOCK_STEAM_IDS.emptyLibrary);
+    expect(await live()).toBe(0);
+    expect(await library(linkId)).toMatchObject({ items: [], sync: { status: "ok" } });
+  });
+
   test("hidden playtime does not overwrite known playtime", async () => {
     const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
     await runCron(env);
@@ -409,6 +451,124 @@ describe("the library", () => {
     expect((await library(linkId)).items).toHaveLength(2);
     expect(await inDb((db) => db.$count(accountSync, sql`private_since is not null`))).toBe(0);
   });
+
+  describe("last read as private, of an account nobody reads any more", () => {
+    const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60_000);
+    const privateSince = async () => {
+      const [sync] = await inDb((db) =>
+        db.select().from(accountSync).where(eq(accountSync.scope, "library")),
+      );
+      return sync?.privateSince ?? null;
+    };
+    const privateLibrary = async () => {
+      const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+      await runCron(env);
+      await steamNowAnswersLike(MOCK_STEAM_IDS.privateLibrary);
+      await syncNow();
+      return linkId;
+    };
+
+    test.each([{ paused: true }, { syncLibrary: false }])(
+      "is deleted after seven days with %o",
+      async (change) => {
+        await privateLibrary();
+        await inDb((db) => db.update(platformAccount).set(change));
+        await changeSync({ privateSince: daysAgo(6) });
+        await syncNow();
+        expect(await inDb((db) => db.$count(gameOwnership))).toBe(2);
+        await changeSync({ privateSince: daysAgo(8) });
+        await syncNow();
+        expect(providers.requests).toEqual([]);
+        expect(await inDb((db) => db.$count(gameOwnership))).toBe(0);
+        expect(await privateSince()).toBeNull();
+      },
+    );
+
+    test("counts its private days again once the account is read again", async () => {
+      const linkId = await privateLibrary();
+      const update = (linkRevision: number, paused: boolean, syncLibrary: boolean) =>
+        service.updateLinkPreferences(call(), {
+          linkId,
+          linkRevision,
+          publicProfile: false,
+          syncLibrary,
+          paused,
+        });
+      await update(1, true, false);
+      const stale = daysAgo(8);
+      await changeSync({ privateSince: stale });
+      // Still not read, so still due for deletion.
+      await update(2, false, false);
+      expect(await privateSince()).toEqual(stale);
+
+      await update(3, false, true);
+      expect(await privateSince()).toBeNull();
+      await syncNow();
+      expect(providers.requests).toContain("GetOwnedGames");
+      expect(await inDb((db) => db.$count(gameOwnership))).toBe(2);
+      expect((await privateSince())?.getTime()).toBeGreaterThan(Date.now() - 60_000);
+    });
+  });
+
+  test("a write that times out backs off, and every other account is still synced", async () => {
+    // Claimed in this order, five at a time: the last one is alone in the second group.
+    const { publicLibrary, serverError, malformedJson, rateLimited } = MOCK_STEAM_IDS;
+    const { privateLibrary, emptyLibrary } = MOCK_STEAM_IDS;
+    const steamIds = [
+      publicLibrary,
+      serverError,
+      malformedJson,
+      rateLimited,
+      privateLibrary,
+      emptyLibrary,
+    ];
+    await inDb(async (db) => {
+      const accounts = steamIds.map((providerAccountId) => ({
+        id: newId(),
+        provider: "steam" as const,
+        providerAccountId,
+        displayName: "Player",
+        linkId: newId(),
+        linkedAt: new Date(),
+      }));
+      await db.insert(platformAccount).values(accounts);
+      await db.insert(accountSync).values(
+        accounts.map(({ id }, index) => ({
+          platformAccountId: id,
+          scope: "library",
+          nextSyncAt: new Date(index),
+        })),
+      );
+      await db.insert(gameExternalId).values({ provider: "steam", externalId: "570" });
+    });
+    await inDb((db) =>
+      db.transaction(async (tx) => {
+        // Only the first account's library needs this row.
+        await tx.select().from(gameExternalId).for("update");
+        await runCron(env);
+      }),
+    );
+    const syncs = await inDb((db) =>
+      db
+        .select({
+          steamId: platformAccount.providerAccountId,
+          state: accountSync.sourceState,
+          failures: accountSync.failures,
+          code: accountSync.lastErrorCode,
+          leaseId: accountSync.leaseId,
+        })
+        .from(accountSync)
+        .innerJoin(platformAccount, eq(platformAccount.id, accountSync.platformAccountId)),
+    );
+    const syncOf = (steamId: string) => syncs.find((sync) => sync.steamId === steamId);
+    expect(syncOf(publicLibrary)).toMatchObject({
+      failures: 1,
+      code: "ETIMEDOUT",
+      leaseId: null,
+    });
+    expect(syncOf(privateLibrary)).toMatchObject({ state: "private", failures: 0 });
+    expect(syncOf(emptyLibrary)).toMatchObject({ state: "visible", failures: 0 });
+  }, 30_000);
 
   test("a failed sync backs off and says so, without stopping the others", async () => {
     const failing = await linked(MOCK_STEAM_IDS.rateLimited);
@@ -555,6 +715,29 @@ describe("the library", () => {
       }),
     ).toMatchObject(code("BAD_CURSOR"));
   });
+});
+
+test("a game IGDB did not know is looked up again after a month", async () => {
+  const day = 24 * 60 * 60_000;
+  const miss = (externalId: string, days: number) => ({
+    provider: "steam" as const,
+    externalId,
+    igdbStatus: "miss" as const,
+    igdbCheckedAt: new Date(Date.now() - days * day),
+  });
+  const { matched, alsoMatched } = MOCK_STEAM_APPS;
+  await inDb((db) =>
+    db.insert(gameExternalId).values([miss(matched, 31), miss(alsoMatched, 29), miss("42", 31)]),
+  );
+  await runCron(env);
+  const games = await inDb((db) => db.select().from(gameExternalId));
+  const statusOf = (id: string) => games.find((game) => game.externalId === id)?.igdbStatus;
+  expect([matched, alsoMatched, "42"].map(statusOf)).toEqual(["matched", "miss", "miss"]);
+
+  // Still a miss: it waits another month.
+  providers.requests.length = 0;
+  await runCron(env);
+  expect(providers.requests).toEqual([]);
 });
 
 test("the Cron deletes ended links after a week and nonces that expired", async () => {
