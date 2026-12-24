@@ -1,5 +1,5 @@
 import { localizePath } from "@mytuums-gaming/contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createHandler } from "../src/handler.js";
 import { PATHS, RIOT_DISCLAIMER } from "../src/site.js";
 import { PRODUCTION } from "./support.js";
@@ -191,4 +191,34 @@ it("reports the health of gaming-api, and its own", async () => {
   // A hosted Worker without its binding is broken; one running alone is not.
   expect(await health({})).toBe(503);
   expect(await health({ ENVIRONMENT: "test" })).toBe(200);
+});
+
+it("asks gaming-api for its health once in five seconds, but always after a failure", async () => {
+  let isUp = false;
+  let calls = 0;
+  const cached = createHandler({
+    ...PRODUCTION,
+    GAMING_PUBLIC: {
+      health: () => {
+        calls += 1;
+        return Promise.resolve(
+          isUp
+            ? { ok: true, data: { status: "ok" } }
+            : { ok: false, error: { code: "UNAVAILABLE" } },
+        );
+      },
+    },
+  });
+  const health = async () => (await cached(new Request(`${ORIGIN}/health`))).status;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    expect([await health(), await health(), calls]).toEqual([503, 503, 2]);
+    isUp = true;
+    expect([await health(), await health(), calls]).toEqual([200, 200, 3]);
+    isUp = false;
+    vi.advanceTimersByTime(5000);
+    expect([await health(), calls]).toEqual([503, 4]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

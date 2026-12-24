@@ -18,6 +18,7 @@ import { TermsPage } from "./pages/terms.js";
 import { PATHS } from "./site.js";
 
 const HEALTH_TIMEOUT_MS = 2000;
+const HEALTH_CACHE_MS = 5000;
 
 type Site = {
   environment: Environment;
@@ -115,10 +116,16 @@ export function createApp({ environment, scope, origin, assets, gaming }: Site) 
     c.text(isProduction ? "User-agent: *\nAllow: /\n" : "User-agent: *\nDisallow: /\n"),
   );
   app.get("/live", (c) => c.json({ status: "ok" }, 200, { "cache-control": "private, no-store" }));
+  // Each check opens a database connection, and anyone can ask. A failure is never remembered.
+  let healthyUntil = 0;
   app.get("/health", async (c) => {
-    const isHealthy = gaming
-      ? await isGamingHealthy(gaming, c.env.requestId)
-      : environment === "development" || environment === "test";
+    let isHealthy = Date.now() < healthyUntil;
+    if (!isHealthy) {
+      isHealthy = gaming
+        ? await isGamingHealthy(gaming, c.env.requestId)
+        : environment === "development" || environment === "test";
+      if (isHealthy) healthyUntil = Date.now() + HEALTH_CACHE_MS;
+    }
     return c.json({ status: isHealthy ? "ok" : "unavailable" }, isHealthy ? 200 : 503, {
       "cache-control": "private, no-store",
     });
