@@ -27,6 +27,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "vitest run --exclude \"**/*.int.test.ts\"",
     "test:integration": "vitest run .int.test.ts",
+    "deploy": "tsx scripts/deploy.ts",
     "db:generate": "drizzle-kit generate --config drizzle.config.ts",
     "db:check": "drizzle-kit check --config drizzle.config.ts",
     "db:test:setup": "tsx scripts/setup-test-db.ts",
@@ -45,6 +46,8 @@
     "@typescript/native": "catalog:",
     "drizzle-kit": "^0.31.11",
     "tsx": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "wrangler": "catalog:",
+    "zod": "catalog:"
   }
 }

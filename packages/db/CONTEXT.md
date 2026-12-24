@@ -14,6 +14,7 @@ database. The design is in [TRD.md](../../TRD.md), "Data model".
 | `src/link-lock.ts`            | the lock that linking and unlinking share                              |
 | `src/grants.ts`               | what the app login may do                                              |
 | `src/migrate.ts`              | `migrateDatabase`: migrations, then the identity row, then grants      |
+| `scripts/deploy.ts`           | the deploy CLI ([README](../../README.md#deploy))                      |
 | `src/testing/`                | a throwaway database with its own two logins                           |
 | `compose.dev.yml`             | local Postgres: `55444` dev, `55442` test, `55443` PgBouncer over test |
 
@@ -43,8 +44,8 @@ database. The design is in [TRD.md](../../TRD.md), "Data model".
 
 ## Before the first hosted migration
 
-No command here touches a hosted database yet; the deploy CLI will call
-`migrateDatabase`. The owner prepares each cluster once:
+Only the deploy CLI touches a hosted database, through `migrateDatabase`. The owner
+prepares each cluster once:
 
 1. Create the migration and app logins. The app login gets no inherited role, not
    even `pg_read_all_data`: `assertEnvironmentIdentity` refuses it.

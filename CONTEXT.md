@@ -4,19 +4,20 @@ MyTuums-Gaming links gaming accounts to MyTuums and serves `stats.mytuums.com`.
 pnpm 12 + Turborepo on Node 24, strict TypeScript, Cloudflare Workers and
 PlanetScale Postgres. The design and its reasons are in [TRD.md](TRD.md).
 
-| Workspace                | Package                         | Owns                                                                                        |
-| ------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------- |
-| `apps/gaming-api`        | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, proof verification                           |
-| `apps/stats-web`         | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                                                 |
-| `packages/db`            | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards ([context](packages/db/CONTEXT.md)) |
-| `packages/providers`     | `@mytuums-gaming/providers`     | Steam and IGDB clients, the loopback mock                                                   |
-| `packages/contract`      | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec                         |
-| `packages/observability` | `@mytuums-gaming/observability` | what may be logged                                                                          |
-| `packages/tsconfig`      | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                                              |
+| Workspace                | Package                         | Owns                                                                                                        |
+| ------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `apps/gaming-api`        | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, proof verification                                           |
+| `apps/stats-web`         | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                                                                 |
+| `packages/db`            | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI ([context](packages/db/CONTEXT.md)) |
+| `packages/providers`     | `@mytuums-gaming/providers`     | Steam and IGDB clients, the loopback mock                                                                   |
+| `packages/contract`      | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec                                         |
+| `packages/observability` | `@mytuums-gaming/observability` | what may be logged                                                                                          |
+| `packages/tsconfig`      | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                                                              |
 
 Phase 1A is implemented and not deployed. Phase 1B adds `apps/gaming-ingest` and the
-Riot client. A deploy CLI does not exist yet. CI (`.github/workflows/ci.yml`) runs
-`pnpm verify:ci` and the Postgres suites, and deploys nothing.
+Riot client. Only the owner deploys, with the deploy CLI
+([README](README.md#deploy)). CI (`.github/workflows/ci.yml`) runs `pnpm verify:ci` and
+the Postgres suites, and deploys nothing.
 
 ## Where a change goes
 
@@ -37,6 +38,7 @@ Riot client. A deploy CLI does not exist yet. CI (`.github/workflows/ci.yml`) ru
 | A Worker variable, binding or secret name | all three `wrangler*.jsonc` of that app                                            |
 | A new logged event or field               | `packages/observability/src/events.ts`; a new field needs its own check there      |
 | A new readable route in logs              | the word lists in `packages/observability/src/route.ts`; until then it logs as `*` |
+| What a deploy checks, and its order       | `packages/db/scripts/deploy.ts`                                                    |
 | What CI runs                              | `.github/workflows/ci.yml`                                                         |
 | Lint, TypeScript, shared versions         | root configs, `packages/tsconfig`, the catalog in `pnpm-workspace.yaml`            |
 
@@ -56,9 +58,14 @@ Riot client. A deploy CLI does not exist yet. CI (`.github/workflows/ci.yml`) ru
   `mytuums-gaming-<environment>-api`, entrypoint `StatsPublicService`, with props
   `{ caller: "stats-web", environment }`; `gaming-api` refuses any other caller or
   environment. Tests in both apps pin these names.
-- **A raw `wrangler deploy` of `gaming-api` is forbidden during a freeze.** It writes the
-  configured `MAINTENANCE_MODE=off` and `INGEST_MODE=on` over the live values, which ends
-  the freeze. This holds until the deploy CLI exists and keeps the live ones.
+- **Never run a raw `wrangler deploy` of `gaming-api`.** It writes the configured
+  `MAINTENANCE_MODE=off` and `INGEST_MODE=on` over the live values, which ends a freeze.
+  The deploy CLI keeps the live ones and stops while writes are frozen.
+- **`MAINTENANCE_MODE=writes-blocked` stops every write, the Cron included.**
+  `INGEST_MODE=paused` stops only the providers: expired nonces, ended links and private
+  libraries are still deleted on time.
+- **`STEAM_LINKING_STATUS` tells the public what is true.** It stays `coming-soon` in
+  production until MyTuums lets people link Steam.
 - **Placement belongs on `stats-web`.** Cloudflare ignores it on an RPC callee.
 - **Logged fields are a closed list.** No field exists for a link ID, SteamID,
   PUUID, display name or URL, and every value is checked again at run time.

@@ -8,7 +8,7 @@
   },
   "production": {
     "host": "<record: host of the mytuums-gaming cluster>",
-    "branch": "<record: branch id, the part after the dot in a login>",
+    "branch": "8turrfs1kds0",
     "database": "mytuums_gaming",
     "migratorRole": "<record: role that owns the database, without the branch>",
     "appRole": "<record: role the Worker uses, without the branch>"
