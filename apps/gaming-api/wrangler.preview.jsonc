@@ -19,6 +19,9 @@
   ],
   "vars": {
     "ENVIRONMENT": "preview",
+    // WARNING: a raw `wrangler deploy` writes these two values over the live ones, so it ends
+    // a freeze. Never run it while MAINTENANCE_MODE is "writes-blocked" or INGEST_MODE is
+    // "paused", until the deploy CLI exists and keeps the live values.
     "MAINTENANCE_MODE": "off",
     "INGEST_MODE": "on",
   },

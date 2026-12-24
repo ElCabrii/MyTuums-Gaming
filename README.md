@@ -72,6 +72,12 @@ There is no deploy command yet. These need the owner:
 
 `stats-web` takes no secret. Deploy `gaming-api` first: `stats-web` binds to it.
 
+> [!WARNING]
+> **Never run a raw `wrangler deploy` of `gaming-api` during a freeze**, that is while the
+> live `MAINTENANCE_MODE` is `writes-blocked` or `INGEST_MODE` is `paused`. It resets both
+> to the `off` and `on` of the `wrangler.*.jsonc` file, which allows writes and starts the
+> Cron again. This holds until the deploy CLI exists and keeps the live values.
+
 ## Documentation
 
 | Document                                         | Answers                                     |

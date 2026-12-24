@@ -15,7 +15,8 @@ PlanetScale Postgres. The design and its reasons are in [TRD.md](TRD.md).
 | `packages/tsconfig`      | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                                              |
 
 Phase 1A is implemented and not deployed. Phase 1B adds `apps/gaming-ingest` and the
-Riot client. A deploy CLI and CI workflows do not exist yet.
+Riot client. A deploy CLI does not exist yet. CI (`.github/workflows/ci.yml`) runs
+`pnpm verify:ci` and the Postgres suites, and deploys nothing.
 
 ## Where a change goes
 
@@ -36,6 +37,7 @@ Riot client. A deploy CLI and CI workflows do not exist yet.
 | A Worker variable, binding or secret name | all three `wrangler*.jsonc` of that app                                            |
 | A new logged event or field               | `packages/observability/src/events.ts`; a new field needs its own check there      |
 | A new readable route in logs              | the word lists in `packages/observability/src/route.ts`; until then it logs as `*` |
+| What CI runs                              | `.github/workflows/ci.yml`                                                         |
 | Lint, TypeScript, shared versions         | root configs, `packages/tsconfig`, the catalog in `pnpm-workspace.yaml`            |
 
 ## Cross-cutting invariants
@@ -54,6 +56,9 @@ Riot client. A deploy CLI and CI workflows do not exist yet.
   `mytuums-gaming-<environment>-api`, entrypoint `StatsPublicService`, with props
   `{ caller: "stats-web", environment }`; `gaming-api` refuses any other caller or
   environment. Tests in both apps pin these names.
+- **A raw `wrangler deploy` of `gaming-api` is forbidden during a freeze.** It writes the
+  configured `MAINTENANCE_MODE=off` and `INGEST_MODE=on` over the live values, which ends
+  the freeze. This holds until the deploy CLI exists and keeps the live ones.
 - **Placement belongs on `stats-web`.** Cloudflare ignores it on an RPC callee.
 - **Logged fields are a closed list.** No field exists for a link ID, SteamID,
   PUUID, display name or URL, and every value is checked again at run time.
