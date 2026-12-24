@@ -1,0 +1,22 @@
+{
+  "name": "@mytuums-gaming/observability",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:unit": "vitest run"
+  },
+  "devDependencies": {
+    "@mytuums-gaming/tsconfig": "workspace:*",
+    "@typescript/native": "catalog:",
+    "vitest": "catalog:"
+  }
+}

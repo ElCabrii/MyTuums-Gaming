@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "./base.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["@cloudflare/workers-types"],
+    // stats-web renders with Hono's JSX; there is no React in this repository.
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx"
+  }
+}

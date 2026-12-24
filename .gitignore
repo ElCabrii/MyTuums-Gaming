@@ -1,0 +1,27 @@
+node_modules/
+.turbo/
+
+# Build outputs
+dist/
+*.tsbuildinfo
+.wrangler/
+
+# Environment: also covers stray backups such as `.env.bak`
+.env*
+.dev.vars*
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Paraglide (generated); only settings.json is source in the inlang project
+apps/stats-web/src/paraglide/
+apps/stats-web/project.inlang/*
+!apps/stats-web/project.inlang/settings.json
+
+# agent-browser saved sessions and inspection artifacts
+.agent-browser/

@@ -1,0 +1,43 @@
+{
+  "name": "my-tuums-gaming",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": "^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "lint": "pnpm lint:oxlint && eslint eslint.config.ts && turbo run lint",
+    "lint:oxlint": "oxlint --deny-warnings",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit -p tsconfig.json && turbo run typecheck",
+    "test:unit": "turbo run test:unit --concurrency=1",
+    "test:integration": "turbo run test:integration --concurrency=1",
+    "verify:fast": "pnpm build && pnpm lint && pnpm typecheck && pnpm format:check && pnpm test:unit",
+    "verify": "pnpm verify:ci && pnpm db:test:setup && pnpm test:integration",
+    "verify:ci": "pnpm verify:fast && turbo run db:check",
+    "contract:hash": "pnpm --filter @mytuums-gaming/contract contract:hash",
+    "db:generate": "pnpm --filter @mytuums-gaming/db db:generate",
+    "db:test:setup": "pnpm --filter @mytuums-gaming/db db:test:setup",
+    "dev:db:down": "pnpm --filter @mytuums-gaming/db dev:db:down",
+    "dev:db:reset": "pnpm --filter @mytuums-gaming/db dev:db:reset"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@mytuums-gaming/tsconfig": "workspace:*",
+    "@oxlint/plugins": "1.98.0",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "eslint": "^10.17.0",
+    "oxlint": "1.98.0",
+    "prettier": "^3.10.3",
+    "prettier-plugin-tailwindcss": "^0.8.1",
+    "turbo": "^2.11.14",
+    "typescript": "catalog:",
+    "typescript-eslint": "^8.76.0",
+    "wrangler": "catalog:"
+  }
+}

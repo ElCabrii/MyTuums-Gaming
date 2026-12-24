@@ -1,0 +1,27 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Wait 7 days before using a new package version, in case it is harmful.
+minimumReleaseAge: 10080
+
+# Resolve every package's optional peers from the workspace root, so `pg`'s types
+# cannot give packages/db a second drizzle-orm with its own private type identity.
+resolvePeersFromWorkspaceRoot: true
+
+allowBuilds:
+  esbuild: true
+  workerd: true
+
+# The versions MyTuums runs. Move them together with MyTuums: packages/contract is
+# vendored there and must behave the same under both repositories' Zod.
+catalog:
+  zod: ^4.6.7
+  hono: 5.0.3
+  "@typescript/native": "npm:typescript@^7.0.2"
+  typescript: "npm:@typescript/typescript6@^6.0.2"
+  "@types/node": ^24.19.5
+  "@cloudflare/workers-types": 5.20261211.1
+  wrangler: 4.173.1
+  tsx: ^4.23.16
+  vitest: ^5.1.2

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalPassThroughEnv": ["TMPDIR"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      // Paraglide writes its git-ignored messages into `src/`, so a cached build
+      // must restore them too or `lint` and `typecheck` cannot resolve them.
+      "outputs": ["dist/**", ".wrangler/dist/**", "src/paraglide/**"]
+    },
+    // Source-only packages: their build is a typecheck and writes nothing.
+    "@mytuums-gaming/db#build": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@mytuums-gaming/providers#build": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "lint": {
+      "dependsOn": ["build"],
+      // Every package's `eslint .` reads the root config.
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/eslint.config.ts"]
+    },
+    "typecheck": {
+      "dependsOn": ["build"]
+    },
+    // Artifact tests run the built Workers.
+    "test:unit": {
+      "dependsOn": ["build"],
+      "cache": false
+    },
+    "test:integration": {
+      "dependsOn": ["build"],
+      "passThroughEnv": ["PG_TEST_ADMIN_URL", "PG_TEST_PORT"],
+      "cache": false
+    },
+    "db:check": {
+      "cache": false
+    }
+  }
+}

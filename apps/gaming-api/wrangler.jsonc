@@ -1,0 +1,25 @@
+{
+  // Local and dry-run configuration. It deploys nothing: hosted environments get
+  // their own wrangler.preview.jsonc and wrangler.production.jsonc.
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "mytuums-gaming-build-api",
+  "account_id": "734f3b84571b1967e6940140a0b7d75f",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "upload_source_maps": true,
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "issues": { "enabled": true },
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": false,
+      "persist": true,
+    },
+    "traces": { "enabled": false },
+  },
+}

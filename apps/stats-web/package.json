@@ -1,0 +1,29 @@
+{
+  "name": "@mytuums-gaming/stats-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "wrangler deploy --dry-run --outdir .wrangler/dist",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:unit": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@mytuums-gaming/contract": "workspace:*",
+    "@mytuums-gaming/observability": "workspace:*",
+    "hono": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@inlang/paraglide-js": "3.5.1",
+    "@mytuums-gaming/tsconfig": "workspace:*",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.3",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  }
+}
