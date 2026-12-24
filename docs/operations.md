@@ -165,10 +165,10 @@ wrangler file over the live modes, which ends a freeze.
 Both modes stay as they are at the next deploy, unless a flag changes them. While writes are
 frozen, a deploy without `--maintenance` stops.
 
-| Flag                           | What stops                                                                       | What goes on                                 |
-| ------------------------------ | -------------------------------------------------------------------------------- | -------------------------------------------- |
-| `--maintenance=writes-blocked` | every change that MyTuums asks for, which gets `MAINTENANCE`, and the whole Cron | reading, and the public site                 |
-| `--ingest=paused`              | the Cron's calls to Steam and IGDB, and a refresh that a person asks for         | linking, unlinking, and the Cron's deletions |
+| Flag                           | What stops                                                                                                 | What goes on                                 |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, and the whole Cron | reading, and the public site                 |
+| `--ingest=paused`              | the Cron's calls to Steam and IGDB, and a refresh that a person asks for                                   | linking, unlinking, and the Cron's deletions |
 
 `--maintenance=off` and `--ingest=on` end them. Keep a freeze short: it also stops the
 deletions that the privacy policy promises.

@@ -547,7 +547,8 @@ export function createInternalService(
   return {
     beginLink: (call, input) =>
       runRpc(
-        { ...rpc, method: "beginLink", input: contract.beginLink.input },
+        // It writes nothing, but the link would be refused after the whole sign-in at Steam.
+        { ...write, method: "beginLink", input: contract.beginLink.input },
         call,
         input,
         beginLink,

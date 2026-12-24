@@ -95,7 +95,8 @@ someone else has linked answers `ALREADY_LINKED`: it is never moved.
 1. The binding must name this environment, or the answer is `UNAVAILABLE`.
 2. The caller must be allowed to use the method, and the input must parse, or the answer is
    `INVALID_ARGUMENT`.
-3. A write is refused with `MAINTENANCE` while writes are blocked.
+3. A write is refused with `MAINTENANCE` while writes are blocked. So is `beginLink`, or people
+   would sign in at Steam for a link that is then refused.
 4. The method runs until the caller's `deadline`. After it no connection opens, a running
    statement is cut off, and the answer is `UNAVAILABLE`.
 

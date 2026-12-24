@@ -195,6 +195,19 @@ describe("linking", () => {
     const input = { provider: "riot" as const, linkId: newId(), existingUserLinkIds: [], proof };
     expect(await service.linkAccount(call(), input)).toMatchObject(code("PROOF_INVALID"));
   });
+
+  test("a write freeze refuses a link before the person signs in at Steam", async () => {
+    const input = {
+      provider: "steam" as const,
+      state: "s".repeat(32),
+      nonce: "n".repeat(32),
+      codeChallenge: "c".repeat(43),
+      returnTo: "https://mytuums.com/link/steam?state=opaque",
+    };
+    const frozen = createInternalService({ ...env, MAINTENANCE_MODE: "writes-blocked" }, app);
+    expect(await frozen.beginLink(call(), input)).toMatchObject(code("MAINTENANCE"));
+    expect(await service.beginLink(call(), input)).toMatchObject({ ok: true });
+  });
 });
 
 test("preferences apply in the order of their revisions, and bump rev only on a change", async () => {
