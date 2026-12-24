@@ -12,7 +12,13 @@ export const LEGAL_UPDATED = "2026-12-24T00:00:00.000Z";
 export const RIOT_DISCLAIMER = `${SITE_NAME} isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.`;
 
 /** What every page needs to render itself. The locale comes from the URL alone. */
-export type PageContext = { locale: Locale; origin: string; environment: Environment };
+export type PageContext = {
+  locale: Locale;
+  origin: string;
+  environment: Environment;
+  /** Whether MyTuums lets people link Steam yet. No page may claim it before. */
+  isSteamLive: boolean;
+};
 
 /** English paths; `localizePath` adds `/fr`. */
 export const PATHS = {

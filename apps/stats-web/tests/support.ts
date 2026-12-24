@@ -18,6 +18,7 @@ export const PRODUCTION: StatsEnv = {
   STATS_ORIGIN: "https://stats.mytuums.com",
   ACCESS_MODE: "public",
   PUBLIC_PROFILE_SCOPE: "sample",
+  STEAM_LINKING_STATUS: "coming-soon",
 };
 
 export const TEAM = "https://synthetic-team.cloudflareaccess.com";
@@ -30,4 +31,5 @@ export const PREVIEW: StatsEnv = {
   ACCESS_TEAM_DOMAIN: TEAM,
   ACCESS_AUDIENCE: AUDIENCE,
   PUBLIC_PROFILE_SCOPE: "opted-in",
+  STEAM_LINKING_STATUS: "live",
 };

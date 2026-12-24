@@ -31,6 +31,9 @@
     "STATS_ORIGIN": "https://stats.mytuums.com",
     "ACCESS_MODE": "public",
     "PUBLIC_PROFILE_SCOPE": "sample",
+    // Set to "live" once MyTuums lets people link Steam, and move LEGAL_UPDATED in src/site.ts
+    // with it: the privacy policy changes too.
+    "STEAM_LINKING_STATUS": "coming-soon",
   },
   "observability": {
     "enabled": true,

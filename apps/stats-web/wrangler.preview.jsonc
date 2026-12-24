@@ -35,6 +35,7 @@
     // While it is empty the Worker refuses every request.
     "ACCESS_AUDIENCE": "",
     "PUBLIC_PROFILE_SCOPE": "opted-in",
+    "STEAM_LINKING_STATUS": "live",
   },
   "observability": {
     "enabled": true,

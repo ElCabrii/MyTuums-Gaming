@@ -28,6 +28,9 @@ function configure(env: StatsEnv, fetchKeys?: typeof fetch) {
   const environment = environmentSchema.parse(env.ENVIRONMENT);
   const isOpen = env.ACCESS_MODE === "public";
   if (isOpen && environment === "preview") throw new Error("Preview must stay behind Access.");
+  const steamLinking = env.STEAM_LINKING_STATUS;
+  if (steamLinking !== "coming-soon" && steamLinking !== "live")
+    throw new Error("STEAM_LINKING_STATUS must be coming-soon or live.");
   return {
     environment,
     authorize: isOpen
@@ -41,6 +44,7 @@ function configure(env: StatsEnv, fetchKeys?: typeof fetch) {
       environment,
       scope: publicProfileScopeSchema.parse(env.PUBLIC_PROFILE_SCOPE),
       origin: env.STATS_ORIGIN,
+      isSteamLive: steamLinking === "live",
       assets: env.ASSETS,
       gaming: env.GAMING_PUBLIC,
     }),

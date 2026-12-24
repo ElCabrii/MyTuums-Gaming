@@ -7,22 +7,30 @@ import { SAMPLES } from "../sample-data.js";
 import { MYTUUMS_ORIGIN, PATHS, SITE_NAME, type PageContext } from "../site.js";
 
 export function HomePage(context: PageContext) {
-  const { locale, origin } = context;
+  const { locale, origin, isSteamLive } = context;
   const o = { locale };
   const sampleLol = localizePath(PATHS.sampleLol, locale);
   const sampleTft = localizePath(PATHS.sampleTft, locale);
 
   const games = [
-    { name: "Steam", isLive: true, text: m.home_steam_text(undefined, o), sample: null },
+    {
+      name: "Steam",
+      isLive: isSteamLive,
+      status: isSteamLive ? m.home_status_live(undefined, o) : m.home_status_soon(undefined, o),
+      text: isSteamLive ? m.home_steam_text(undefined, o) : m.home_steam_soon_text(undefined, o),
+      sample: null,
+    },
     {
       name: "League of Legends",
       isLive: false,
+      status: m.home_status_pending(undefined, o),
       text: m.home_lol_text(undefined, o),
       sample: { href: sampleLol, label: m.home_lol_sample(undefined, o) },
     },
     {
       name: "Teamfight Tactics",
       isLive: false,
+      status: m.home_status_pending(undefined, o),
       text: m.home_tft_text(undefined, o),
       sample: { href: sampleTft, label: m.home_tft_sample(undefined, o) },
     },
@@ -70,16 +78,14 @@ export function HomePage(context: PageContext) {
         </section>
 
         <section class="mt-24">
-          <h2 class="text-2xl font-bold tracking-tight">{m.home_games_title(undefined, o)}</h2>
+          <h2 class="text-2xl font-bold tracking-tight">
+            {isSteamLive ? m.home_games_title(undefined, o) : m.home_games_soon_title(undefined, o)}
+          </h2>
           <ul class="mt-6 border-b">
             {games.map((game) => (
               <li class="grid gap-x-8 gap-y-2 border-t py-6 md:grid-cols-[1fr_1fr_2fr]">
                 <h3 class="text-lg font-semibold">{game.name}</h3>
-                <p class={game.isLive ? "font-medium" : "text-muted-foreground"}>
-                  {game.isLive
-                    ? m.home_status_live(undefined, o)
-                    : m.home_status_pending(undefined, o)}
-                </p>
+                <p class={game.isLive ? "font-medium" : "text-muted-foreground"}>{game.status}</p>
                 <div class="max-w-[60ch] space-y-2 leading-relaxed">
                   <p>{game.text}</p>
                   {game.sample && (

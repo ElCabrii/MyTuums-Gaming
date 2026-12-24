@@ -11,4 +11,6 @@ export interface StatsEnv {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUDIENCE?: string;
   PUBLIC_PROFILE_SCOPE: string;
+  /** "coming-soon" until MyTuums lets people link Steam, then "live". Only the wording changes. */
+  STEAM_LINKING_STATUS: string;
 }

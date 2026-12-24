@@ -1,5 +1,6 @@
 import {
   healthResultSchema,
+  localizePath,
   publicationDecision,
   type Environment,
   type Locale,
@@ -24,6 +25,7 @@ type Site = {
   environment: Environment;
   scope: PublicProfileScope;
   origin: string;
+  isSteamLive: boolean;
   assets: StatsEnv["ASSETS"];
   gaming: StatsEnv["GAMING_PUBLIC"];
 };
@@ -50,7 +52,7 @@ async function isGamingHealthy(
   }
 }
 
-export function createApp({ environment, scope, origin, assets, gaming }: Site) {
+export function createApp({ environment, scope, origin, isSteamLive, assets, gaming }: Site) {
   const app = new Hono<AppEnv>();
   const isProduction = environment === "production";
 
@@ -60,12 +62,19 @@ export function createApp({ environment, scope, origin, assets, gaming }: Site) 
   };
   /** The one 404. It never says why, and never echoes the address. */
   const notFound = (c: Context<AppEnv>, locale: Locale) =>
-    send(c, <NotFoundPage locale={locale} origin={origin} environment={environment} />, 404);
+    send(c, <NotFoundPage {...{ locale, origin, environment, isSteamLive }} />, 404);
 
   // The path alone picks the locale: no cookie and no Accept-Language is ever read.
   for (const locale of ["en", "fr"] as const) {
-    const context = { locale, origin, environment };
+    const context = { locale, origin, environment, isSteamLive };
     const pages = new Hono<AppEnv>();
+
+    // Known pages only: on a profile address a redirect would differ from the one 404.
+    for (const path of Object.values(PATHS)) {
+      const page = localizePath(path, locale);
+      if (page === "/") continue;
+      app.get(`${page}/`, (c) => c.redirect(`${page}${new URL(c.req.url).search}`, 301));
+    }
 
     pages.get(PATHS.home, (c) => send(c, <HomePage {...context} />));
     pages.get(PATHS.privacy, (c) => send(c, <PrivacyPage {...context} />));

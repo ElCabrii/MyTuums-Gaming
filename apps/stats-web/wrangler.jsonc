@@ -30,6 +30,7 @@
     "STATS_ORIGIN": "http://localhost:3011",
     "ACCESS_MODE": "public",
     "PUBLIC_PROFILE_SCOPE": "opted-in",
+    "STEAM_LINKING_STATUS": "live",
   },
   "observability": {
     "enabled": true,

@@ -10,9 +10,16 @@ describe.each([
     host: "preview-stats.mytuums.com",
     access: "access",
     scope: "opted-in",
+    steam: "live",
   },
-  { environment: "production", host: "stats.mytuums.com", access: "public", scope: "sample" },
-])("wrangler.$environment.jsonc", ({ environment, host, access, scope }) => {
+  {
+    environment: "production",
+    host: "stats.mytuums.com",
+    access: "public",
+    scope: "sample",
+    steam: "coming-soon",
+  },
+])("wrangler.$environment.jsonc", ({ environment, host, access, scope, steam }) => {
   const config = read(`wrangler.${environment}.jsonc`);
 
   it("serves one host from Frankfurt, through the Worker only", () => {
@@ -27,6 +34,7 @@ describe.each([
       STATS_ORIGIN: `https://${host}`,
       ACCESS_MODE: access,
       PUBLIC_PROFILE_SCOPE: scope,
+      STEAM_LINKING_STATUS: steam,
     });
   });
 
@@ -41,7 +49,7 @@ describe.each([
     ]);
     expect(config.hyperdrive).toEqual([]);
     expect(JSON.stringify(config)).not.toMatch(
-      /DATABASE_URL|postgres|STEAM_|RIOT_|TWITCH_|IGDB_|API_KEY|CLIENT_SECRET/,
+      /DATABASE_URL|postgres|STEAM_(?!LINKING_STATUS)|RIOT_|TWITCH_|IGDB_|API_KEY|CLIENT_SECRET/,
     );
   });
 

@@ -17,6 +17,7 @@ export function OptOutPage(context: PageContext) {
     >
       <Document title={title} lead={m.optout_lead(undefined, o)}>
         <Section title={m.optout_unlink_title(undefined, o)}>
+          {!context.isSteamLive && <p>{m.optout_unlink_soon(undefined, o)}</p>}
           <ol class="marker:text-link list-decimal space-y-2 pl-5 marker:font-semibold">
             <li>{m.optout_unlink_step1(undefined, o)}</li>
             <li>{m.optout_unlink_step2(undefined, o)}</li>

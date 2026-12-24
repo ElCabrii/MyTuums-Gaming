@@ -65,10 +65,65 @@ it("keeps languages apart when both are rendered at once", async () => {
   );
   const rendered = await Promise.all(responses.map((response) => response.text()));
   rendered.forEach((page, index) => {
-    expect(page.includes("Ce que vous pouvez lier")).toBe(index % 2 === 1);
-    expect(page.includes("What you can link")).toBe(index % 2 === 0);
+    expect(page.includes("Ce que vous pourrez lier")).toBe(index % 2 === 1);
+    expect(page.includes("What you will be able to link")).toBe(index % 2 === 0);
   });
 });
+
+// Riot reviews this site, so it may not say Steam linking is open before it is.
+describe.each([
+  {
+    status: "coming-soon",
+    says: {
+      en: [
+        "Coming soon to MyTuums",
+        "nothing to unlink today",
+        "No gaming account can be linked yet",
+      ],
+      fr: [
+        "Bientôt sur MyTuums",
+        "rien à délier aujourd’hui",
+        "Aucun compte de jeu ne peut encore",
+      ],
+    },
+  },
+  {
+    status: "live",
+    says: {
+      en: ["Live on MyTuums", "Choose Unlink", "Steam is the only source in use"],
+      fr: ["Disponible sur MyTuums", "Choisissez Délier", "Steam est la seule source en service"],
+    },
+  },
+])("while Steam linking is $status", ({ status, says }) => {
+  const site = createHandler({ ...PRODUCTION, STEAM_LINKING_STATUS: status });
+  const isLive = status === "live";
+
+  it.each(["en", "fr"] as const)("the %s pages say so, and never the opposite", async (locale) => {
+    const texts = await Promise.all(
+      [PATHS.home, PATHS.optOut, PATHS.privacy].map(async (path) =>
+        (await site(new Request(`${ORIGIN}${localizePath(path, locale)}`))).text(),
+      ),
+    );
+    texts.forEach((text, index) => expect(text).toContain(says[locale][index]));
+    expect(/Live on MyTuums|Disponible sur MyTuums/.test(texts.join())).toBe(isLive);
+    expect(/only source in use|seule source en service/.test(texts.join())).toBe(isLive);
+    expect(/nothing to unlink today|rien à délier/.test(texts.join())).toBe(!isLive);
+  });
+});
+
+it("serves nothing when it does not know whether Steam linking is live", async () => {
+  const unsure = createHandler({ ...PRODUCTION, STEAM_LINKING_STATUS: "" });
+  expect((await unsure(new Request(`${ORIGIN}/`))).status).toBe(500);
+});
+
+it.each(pages.filter(({ url }) => url !== "/"))(
+  "$url/ moves to the address without the slash",
+  async ({ url }) => {
+    const response = await get(`${url}/?ref=x`);
+    expect(response.status).toBe(301);
+    expect(response.headers.get("location")).toBe(`${url}?ref=x`);
+  },
+);
 
 it("says a sample is a sample, with parseable structured data", async () => {
   const english = await (await get(PATHS.sampleLol)).text();
@@ -86,6 +141,11 @@ it("answers every profile address with one 404 that reveals nothing", async () =
       "/tft/kr/Hide%20on%20bush-KR1",
       "/lol/euw/%3Cscript%3E-x",
       "/p/abcdefghijklmnop",
+      // A redirect here would tell these apart from the rest.
+      "/lol/euw/elcabrii-euw/",
+      "/tft/euw/elcabrii-euw/",
+      "/p/abcdefghijklmnop/",
+      "/no-such-page/",
       "/no-such-page",
     ]) {
       const response = await get(`${prefix}${path}`);
