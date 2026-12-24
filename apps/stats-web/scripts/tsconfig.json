@@ -1,0 +1,10 @@
+{
+  "extends": "@mytuums-gaming/tsconfig/node.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // The script holds functions that run in the page.
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "allowImportingTsExtensions": true
+  },
+  "include": ["."]
+}

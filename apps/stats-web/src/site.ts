@@ -23,9 +23,12 @@ export type PageContext = {
 /** English paths; `localizePath` adds `/fr`. */
 export const PATHS = {
   home: "/",
-  sampleLol: "/sample/lol/euw/elcabrii-euw",
-  sampleTft: "/sample/tft/euw/elcabrii-euw",
+  sampleLol: "/sample/lol/euw/exampleplayer-sample",
+  sampleTft: "/sample/tft/euw/exampleplayer-sample",
   privacy: "/legal/privacy",
   terms: "/legal/terms",
   optOut: "/opt-out",
 } as const;
+
+/** What the sitemap lists. A sample is "noindex", so it must never be here. */
+export const INDEXED_PATHS = [PATHS.home, PATHS.privacy, PATHS.terms, PATHS.optOut];

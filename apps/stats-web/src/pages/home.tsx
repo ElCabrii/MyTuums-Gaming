@@ -44,14 +44,20 @@ export function HomePage(context: PageContext) {
   return (
     <Layout
       {...context}
-      title={`${SITE_NAME}: ${m.home_title(undefined, o)}`}
+      title={`${SITE_NAME} | ${m.home_title(undefined, o)}`}
       description={m.home_description(undefined, o)}
       path={PATHS.home}
+      // Google reads the name of a site from its root address, on the French page too.
       jsonLd={{
-        "@type": "Organization",
-        name: "MyTuums",
-        url: MYTUUMS_ORIGIN,
-        logo: `${origin}/icon.svg`,
+        "@type": "WebSite",
+        name: SITE_NAME,
+        url: `${origin}/`,
+        publisher: {
+          "@type": "Organization",
+          name: "MyTuums",
+          url: MYTUUMS_ORIGIN,
+          logo: `${origin}/icon.svg`,
+        },
       }}
     >
       <div class="mx-auto max-w-6xl px-4 sm:px-6">

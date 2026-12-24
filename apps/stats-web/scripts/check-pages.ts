@@ -1,0 +1,188 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { text } from "node:stream/consumers";
+import { parseArgs } from "node:util";
+import { PATHS } from "../src/site.ts";
+
+// `pnpm --filter @mytuums-gaming/stats-web check:pages`: opens every page of a running
+// stats-web in a real browser, in both languages and both themes, and looks for what a unit
+// test cannot see. `--origin=<url>` checks another server, `--screenshots=<folder>` keeps
+// pictures. It needs the agent-browser CLI, and its own sessions leave other browsers alone.
+
+const { values: options } = parseArgs({
+  options: {
+    origin: { type: "string", default: "http://localhost:3011" },
+    screenshots: { type: "string" },
+  },
+});
+const { origin } = new URL(options.origin);
+
+/** The narrowest phone, then every width where the layout changes, where it breaks first. */
+const WIDTHS = [320, 640, 768, 1024, 1280];
+const MIN_TARGET_PX = 24;
+const PAGES = [
+  ...Object.values(PATHS).map((path) => ({ path, status: 200 })),
+  { path: "/no-such-page", status: 404 },
+].flatMap(({ path, status }) => [
+  { path, status },
+  { path: path === "/" ? "/fr" : `/fr${path}`, status },
+]);
+
+/** What `agent-browser batch --json` prints for one command. */
+type Reply = {
+  command: string[];
+  error: string | null;
+  result: {
+    messages?: { type: string; text: string }[];
+    errors?: { text: string }[];
+    requests?: { url: string; status?: number; resourceType: string }[];
+    cookies?: { name: string }[];
+    violations?: { id: string; help: string; nodes: { target: string[] }[] }[];
+    result?: string[] | null;
+  } | null;
+};
+
+async function browser(session: string, commands: string[][]): Promise<Reply[]> {
+  const child = spawn("agent-browser", ["--session", session, "batch", "--json"], {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  // Rejects when agent-browser is not installed.
+  await once(child, "spawn");
+  child.stdin.end(JSON.stringify(commands));
+  // SAFETY: the format of agent-browser 0.37; `check` reports a field that goes missing.
+  return JSON.parse(await text(child.stdout)) as Reply[];
+}
+
+/** Runs in the page, as text: it can use nothing from outside itself. */
+function chooseTheme(isLight: boolean) {
+  if (document.documentElement.classList.contains("light") !== isLight)
+    document.querySelector<HTMLElement>("[data-theme-toggle]")?.click();
+}
+
+/** Runs in the page, as text: it can use nothing from outside itself. */
+async function inspect({ isLight, minTarget }: { isLight: boolean; minTarget: number }) {
+  await document.fonts.ready;
+  const problems: string[] = [];
+  const root = document.documentElement;
+  const name = (element: Element) =>
+    `<${element.localName}> "${element.textContent.trim().slice(0, 40)}"`;
+
+  const color = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.content;
+  if (root.classList.contains("light") !== isLight || color !== (isLight ? "#ffffff" : "#09090b"))
+    problems.push("does not show the chosen theme");
+
+  // The menu and the table count too.
+  for (const details of document.querySelectorAll("details")) details.open = true;
+
+  if (root.scrollWidth > innerWidth)
+    problems.push(`scrolls sideways by ${root.scrollWidth - innerWidth} px`);
+  for (const element of document.body.querySelectorAll(":not(.sr-only)"))
+    if (element.clientWidth && element.scrollWidth > element.clientWidth + 1)
+      problems.push(`${name(element)} is wider than its box`);
+
+  const row = [...(document.querySelector("header > div")?.children ?? [])]
+    .filter((element) => element.checkVisibility())
+    .map((element) => element.getBoundingClientRect());
+  if (new Set(row.map(({ top, height }) => Math.round(top + height / 2))).size !== 1)
+    problems.push("the header is not on one row");
+  if (![...document.querySelectorAll("header nav a")].some((link) => link.checkVisibility()))
+    problems.push("the header leads nowhere");
+
+  for (const target of document.querySelectorAll<HTMLElement>("a, button, summary")) {
+    // Focus shows the "Skip to content" link.
+    target.focus();
+    const { width, height } = target.getBoundingClientRect();
+    if (target.checkVisibility() && Math.min(width, height) < minTarget)
+      problems.push(`${name(target)} is only ${width} x ${height} px`);
+  }
+  return problems;
+}
+
+async function check(
+  session: string,
+  { path, status }: (typeof PAGES)[number],
+  width: number,
+  isLight: boolean,
+) {
+  const theme = isLight ? "light" : "dark";
+  const commands = [
+    ["console", "--clear"],
+    ["errors", "--clear"],
+    ["network", "requests", "--clear"],
+    ["open", `${origin}${path}`],
+    ["a11y"],
+  ];
+  if (options.screenshots) {
+    const file = `${path.slice(1).replaceAll("/", "-") || "en"}-${theme}-${width}.png`;
+    commands.push(["screenshot", "--full", join(resolve(options.screenshots), file)]);
+  }
+  commands.push(
+    ["eval", `(${inspect.toString()})(${JSON.stringify({ isLight, minTarget: MIN_TARGET_PX })})`],
+    // Again, now that the menu and the table are open.
+    ["a11y"],
+    ["console"],
+    ["errors"],
+    ["network", "requests"],
+    ["cookies"],
+  );
+
+  const problems = new Set<string>();
+  const replies = await browser(session, commands);
+  const fields = new Set(replies.flatMap(({ result }) => Object.keys(result ?? {})));
+  for (const field of ["result", "violations", "messages", "errors", "requests", "cookies"])
+    if (!fields.has(field)) problems.add(`agent-browser reports no "${field}": check its version`);
+  for (const { command, error, result } of replies) {
+    if (error) problems.add(`"${command[0]}" failed: ${error}`);
+    for (const problem of result?.result ?? []) problems.add(problem);
+    for (const { id, help, nodes } of result?.violations ?? [])
+      problems.add(
+        `${help} (axe ${id}): ${nodes.map(({ target }) => target.join(" ")).join(", ")}`,
+      );
+    for (const { type, text } of result?.messages ?? []) problems.add(`console ${type}: ${text}`);
+    for (const { text } of result?.errors ?? []) problems.add(`uncaught: ${text}`);
+    for (const { name } of result?.cookies ?? []) problems.add(`sets the cookie ${name}`);
+    for (const request of result?.requests ?? []) {
+      const expected = request.resourceType === "Document" ? status : 200;
+      if (new URL(request.url).origin !== origin) problems.add(`calls ${request.url}`);
+      else if (request.status !== expected)
+        problems.add(`${request.url} answers ${request.status}, not ${expected}`);
+    }
+  }
+  for (const problem of problems) console.error(`${path} (${theme}, ${width} px): ${problem}`);
+  return problems.size;
+}
+
+await fetch(`${origin}/live`).catch((error: Error) => {
+  throw new Error(`Nothing answers at ${origin}. Start stats-web first.`, { cause: error });
+});
+if (options.screenshots) mkdirSync(options.screenshots, { recursive: true });
+
+// One browser per width, side by side. All of them end before an error does, so all are closed.
+const runs = await Promise.allSettled(
+  WIDTHS.map(async (width) => {
+    const session = `stats-web-pages-${width}`;
+    let problems = 0;
+    try {
+      await browser(session, [["set", "viewport", `${width}`, "800"]]);
+      for (const isLight of [false, true]) {
+        await browser(session, [
+          ["open", origin],
+          ["eval", `(${chooseTheme.toString()})(${isLight})`],
+        ]);
+        for (const page of PAGES) problems += await check(session, page, width, isLight);
+      }
+    } finally {
+      await browser(session, [["close"]]);
+    }
+    return problems;
+  }),
+);
+let problems = 0;
+for (const run of runs) {
+  if (run.status === "rejected") throw run.reason;
+  problems += run.value;
+}
+console.log(`${WIDTHS.length * 2 * PAGES.length} page views, ${problems} problems.`);
+if (problems) process.exitCode = 1;

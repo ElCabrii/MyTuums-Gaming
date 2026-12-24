@@ -11,6 +11,8 @@ describe.each([
     access: "access",
     scope: "opted-in",
     steam: "live",
+    // The Worker checks Access, so no file may be served without it.
+    isWorkerFirst: true,
   },
   {
     environment: "production",
@@ -18,17 +20,25 @@ describe.each([
     access: "public",
     scope: "sample",
     steam: "coming-soon",
+    // Files skip the Worker in Frankfurt and take their headers from public/_headers.
+    isWorkerFirst: false,
   },
-])("wrangler.$environment.jsonc", ({ environment, host, access, scope, steam }) => {
+])("wrangler.$environment.jsonc", ({ environment, host, access, scope, steam, isWorkerFirst }) => {
   const config = read(`wrangler.${environment}.jsonc`);
 
-  it("serves one host from Frankfurt, through the Worker only", () => {
+  it("serves one host, with the Worker in Frankfurt", () => {
     expect(config.name).toBe(`mytuums-gaming-${environment}-stats`);
     expect(config.routes).toEqual([{ pattern: host, custom_domain: true }]);
     expect(config.placement).toEqual({ region: "aws:eu-central-1" });
     expect(config.workers_dev).toBe(false);
     expect(config.preview_urls).toBe(false);
-    expect(config.assets).toMatchObject({ run_worker_first: true, not_found_handling: "none" });
+    expect(config.assets).toMatchObject({
+      run_worker_first: isWorkerFirst,
+      not_found_handling: "none",
+    });
+    expect(config.minify).toBe(true);
+    // The deploy reads the running version from /live.
+    expect(config.version_metadata).toEqual({ binding: "CF_VERSION_METADATA" });
     expect(config.vars).toMatchObject({
       ENVIRONMENT: environment,
       STATS_ORIGIN: `https://${host}`,
@@ -49,7 +59,7 @@ describe.each([
     ]);
     expect(config.hyperdrive).toEqual([]);
     expect(JSON.stringify(config)).not.toMatch(
-      /DATABASE_URL|postgres|STEAM_(?!LINKING_STATUS)|RIOT_|TWITCH_|IGDB_|API_KEY|CLIENT_SECRET/,
+      /DATABASE_URL|postgres|STEAM_(?!LINKING_STATUS)|RIOT_(?!VERIFY_TOKEN)|TWITCH_|IGDB_|API_KEY|CLIENT_SECRET/,
     );
   });
 

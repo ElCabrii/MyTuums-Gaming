@@ -3,6 +3,7 @@ import type { Child } from "hono/jsx";
 import { raw } from "hono/html";
 import manifest from "../../dist/manifest.json";
 import { m } from "../paraglide/messages.js";
+import { alternates } from "../search.js";
 import { MYTUUMS_ORIGIN, PATHS, RIOT_DISCLAIMER, SITE_NAME, type PageContext } from "../site.js";
 
 type JsonLd = { "@type": string; [property: string]: string | JsonLd };
@@ -18,51 +19,75 @@ type LayoutProps = PageContext & {
   children?: Child;
 };
 
+const OG_LOCALES = { en: "en_GB", fr: "fr_FR" };
 const NAV_LINK = "text-muted-foreground hover:text-foreground inline-flex min-h-11 items-center";
+const HEADER_BUTTON =
+  "hover:bg-muted inline-flex min-h-11 items-center justify-center rounded-md border px-3 font-medium lg:min-h-9";
 
 function Header({ locale, path }: Pick<LayoutProps, "locale" | "path">) {
   const o = { locale };
   const other = locale === "en" ? "fr" : "en";
+  const pages = (
+    <>
+      <a href={localizePath(PATHS.sampleLol, locale)} class={NAV_LINK}>
+        {m.nav_sample(undefined, o)}
+      </a>
+      <a href={localizePath(PATHS.optOut, locale)} class={NAV_LINK}>
+        {m.nav_opt_out(undefined, o)}
+      </a>
+    </>
+  );
+  const controls = (
+    <>
+      <button
+        type="button"
+        data-theme-toggle
+        class="text-muted-foreground hover:text-foreground js:inline-flex hidden min-h-11 items-center"
+      >
+        {m.theme_toggle(undefined, o)}
+      </button>
+      <a
+        href={localizePath(path ?? PATHS.home, other)}
+        hreflang={other}
+        lang={other}
+        class={NAV_LINK}
+      >
+        {other === "fr" ? "Français" : "English"}
+      </a>
+      <a href={MYTUUMS_ORIGIN} class={HEADER_BUTTON}>
+        {m.open_mytuums(undefined, o)}
+      </a>
+    </>
+  );
+  // French needs some 900 px on one row, so a narrower screen gets a menu, which works without
+  // JavaScript. Both are rendered: only recent browsers let CSS force a <details> open.
   return (
-    <header class="border-b">
-      <div class="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center gap-x-5 px-4 sm:px-6">
+    <header class="relative border-b text-sm">
+      <div class="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center gap-x-2 px-4 sm:gap-x-5 sm:px-6">
         <a href={localizePath(PATHS.home, locale)} class="flex min-h-11 items-center gap-2.5">
           <img src="/icon.svg" alt="" width="28" height="28" />
-          <span class="font-semibold tracking-tight">
+          <span class="text-base font-semibold tracking-tight">
             MyTuums <span class="text-muted-foreground font-normal">Gaming Stats</span>
           </span>
         </a>
-        <nav aria-label={m.nav_label(undefined, o)} class="hidden gap-5 text-sm md:flex">
-          <a href={localizePath(PATHS.sampleLol, locale)} class={NAV_LINK}>
-            {m.nav_sample(undefined, o)}
-          </a>
-          <a href={localizePath(PATHS.optOut, locale)} class={NAV_LINK}>
-            {m.nav_opt_out(undefined, o)}
-          </a>
+        <nav aria-label={m.nav_label(undefined, o)} class="hidden gap-5 lg:flex">
+          {pages}
         </nav>
-        <div class="ml-auto flex items-center gap-4 text-sm">
-          <button
-            type="button"
-            data-theme-toggle
-            class="text-muted-foreground hover:text-foreground js:inline-flex hidden min-h-11 items-center"
+        <div class="ml-auto hidden items-center gap-4 lg:flex">{controls}</div>
+        <details class="ml-auto lg:hidden">
+          <summary
+            class={`${HEADER_BUTTON} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}
           >
-            {m.theme_toggle(undefined, o)}
-          </button>
-          <a
-            href={localizePath(path ?? PATHS.home, other)}
-            hreflang={other}
-            lang={other}
-            class={NAV_LINK}
+            {m.nav_menu(undefined, o)}
+          </summary>
+          <nav
+            aria-label={m.nav_label(undefined, o)}
+            class="bg-background absolute inset-x-0 top-full z-10 flex flex-col border-y px-4 py-3 sm:left-auto sm:w-72 sm:border-l sm:px-6"
           >
-            {other === "fr" ? "Français" : "English"}
-          </a>
-          <a
-            href={MYTUUMS_ORIGIN}
-            class="hover:bg-muted hidden min-h-9 items-center rounded-md border px-3 font-medium sm:inline-flex"
-          >
-            {m.open_mytuums(undefined, o)}
-          </a>
-        </div>
+            {pages}
+            {controls}
+          </nav>
+        </details>
       </div>
     </header>
   );
@@ -102,10 +127,11 @@ function Footer({ locale }: Pick<LayoutProps, "locale">) {
 export function Layout(props: LayoutProps) {
   const { locale, origin, environment, title, description, path, jsonLd, children } = props;
   const isIndexed = props.isIndexable !== false && environment === "production";
-  const url = (to: "en" | "fr") => new URL(localizePath(path ?? PATHS.home, to), origin).href;
-  const [stylesheet, script] = [
+  const urls = path && alternates(path, origin);
+  const [stylesheet, script, font] = [
     manifest["client/styles.css"].file,
     manifest["client/theme.ts"].file,
+    manifest["client/fonts/inter-latin-wght-normal.woff2"].file,
   ];
 
   return (
@@ -117,24 +143,33 @@ export function Layout(props: LayoutProps) {
         <meta name="description" content={description} />
         <meta name="robots" content={isIndexed ? "index, follow" : "noindex, nofollow"} />
         <meta name="theme-color" content="#09090b" />
-        {path && (
+        {urls && (
           <>
-            <link rel="canonical" href={url(locale)} />
-            <link rel="alternate" hreflang="en" href={url("en")} />
-            <link rel="alternate" hreflang="fr" href={url("fr")} />
-            <link rel="alternate" hreflang="x-default" href={url("en")} />
+            <link rel="canonical" href={urls[locale]} />
+            {Object.entries(urls).map(([language, href]) => (
+              <link rel="alternate" hreflang={language} href={href} />
+            ))}
             <meta property="og:type" content="website" />
             <meta property="og:site_name" content={SITE_NAME} />
             <meta property="og:title" content={title} />
             <meta property="og:description" content={description} />
-            <meta property="og:url" content={url(locale)} />
-            <meta property="og:locale" content={locale === "en" ? "en_GB" : "fr_FR"} />
+            <meta property="og:url" content={urls[locale]} />
+            <meta property="og:locale" content={OG_LOCALES[locale]} />
+            <meta
+              property="og:locale:alternate"
+              content={OG_LOCALES[locale === "en" ? "fr" : "en"]}
+            />
             <meta property="og:image" content={`${origin}/og.png`} />
             <meta property="og:image:width" content="1200" />
             <meta property="og:image:height" content="630" />
+            <meta
+              property="og:image:alt"
+              content={`${SITE_NAME} | ${m.home_title(undefined, { locale })}`}
+            />
             <meta name="twitter:card" content="summary_large_image" />
           </>
         )}
+        <link rel="preload" href={`/${font}`} as="font" type="font/woff2" crossorigin="anonymous" />
         <link rel="icon" type="image/svg+xml" href="/icon.svg" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         <link rel="stylesheet" href={`/${stylesheet}`} />

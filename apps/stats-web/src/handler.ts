@@ -4,6 +4,7 @@ import { createAccessVerifier } from "./access.js";
 import { createApp } from "./app.js";
 import type { StatsEnv } from "./env.js";
 
+/** Production serves files without this Worker, so public/_headers repeats these. */
 const SECURITY_HEADERS = {
   "strict-transport-security": "max-age=31536000; includeSubDomains",
   "x-content-type-options": "nosniff",
@@ -47,6 +48,8 @@ function configure(env: StatsEnv, fetchKeys?: typeof fetch) {
       isSteamLive: steamLinking === "live",
       assets: env.ASSETS,
       gaming: env.GAMING_PUBLIC,
+      riotToken: env.RIOT_VERIFY_TOKEN,
+      version: env.CF_VERSION_METADATA,
     }),
   };
 }

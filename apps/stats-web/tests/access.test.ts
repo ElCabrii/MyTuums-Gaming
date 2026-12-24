@@ -85,7 +85,8 @@ it("fails closed when the signing keys are missing, redirected, malformed or too
 
 it("guards every preview route and asset, and marks what it serves as private", async () => {
   const handle = createHandler(PREVIEW, keys);
-  const paths = ["/", "/fr", "/live", "/health", "/robots.txt", "/icon.svg", "/lol/euw/a-b"];
+  const paths = `/ /fr /live /health /robots.txt /sitemap.xml /riot.txt /.well-known/security.txt
+    /favicon.ico /icon.svg /assets/x.js /lol/euw/a-b`.split(/\s+/);
   for (const path of paths) expect((await handle(withToken(undefined, path))).status).toBe(403);
 
   const jwt = await token();
@@ -98,6 +99,7 @@ it("guards every preview route and asset, and marks what it serves as private", 
   expect(await (await handle(withToken(jwt))).text()).toContain('content="noindex, nofollow"');
   const robots = await handle(withToken(jwt, "/robots.txt"));
   expect(await robots.text()).toBe("User-agent: *\nDisallow: /\n");
+  expect((await handle(withToken(jwt, "/sitemap.xml"))).status).toBe(404);
   // Scope "opted-in" opens no profile either: none can be looked up yet.
   expect((await handle(withToken(jwt, "/lol/euw/a-b"))).status).toBe(404);
 });

@@ -16,10 +16,13 @@ import { OptOutPage } from "./pages/opt-out.js";
 import { PrivacyPage } from "./pages/privacy.js";
 import { SamplePage } from "./pages/sample.js";
 import { TermsPage } from "./pages/terms.js";
-import { PATHS } from "./site.js";
+import { sitemap } from "./search.js";
+import { CONTACT_EMAIL, PATHS } from "./site.js";
 
 const HEALTH_TIMEOUT_MS = 2000;
 const HEALTH_CACHE_MS = 5000;
+/** RFC 9116 wants less than a year. */
+const SECURITY_CONTACT_MS = 360 * 86_400_000;
 
 type Site = {
   environment: Environment;
@@ -28,6 +31,8 @@ type Site = {
   isSteamLive: boolean;
   assets: StatsEnv["ASSETS"];
   gaming: StatsEnv["GAMING_PUBLIC"];
+  riotToken: StatsEnv["RIOT_VERIFY_TOKEN"];
+  version: StatsEnv["CF_VERSION_METADATA"];
 };
 type AppEnv = { Bindings: { requestId: string } };
 
@@ -52,7 +57,8 @@ async function isGamingHealthy(
   }
 }
 
-export function createApp({ environment, scope, origin, isSteamLive, assets, gaming }: Site) {
+export function createApp(site: Site) {
+  const { environment, scope, origin, isSteamLive, assets, gaming, riotToken, version } = site;
   const app = new Hono<AppEnv>();
   const isProduction = environment === "production";
 
@@ -117,14 +123,42 @@ export function createApp({ environment, scope, origin, isSteamLive, assets, gam
     return new Response(response.body, { status: response.status, headers });
   };
   app.get("/assets/*", asset("public, max-age=31536000, immutable"));
-  for (const file of ["/icon.svg", "/apple-touch-icon.png", "/og.svg", "/og.png"])
+  for (const file of ["/favicon.ico", "/icon.svg", "/apple-touch-icon.png", "/og.svg", "/og.png"])
     app.get(file, asset("public, max-age=86400"));
 
   // Crawlers must be able to open a "noindex" page to obey it, so production blocks nothing.
   app.get("/robots.txt", (c) =>
-    c.text(isProduction ? "User-agent: *\nAllow: /\n" : "User-agent: *\nDisallow: /\n"),
+    c.text(
+      isProduction
+        ? `User-agent: *\nAllow: /\n\nSitemap: ${origin}/sitemap.xml\n`
+        : "User-agent: *\nDisallow: /\n",
+    ),
   );
-  app.get("/live", (c) => c.json({ status: "ok" }, 200, { "cache-control": "private, no-store" }));
+  app.get("/sitemap.xml", (c) =>
+    isProduction
+      ? c.body(sitemap(origin), 200, { "content-type": "application/xml; charset=utf-8" })
+      : notFound(c, "en"),
+  );
+  app.get("/riot.txt", (c) =>
+    riotToken
+      ? c.text(riotToken, 200, { "cache-control": "public, max-age=300" })
+      : notFound(c, "en"),
+  );
+  app.get("/.well-known/security.txt", (c) => {
+    // Counted from the deploy, so it expires only once nobody maintains the site any more.
+    const deployedAt = Date.parse(version?.timestamp ?? "") || Date.now();
+    return c.text(`Contact: mailto:${CONTACT_EMAIL}
+Expires: ${new Date(deployedAt + SECURITY_CONTACT_MS).toISOString()}
+Preferred-Languages: en, fr
+Canonical: ${origin}/.well-known/security.txt
+`);
+  });
+  // The deploy waits here for the version it has just uploaded.
+  app.get("/live", (c) =>
+    c.json({ status: "ok", version: version?.tag || version?.id || "local" }, 200, {
+      "cache-control": "private, no-store",
+    }),
+  );
   // Each check opens a database connection, and anyone can ask. A failure is never remembered.
   let healthyUntil = 0;
   app.get("/health", async (c) => {

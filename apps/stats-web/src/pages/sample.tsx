@@ -1,7 +1,7 @@
 import { localizePath, type RiotGame } from "@mytuums-gaming/contract";
 import { Layout } from "../components/layout.js";
 import { PrimaryLink } from "../components/link.js";
-import { MatchRow } from "../components/match-row.js";
+import { isGoodResult, MatchRow } from "../components/match-row.js";
 import { RankLadder } from "../components/rank-ladder.js";
 import { formatPercent, formatQueue, formatTier } from "../format.js";
 import { m } from "../paraglide/messages.js";
@@ -19,33 +19,24 @@ const TIER_DOT = {
 };
 
 export function SamplePage({ game, ...context }: PageContext & { game: RiotGame }) {
-  const { locale, origin } = context;
+  const { locale } = context;
   const o = { locale };
   const { gameName, tagLine, rank, history, matches } = SAMPLES[game];
   const { name, path } = game === "lol" ? GAMES[0] : GAMES[1];
-  const title = m.sample_title({ name: gameName, tag: tagLine, game: name }, o);
-  const description = m.sample_description({ game: name }, o);
-
   const total = rank.wins + rank.losses;
   const winRate = rank.wins / total;
-  const good = matches.filter((match) =>
-    match.placement === null ? match.result === "win" : match.placement <= 4,
-  ).length;
+  const good = matches.filter(isGoodResult).length;
+  const register = (
+    <PrimaryLink href={`${MYTUUMS_ORIGIN}/register`}>{m.sample_register(undefined, o)}</PrimaryLink>
+  );
 
   return (
     <Layout
       {...context}
-      title={title}
-      description={description}
+      title={m.sample_title({ name: gameName, tag: tagLine, game: name }, o)}
+      description={m.sample_description({ game: name }, o)}
       path={path}
       isIndexable={false}
-      jsonLd={{
-        "@type": "ProfilePage",
-        name: title,
-        description,
-        url: new URL(localizePath(path, locale), origin).href,
-        mainEntity: { "@type": "Person", name: `${gameName} #${tagLine}`, description },
-      }}
     >
       <div class="bg-notice text-notice-foreground">
         <p class="mx-auto max-w-6xl px-4 py-3 text-pretty sm:px-6">
@@ -62,7 +53,7 @@ export function SamplePage({ game, ...context }: PageContext & { game: RiotGame 
             </h1>
             <p class="text-muted-foreground mt-2">{m.sample_region(undefined, o)}</p>
           </div>
-          <PrimaryLink href={MYTUUMS_ORIGIN}>{m.sample_claim(undefined, o)}</PrimaryLink>
+          {register}
         </div>
 
         <nav aria-label={m.sample_games_label(undefined, o)} class="mt-8 flex gap-6 border-b">
@@ -142,12 +133,14 @@ export function SamplePage({ game, ...context }: PageContext & { game: RiotGame 
 
         <section class="bg-card mt-16 flex flex-wrap items-center justify-between gap-6 rounded-sm px-6 py-8">
           <div class="max-w-[60ch]">
-            <h2 class="text-xl font-bold tracking-tight">{m.sample_claim_title(undefined, o)}</h2>
+            <h2 class="text-xl font-bold tracking-tight">
+              {m.sample_register_title(undefined, o)}
+            </h2>
             <p class="text-muted-foreground mt-2 leading-relaxed">
-              {m.sample_claim_text(undefined, o)}
+              {m.sample_register_text(undefined, o)}
             </p>
           </div>
-          <PrimaryLink href={MYTUUMS_ORIGIN}>{m.sample_claim(undefined, o)}</PrimaryLink>
+          {register}
         </section>
       </div>
     </Layout>

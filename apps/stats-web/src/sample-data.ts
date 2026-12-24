@@ -81,8 +81,9 @@ function sample(
   const rank = snapshot(current, 0);
   return {
     game,
-    gameName: "ElCabrii",
-    tagLine: "EUW",
+    // No player can have this Riot ID: a tag line has 3 to 5 characters.
+    gameName: "ExamplePlayer",
+    tagLine: "SAMPLE",
     rank: { ...rank, wins, losses },
     history: [
       ...earlier.map((position, index) => snapshot(position, earlier.length - index)),

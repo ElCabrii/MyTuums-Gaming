@@ -3,7 +3,8 @@
  * what to hide: a route missing here logs as `*`, never as a value.
  */
 const ROUTE_WORDS = new Set(
-  `assets fr health legal live lol opt-out p privacy refresh robots.txt sample steam terms tft
+  `.well-known assets favicon.ico fr health legal live lol opt-out p privacy refresh riot.txt
+  robots.txt sample security.txt sitemap.xml steam terms tft
   br eune euw jp kr lan las me na oce ru sg tr tw vn`.split(/\s+/),
 );
 

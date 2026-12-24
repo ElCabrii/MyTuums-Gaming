@@ -30,16 +30,24 @@ export function RankLadder({ history, locale }: { history: RankPoint[]; locale: 
     tier: TIERS[Math.floor(rung / DIVISIONS.length)] ?? "PLATINUM",
     division: DIVISIONS[rung % DIVISIONS.length] ?? "IV",
   }));
-  const points = history.map((point, index) => ({
-    x: 3 + (index / Math.max(1, history.length - 1)) * 93,
-    y: Math.round((top + 1 - rungOf(point) - point.leaguePoints / 100) * RUNG_HEIGHT),
-    date: formatDate(point.capturedAt, locale),
-    rank: formatTier(point.tier, point.division, locale),
-    leaguePoints: point.leaguePoints,
-  }));
+  const points = history.map((point, index) => {
+    const climbed = rungOf(point) + point.leaguePoints / 100;
+    const rank = formatTier(point.tier, point.division, locale);
+    return {
+      climbed,
+      x: 3 + (index / Math.max(1, history.length - 1)) * 93,
+      y: Math.round((top + 1 - climbed) * RUNG_HEIGHT),
+      date: formatDate(point.capturedAt, locale),
+      rank,
+      leaguePoints: point.leaguePoints,
+      fullRank: `${rank}, ${m.league_points({ count: point.leaguePoints }, o)}`,
+    };
+  });
   const first = points[0];
   const last = points.at(-1);
   if (!first || !last) return null;
+  const highest = points.reduce((best, point) => (point.climbed > best.climbed ? point : best));
+  const lowest = points.reduce((worst, point) => (point.climbed < worst.climbed ? point : worst));
 
   return (
     <figure>
@@ -56,7 +64,14 @@ export function RankLadder({ history, locale }: { history: RankPoint[]; locale: 
           class="w-0 flex-1 overflow-visible"
           role="img"
           aria-label={m.ladder_summary(
-            { from: first.rank, start: first.date, to: last.rank, end: last.date },
+            {
+              from: first.fullRank,
+              start: first.date,
+              to: last.fullRank,
+              end: last.date,
+              highest: highest.fullRank,
+              lowest: lowest.fullRank,
+            },
             o,
           )}
         >
@@ -86,7 +101,7 @@ export function RankLadder({ history, locale }: { history: RankPoint[]; locale: 
           </g>
           {points.map((point) => (
             <g class="group">
-              <title>{`${point.date}: ${point.rank}, ${m.league_points({ count: point.leaguePoints }, o)}`}</title>
+              <title>{m.ladder_point({ date: point.date, rank: point.fullRank }, o)}</title>
               <circle cx={`${point.x}%`} cy={point.y} r="16" class="fill-transparent" />
               <circle
                 cx={`${point.x}%`}
@@ -103,22 +118,30 @@ export function RankLadder({ history, locale }: { history: RankPoint[]; locale: 
         <span>{first.date}</span>
         <span>{last.date}</span>
       </figcaption>
-      <details class="mt-3 text-sm">
-        <summary class="text-muted-foreground hover:text-foreground w-fit cursor-pointer">
+      <details class="text-sm">
+        <summary class="text-muted-foreground hover:text-foreground w-fit cursor-pointer py-3">
           {m.ladder_table(undefined, o)}
         </summary>
-        <table class="mt-2 w-full max-w-md text-left tabular-nums">
+        <table class="w-full max-w-md text-left tabular-nums">
           <thead class="text-muted-foreground">
             <tr>
-              <th class="py-1 font-medium">{m.ladder_date(undefined, o)}</th>
-              <th class="py-1 font-medium">{m.ladder_rank(undefined, o)}</th>
-              <th class="py-1 text-right font-medium">{m.ladder_points(undefined, o)}</th>
+              <th scope="col" class="py-1 font-medium">
+                {m.ladder_date(undefined, o)}
+              </th>
+              <th scope="col" class="py-1 font-medium">
+                {m.ladder_rank(undefined, o)}
+              </th>
+              <th scope="col" class="py-1 text-right font-medium">
+                {m.ladder_points(undefined, o)}
+              </th>
             </tr>
           </thead>
           <tbody>
             {points.map((point) => (
               <tr class="border-t">
-                <td class="py-1">{point.date}</td>
+                <th scope="row" class="py-1 font-normal">
+                  {point.date}
+                </th>
                 <td class="py-1">{point.rank}</td>
                 <td class="py-1 text-right">{point.leaguePoints}</td>
               </tr>

@@ -13,4 +13,8 @@ export interface StatsEnv {
   PUBLIC_PROFILE_SCOPE: string;
   /** "coming-soon" until MyTuums lets people link Steam, then "live". Only the wording changes. */
   STEAM_LINKING_STATUS: string;
+  /** What /riot.txt answers, to prove to Riot who owns the domain. Empty means a 404. */
+  RIOT_VERIFY_TOKEN?: string;
+  /** Absent only in tests. */
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
 }

@@ -1,20 +1,28 @@
 import type { Locale, RankDto } from "@mytuums-gaming/contract";
 import { m } from "./paraglide/messages.js";
 
-export const formatDate = (iso: string, locale: Locale, dateStyle: "medium" | "long" = "medium") =>
-  new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "fr-FR", {
-    dateStyle,
-    timeZone: "UTC",
-  }).format(new Date(iso));
+/** Built once per language when the Worker starts: an Intl formatter is slow to build. */
+const perLocale = <T>(build: (language: string) => T) => ({
+  en: build("en-GB"),
+  fr: build("fr-FR"),
+});
+const dates = (dateStyle: "medium" | "long") =>
+  perLocale((language) => new Intl.DateTimeFormat(language, { dateStyle, timeZone: "UTC" }));
 
-export const formatNumber = (value: number, locale: Locale, digits = 0) =>
-  new Intl.NumberFormat(locale, {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value);
+const DATES = { medium: dates("medium"), long: dates("long") };
+const RATIOS = perLocale(
+  (language) =>
+    new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+);
+const PERCENTS = perLocale(
+  (language) => new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 0 }),
+);
 
-export const formatPercent = (ratio: number, locale: Locale) =>
-  new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(ratio);
+export const formatDate = (iso: string, locale: Locale, style: keyof typeof DATES = "medium") =>
+  DATES[style][locale].format(new Date(iso));
+/** With one decimal. */
+export const formatRatio = (value: number, locale: Locale) => RATIOS[locale].format(value);
+export const formatPercent = (ratio: number, locale: Locale) => PERCENTS[locale].format(ratio);
 
 export const formatDuration = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

@@ -3,6 +3,7 @@
   "name": "mytuums-gaming-production-stats",
   "account_id": "734f3b84571b1967e6940140a0b7d75f",
   "main": "src/index.ts",
+  "minify": true,
   "compatibility_date": "2026-12-08",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
@@ -12,12 +13,16 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": true,
+    // Files come from the nearest data center with the headers of public/_headers, and only
+    // pages reach the Worker in Frankfurt.
+    "run_worker_first": false,
     "html_handling": "none",
     "not_found_handling": "none",
   },
   // On the caller, because Cloudflare ignores placement on an RPC callee.
   "placement": { "region": "aws:eu-central-1" },
+  // Lets /live say which version answers, so a deploy can wait for its own.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "services": [
     {
       "binding": "GAMING_PUBLIC",
@@ -34,6 +39,9 @@
     // Set to "live" once MyTuums lets people link Steam, and move LEGAL_UPDATED in src/site.ts
     // with it: the privacy policy changes too.
     "STEAM_LINKING_STATUS": "coming-soon",
+    // The text Riot asks for at /riot.txt to prove who owns this domain. It is public. Riot says
+    // to remove it once verified: while it is empty, /riot.txt is a 404.
+    "RIOT_VERIFY_TOKEN": "",
   },
   "observability": {
     "enabled": true,

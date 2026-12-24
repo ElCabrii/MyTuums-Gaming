@@ -53,6 +53,11 @@ describe("sanitizeRoutePath", () => {
   it.each([
     ["/", "/"],
     ["/fr/legal/privacy", "/fr/legal/privacy"],
+    ["/.well-known/security.txt", "/.well-known/security.txt"],
+    ["/riot.txt", "/riot.txt"],
+    ["/favicon.ico", "/favicon.ico"],
+    ["/sitemap.xml", "/sitemap.xml"],
+    ["/.well-known/planted", "/.well-known/*"],
     ["https://stats.mytuums.com/opt-out?token=planted#planted", "/opt-out"],
     ["/lol/euw/Planted-EUW", "/lol/euw/*"],
     // A Riot ID may equal a route word: name "opt", tag "out".

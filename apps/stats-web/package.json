@@ -8,8 +8,9 @@
     "paraglide": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide --strategy baseLocale",
     "build": "pnpm paraglide && vite build && wrangler deploy --dry-run --outdir .wrangler/dist",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p client/tsconfig.json",
-    "test:unit": "vitest run"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p client/tsconfig.json && tsc --noEmit -p scripts/tsconfig.json",
+    "test:unit": "vitest run",
+    "check:pages": "node scripts/check-pages.ts"
   },
   "dependencies": {
     "@mytuums-gaming/contract": "workspace:*",

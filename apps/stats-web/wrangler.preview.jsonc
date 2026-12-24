@@ -3,6 +3,7 @@
   "name": "mytuums-gaming-preview-stats",
   "account_id": "734f3b84571b1967e6940140a0b7d75f",
   "main": "src/index.ts",
+  "minify": true,
   "compatibility_date": "2026-12-08",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
@@ -12,12 +13,15 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
+    // The Worker checks Access, so it must see the request for every file.
     "run_worker_first": true,
     "html_handling": "none",
     "not_found_handling": "none",
   },
   // On the caller, because Cloudflare ignores placement on an RPC callee.
   "placement": { "region": "aws:eu-central-1" },
+  // Lets /live say which version answers, so a deploy can wait for its own.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "services": [
     {
       "binding": "GAMING_PUBLIC",
@@ -36,6 +40,7 @@
     "ACCESS_AUDIENCE": "",
     "PUBLIC_PROFILE_SCOPE": "opted-in",
     "STEAM_LINKING_STATUS": "live",
+    "RIOT_VERIFY_TOKEN": "",
   },
   "observability": {
     "enabled": true,

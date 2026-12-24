@@ -1,19 +1,27 @@
-import { localizePath } from "@mytuums-gaming/contract";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { localizePath, parseRiotIdSlug } from "@mytuums-gaming/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createHandler } from "../src/handler.js";
-import { PATHS, RIOT_DISCLAIMER } from "../src/site.js";
+import { SAMPLES } from "../src/sample-data.js";
+import { PATHS, RIOT_DISCLAIMER, SITE_NAME } from "../src/site.js";
 import { PRODUCTION } from "./support.js";
 
 const ORIGIN = PRODUCTION.STATS_ORIGIN;
 const handle = createHandler(PRODUCTION);
 const get = (path: string, init?: RequestInit) => handle(new Request(`${ORIGIN}${path}`, init));
-const SAMPLES: string[] = [PATHS.sampleLol, PATHS.sampleTft];
+const SAMPLE_PATHS: string[] = [PATHS.sampleLol, PATHS.sampleTft];
 const pages = Object.values(PATHS).flatMap((path) =>
   (["en", "fr"] as const).map((locale) => ({ path, locale, url: localizePath(path, locale) })),
 );
 /** JSX escapes the apostrophes of Riot's notice. */
 const readable = async (response: Response) =>
   (await response.text()).replaceAll("&#39;", "'").replaceAll("&quot;", '"');
+const structuredData = (page: string) =>
+  /<script type="application\/ld\+json">(.*?)<\/script>/.exec(page)?.[1];
+/** The language links of a page's <head>, or of one sitemap entry. */
+const alternates = (markup: string) =>
+  [...markup.matchAll(/hreflang="([^"]+)" href="([^"]+)"/g)].map(([, lang, href]) => [lang, href]);
 
 describe.each(pages)("$url", ({ path, locale, url }) => {
   it("is served in its own language with reciprocal links", async () => {
@@ -42,22 +50,30 @@ describe.each(pages)("$url", ({ path, locale, url }) => {
       expect(tag).toMatch(/^<script (src="\/assets\/[^"]+"|type="application\/ld\+json")>$/);
     const loaded = [
       ...page.matchAll(
-        /(?:\ssrc|<link rel="(?:icon|stylesheet|apple-touch-icon)"[^>]*? href)="([^"]+)"/g,
+        /(?:\ssrc|<link rel="(?:icon|preload|stylesheet|apple-touch-icon)"[^>]*? href)="([^"]+)"/g,
       ),
     ];
-    expect(loaded.length).toBeGreaterThan(3);
+    expect(loaded.length).toBeGreaterThan(4);
     for (const [, target] of loaded) expect(target).toMatch(/^\/[^/]/);
   });
 
   it("is indexed unless it is a sample", async () => {
     const response = await get(url);
-    const isSample = SAMPLES.includes(path);
+    const isSample = SAMPLE_PATHS.includes(path);
     expect(response.headers.get("x-robots-tag")).toBe(isSample ? "noindex, nofollow" : null);
     expect(await response.text()).toContain(
       `<meta name="robots" content="${isSample ? "noindex, nofollow" : "index, follow"}"/>`,
     );
   });
 });
+
+// messages.test.ts reads the messages; this reads what the code puts around them.
+it.each(pages.filter(({ locale }) => locale === "fr"))(
+  "$url has no English colon in its French",
+  async ({ url }) => {
+    expect(await (await get(url)).text()).not.toMatch(/[\p{L}\d]: | [:;?!]/u);
+  },
+);
 
 it("keeps languages apart when both are rendered at once", async () => {
   const responses = await Promise.all(
@@ -125,25 +141,41 @@ it.each(pages.filter(({ url }) => url !== "/"))(
   },
 );
 
-it("says a sample is a sample, with parseable structured data", async () => {
+it("says a sample is a sample, of a player who cannot exist", async () => {
   const english = await (await get(PATHS.sampleLol)).text();
   expect(english).toContain("It describes no real player");
   expect(await (await get(`/fr${PATHS.sampleTft}`)).text()).toContain("Elle ne décrit aucun vrai");
-  const [, json = ""] = /<script type="application\/ld\+json">(.*?)<\/script>/.exec(english) ?? [];
-  expect(JSON.parse(json)).toMatchObject({ "@type": "ProfilePage" });
+  for (const { gameName, tagLine } of Object.values(SAMPLES)) {
+    expect(english).toContain(`${gameName} #${tagLine}`);
+    const slug = `${gameName}-${tagLine}`;
+    expect(parseRiotIdSlug(slug)).toBeNull();
+    for (const path of SAMPLE_PATHS) expect(path.endsWith(`/${slug.toLowerCase()}`)).toBe(true);
+  }
+  // Structured data would tell search engines that this person exists.
+  expect(structuredData(english)).toBeUndefined();
+});
+
+it("gives search engines the name of the site, from the home page in either language", async () => {
+  for (const url of ["/", "/fr"])
+    expect(JSON.parse(structuredData(await (await get(url)).text()) ?? "")).toMatchObject({
+      "@type": "WebSite",
+      name: SITE_NAME,
+      url: `${ORIGIN}/`,
+      publisher: { "@type": "Organization", name: "MyTuums" },
+    });
 });
 
 it("answers every profile address with one 404 that reveals nothing", async () => {
   for (const prefix of ["", "/fr"]) {
     const bodies = new Set<string>();
     for (const path of [
-      "/lol/euw/elcabrii-euw",
-      "/tft/kr/Hide%20on%20bush-KR1",
+      "/lol/euw/example-euw",
+      "/tft/kr/Example%20Player-KR1",
       "/lol/euw/%3Cscript%3E-x",
       "/p/abcdefghijklmnop",
       // A redirect here would tell these apart from the rest.
-      "/lol/euw/elcabrii-euw/",
-      "/tft/euw/elcabrii-euw/",
+      "/lol/euw/example-euw/",
+      "/tft/euw/example-euw/",
       "/p/abcdefghijklmnop/",
       "/no-such-page/",
       "/no-such-page",
@@ -209,28 +241,113 @@ it("puts the security headers on every kind of answer and never sets a cookie", 
 it("caches hashed assets for good and serves the social image", async () => {
   const page = await (await get("/")).text();
   const assets = page.match(/\/assets\/[^"]+/g) ?? [];
-  expect(assets).toHaveLength(2);
+  expect(assets.map((path) => path.split(".").at(-1)).sort()).toEqual(["css", "js", "woff2"]);
   for (const path of assets) {
     const response = await get(path);
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     // The theme script loads as a classic script; the font must not be inlined.
-    expect(await response.text()).not.toMatch(/\bimport\b|\bexport\b|url\(["']?data:/);
+    if (!path.endsWith(".woff2"))
+      expect(await response.text()).not.toMatch(/\bimport\b|\bexport\b|url\(["']?data:/);
   }
   expect((await get("/og.png")).status).toBe(200);
   expect((await get("/assets/missing.js")).status).toBe(404);
   expect((await get("/manifest.json")).status).toBe(404);
 });
 
-it("lets crawlers reach the pages they must see as noindex", async () => {
-  expect(await (await get("/robots.txt")).text()).toBe("User-agent: *\nAllow: /\n");
+it("gives every file the same headers when Cloudflare serves it without the Worker", async () => {
+  const dist = join(import.meta.dirname, "../dist");
+  const read = async (name: string) =>
+    (await readFile(join(dist, name), "utf8")).split("\n").filter((line) => !/^#|^$/.test(line));
+  // As Cloudflare reads them: every rule that matches counts, and repeated values are joined.
+  const rules: { pattern: string; headers: [string, string][] }[] = [];
+  for (const line of await read("_headers")) {
+    const [name = "", ...value] = line.trim().split(": ");
+    if (line.startsWith(" ")) rules.at(-1)?.headers.push([name, value.join(": ")]);
+    else rules.push({ pattern: line, headers: [] });
+  }
+  const hidden = [".assetsignore", "_headers", ...(await read(".assetsignore"))];
+  // The names of folders come too, and have no extension.
+  for (const file of (await readdir(dist, { recursive: true })).filter((it) => it.includes("."))) {
+    const path = `/${file}`;
+    const fromWorker = await get(path);
+    if (hidden.includes(file)) {
+      expect(fromWorker.status, path).toBe(404);
+      continue;
+    }
+    expect(fromWorker.status, path).toBe(200);
+    fromWorker.headers.delete("x-request-id");
+    const fromRules = new Headers();
+    for (const { pattern, headers } of rules)
+      if (pattern.endsWith("*") ? path.startsWith(pattern.slice(0, -1)) : path === pattern)
+        for (const [name, value] of headers) fromRules.append(name, value);
+    expect(Object.fromEntries(fromRules), path).toEqual(Object.fromEntries(fromWorker.headers));
+  }
 });
 
-it("reports the health of gaming-api, and its own", async () => {
-  const live = await get("/live");
-  expect(live.headers.get("cache-control")).toBe("private, no-store");
-  expect(await live.json()).toEqual({ status: "ok" });
+it("lists in its sitemap every page to index, in both languages, and never a sample", async () => {
+  // Nothing is blocked: a crawler must open a sample to read its "noindex".
+  expect(await (await get("/robots.txt")).text()).toBe(
+    `User-agent: *\nAllow: /\n\nSitemap: ${ORIGIN}/sitemap.xml\n`,
+  );
+  const response = await get("/sitemap.xml");
+  expect(response.headers.get("content-type")).toBe("application/xml; charset=utf-8");
+  const entries = [...(await response.text()).matchAll(/<url><loc>(.*?)<\/loc>(.*?)<\/url>/g)].map(
+    ([, url = "", links = ""]) => ({ url, links }),
+  );
+  const indexed = pages.filter(({ path }) => !SAMPLE_PATHS.includes(path));
+  expect(entries.map(({ url }) => url).sort()).toEqual(
+    indexed.map(({ url }) => new URL(url, ORIGIN).href).sort(),
+  );
+  for (const { url, links } of entries) {
+    const page = await (await handle(new Request(url))).text();
+    expect(alternates(links)).toHaveLength(3);
+    expect(alternates(links)).toEqual(alternates(page));
+  }
+});
 
+it("answers /riot.txt with exactly the text Riot gave, and only while there is one", async () => {
+  const ask = (RIOT_VERIFY_TOKEN?: string) =>
+    createHandler({ ...PRODUCTION, RIOT_VERIFY_TOKEN })(new Request(`${ORIGIN}/riot.txt`));
+  const proof = await ask("synthetic-riot-token");
+  expect(proof.status).toBe(200);
+  expect(await proof.text()).toBe("synthetic-riot-token");
+  expect(proof.headers.get("content-type")).toMatch(/^text\/plain; charset=utf-8$/i);
+  expect(proof.headers.get("cache-control")).toBe("public, max-age=300");
+  for (const response of [await ask(""), await ask()]) {
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  }
+});
+
+const DEPLOYED = { id: "synthetic-id", tag: "synthetic-tag", timestamp: "2026-12-24T00:00:00Z" };
+
+it("says which version answers, by its tag, or by its id when it has none", async () => {
+  const live = async (CF_VERSION_METADATA?: WorkerVersionMetadata) => {
+    const site = createHandler({ ...PRODUCTION, CF_VERSION_METADATA });
+    const response = await site(new Request(`${ORIGIN}/live`));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    return response.json();
+  };
+  expect(await live(DEPLOYED)).toEqual({ status: "ok", version: "synthetic-tag" });
+  expect(await live({ ...DEPLOYED, tag: "" })).toEqual({ status: "ok", version: "synthetic-id" });
+  expect(await live()).toEqual({ status: "ok", version: "local" });
+});
+
+it("gives a security contact that expires within a year of the last deploy", async () => {
+  const site = createHandler({ ...PRODUCTION, CF_VERSION_METADATA: DEPLOYED });
+  const response = await site(new Request(`${ORIGIN}/.well-known/security.txt`));
+  expect(response.headers.get("content-type")).toMatch(/^text\/plain; ?charset=utf-8$/i);
+  const text = await response.text();
+  expect(text).toMatch(/^Contact: mailto:\S+@mytuums\.com$/m);
+  const expires = Date.parse(/^Expires: (.+)$/m.exec(text)?.[1] ?? "");
+  const days = (expires - Date.parse(DEPLOYED.timestamp)) / 86_400_000;
+  expect(days).toBeGreaterThan(300);
+  expect(days).toBeLessThan(365);
+});
+
+it("reports the health of gaming-api", async () => {
   const health = async (change: Partial<typeof PRODUCTION>) =>
     (await createHandler({ ...PRODUCTION, ...change })(new Request(`${ORIGIN}/health`))).status;
   expect(
