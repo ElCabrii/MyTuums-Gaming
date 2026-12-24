@@ -12,6 +12,8 @@ import type pg from "pg";
  */
 export interface CorkableSocket {
   write(chunk: Uint8Array | string, encoding?: BufferEncoding, callback?: () => void): boolean;
+  destroy(error?: Error): this;
+  emit(event: "close"): boolean;
   cork?: () => void;
   uncork?: () => void;
 }
@@ -36,6 +38,13 @@ export function addCork<T extends CorkableSocket>(socket: T): T {
     held.chunks.push(chunk instanceof Uint8Array ? chunk : Buffer.from(chunk, encoding));
     if (callback) held.callbacks.push(callback);
     return true;
+  };
+  // node-postgres gives up on a connection by destroying its socket, then waits for "close".
+  // Node's says so at once. This one waits until TCP and TLS are up, which may be never.
+  const destroy = socket.destroy.bind(socket);
+  socket.destroy = (error) => {
+    queueMicrotask(() => socket.emit("close"));
+    return destroy(error);
   };
   return socket;
 }

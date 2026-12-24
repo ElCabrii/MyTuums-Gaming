@@ -67,8 +67,8 @@ know, so neither database alone tells which person owns which Steam account.
    to `linkAccount`.
 3. Gaming checks that answer ([nine checks](security.md#steam-sign-in)) and asks Steam for
    the account's name.
-4. One transaction stores the account and queues its first sync. It commits only before the
-   caller's deadline.
+4. One transaction stores the account and queues its first sync. It verifies the
+   caller's deadline right before it commits.
 5. The next run of the Cron reads the library.
 
 Linking and unlinking the same `linkId` wait for each other. An unlink leaves its ID in

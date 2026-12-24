@@ -724,6 +724,37 @@ describe("the library", () => {
     },
   );
 
+  test.each([
+    ["failed", MOCK_STEAM_IDS.serverError, { failures: 1, sourceState: "unknown" }],
+    ["was private", MOCK_STEAM_IDS.privateLibrary, { failures: 0, sourceState: "private" }],
+  ])(
+    "waits a day after a resume when its last sync %s, however old its last success",
+    async (_name, steamId, state) => {
+      const update = preferences(await linked(steamId));
+      await runCron(env);
+      const [sync] = await inDb((db) =>
+        db.select().from(accountSync).where(eq(accountSync.scope, "library")),
+      );
+      expect(sync).toMatchObject({ ...state, lastSuccessAt: null });
+
+      const day = 24 * 60 * 60_000;
+      for (const [index, lastSuccessAt] of [null, new Date(0)].entries()) {
+        await changeSync({ lastSuccessAt });
+        await update(2 * index + 1, true, true);
+        expect(await nextSyncs()).toEqual([null, null]);
+        const resumedAt = Date.now();
+        await update(2 * index + 2, false, true);
+        for (const next of await nextSyncs()) {
+          expect(next?.getTime()).toBeGreaterThan(resumedAt + day - 60_000);
+          expect(next?.getTime()).toBeLessThan(resumedAt + day + 60_000);
+        }
+        providers.requests.length = 0;
+        await runCron(env);
+        expect(providers.requests).toEqual([]);
+      }
+    },
+  );
+
   test("stays out of the queue when a sync or a refresh meets the pause", async () => {
     const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
     const update = preferences(linkId);

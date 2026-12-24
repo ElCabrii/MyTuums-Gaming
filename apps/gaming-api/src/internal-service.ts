@@ -35,8 +35,8 @@ type Input<Name extends keyof Contract> = z.infer<Contract[Name]["input"]>;
 type Result<Name extends keyof Contract> = z.infer<Contract[Name]["result"]>;
 
 /**
- * One transaction that commits only before the caller's deadline: past it, the
- * caller has given up and may already have told the user that nothing happened.
+ * One transaction that verifies the caller's deadline right before it commits: past it,
+ * the caller has given up and may already have told the user that nothing happened.
  */
 function commitInTime<T>(context: RpcContext, work: (tx: Transaction) => Promise<T>): Promise<T> {
   return withGamingDb(context, (db) =>
@@ -228,15 +228,20 @@ function updateLinkPreferences(context: RpcContext, input: Input<"updateLinkPref
       })
       .where(eq(platformAccount.id, id));
 
-    const { nextSyncAt, lastSuccessAt, platformAccountId } = accountSync;
+    const { nextSyncAt, lastSuccessAt, failures, sourceState, platformAccountId } = accountSync;
     const isSynced = syncLibrary && !paused;
     // Out of the Cron's queue, or back in it a day after the last success and not at once,
-    // so nobody skips the wait by pausing and resuming. `private_since` stays as it is:
+    // so nobody skips the wait by pausing and resuming. After a failed or a private reading
+    // that success is old or missing, so the day starts now. `private_since` stays as it is:
     // neither may extend the seven days.
     await tx
       .update(accountSync)
       .set({
-        nextSyncAt: isSynced ? sql`coalesce(${lastSuccessAt} + interval '1 day', now())` : null,
+        nextSyncAt: isSynced
+          ? sql`case when ${failures} > 0 or ${sourceState} = 'private'
+              then now() + interval '1 day'
+              else coalesce(${lastSuccessAt} + interval '1 day', now()) end`
+          : null,
       })
       .where(and(eq(platformAccountId, id), isSynced ? isNull(nextSyncAt) : isNotNull(nextSyncAt)));
     return success({ appliedRevision: linkRevision });

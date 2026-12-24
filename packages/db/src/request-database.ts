@@ -45,8 +45,9 @@ const trace = createDatabaseQueryTracer({ service: "gaming-api" });
  * call a provider inside `work`: finish, call the provider, then open another.
  *
  * A statement is cut off after `queryTimeoutMillis`, or at `deadline` (epoch
- * milliseconds) when that comes first: its caller has given up, so it must not keep
- * the connection.
+ * milliseconds) when that comes first: the caller has given up, so it must not keep
+ * a connection. One still opening at the deadline is cut off too. Both leave as
+ * `ETIMEDOUT`.
  *
  * `db.transaction` runs its callback again, up to three times, after a deadlock or
  * a serialization failure, so the callback must have no effect outside the
@@ -65,7 +66,8 @@ export async function withDb<T>(
   // No setting is sent to the server: PgBouncer lends the same server connection to other clients.
   const client = new pg.Client({
     connectionString: databaseUrl,
-    connectionTimeoutMillis: Math.min(5_000, timeLeft()),
+    // One more, because Node can fire a timer a millisecond early, before the deadline.
+    connectionTimeoutMillis: Math.min(5_000, timeLeft() + 1),
     application_name: "mytuums-gaming",
   });
   // A lost connection also emits "error", which would crash the process. Queries still reject.
@@ -130,7 +132,9 @@ export async function withDb<T>(
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     if (error instanceof DrizzleQueryError || driverErrors.has(error)) {
-      throw new DatabaseError(timedOut ? "ETIMEDOUT" : safeErrorDetails(error).dbCode);
+      // A connection that was cut off has no code of its own.
+      const isCutOff = timedOut || Date.now() >= deadline;
+      throw new DatabaseError(isCutOff ? "ETIMEDOUT" : safeErrorDetails(error).dbCode);
     }
     throw error;
   } finally {

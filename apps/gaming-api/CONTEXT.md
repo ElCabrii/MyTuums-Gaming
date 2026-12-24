@@ -20,8 +20,8 @@ a call, in a link and in a run of the Cron is in
 ## Invariants
 
 - **Give `withGamingDb` the RPC context.** It then opens no connection after the
-  caller's deadline and cuts off a statement that reaches it. The caller gets
-  `UNAVAILABLE`. A write goes through `commitInTime`, which checks the deadline once
+  caller's deadline, and cuts off one still opening or a statement still running.
+  The caller gets `UNAVAILABLE`. A write goes through `commitInTime`, which checks the deadline once
   more just before the commit.
 - **No connection stays open while Steam or IGDB is asked.** Claim, close, ask, then
   open another.
@@ -33,8 +33,8 @@ a call, in a link and in a run of the Cron is in
 - **Only a full reading removes a game**, a library is empty only when two of them in a
   row say so, and playtime that is suddenly all zero is hidden, not lost.
 - **`next_sync_at` is null while an account is paused or its sync is off.** Resuming
-  sets it a day after the last success, or to now without one. Neither touches
-  `private_since`.
+  sets it a day after the last success, or to now without one. After a failed or a
+  private reading it is a day from now. Neither touches `private_since`.
 - **`recent` sorts and compares on `lastPlayedOrNever`**, the expression in
   `game_ownership_recent_idx`. With any other, Postgres reads and sorts the whole
   library for each page.

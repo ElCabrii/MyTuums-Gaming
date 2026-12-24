@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import type { GamingInternalProps } from "@mytuums-gaming/contract";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import type { GamingEnv } from "./config.js";
@@ -124,6 +124,37 @@ test("a call whose deadline has passed opens no connection", async () => {
     expect(answer).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
   }
   expect(connections).toBe(0);
+});
+
+test("a database that never answers is given up at the deadline, with no connection left", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const open = new Set<Socket>();
+  let accepted = 0;
+  const silent = createServer((socket) => {
+    accepted += 1;
+    open.add(socket);
+    socket.on("close", () => open.delete(socket)).resume();
+  });
+  await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+  const address = silent.address();
+  if (!(address instanceof Object)) throw new Error("No port.");
+  const DATABASE_URL = `postgres://user:hunter@127.0.0.1:${address.port}/gating_test`;
+  const service = createInternalService({ ...env, DATABASE_URL }, app);
+  // Many, because Node fires about one timer in ten a millisecond early, before the deadline.
+  const calls = Array.from({ length: 50 }, (_, index) => ({
+    ...call(),
+    deadline: new Date(Date.now() + 200 + index).toISOString(),
+  }));
+  const answers = await Promise.all(
+    calls.map((late) => service.getUserGamingSummary(late, { linkIds: [linkId] })),
+  );
+  for (const answer of answers) {
+    expect(answer).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+  }
+  expect(accepted).toBe(calls.length);
+  await expect.poll(() => open.size).toBe(0);
+  silent.close();
+  log.mockRestore();
 });
 
 test("beginLink sends Steam the exact return address and its origin as the realm", async () => {

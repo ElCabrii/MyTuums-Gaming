@@ -117,6 +117,21 @@ function parseJson<T>(output: string, schema: z.ZodType<T>): T {
 const github = (path: string, system: Pick<System, "read">) =>
   system.read("gh", ["api", `repos/${REPOSITORY}/${path}`]);
 
+/**
+ * wrangler bundles the files on disk, whatever its --tag says, so they must be those of
+ * `commit`. The tree is read first: a commit made between the two reads still moves HEAD.
+ */
+function checkTree(commit: string, system: Pick<System, "read">): void {
+  if (system.read("git", ["status", "--porcelain"]).trim() !== "") {
+    throw new DeployError(
+      "There are local changes. Commit or remove them, then run the deploy again.",
+    );
+  }
+  const head = system.read("git", ["rev-parse", "HEAD"]).trim();
+  if (head === commit) return;
+  throw new DeployError(`HEAD was ${commit} and is now ${head}. Run the deploy again.`);
+}
+
 function checkMain(commit: string, branch: string, system: Pick<System, "read">): void {
   if (branch !== "main") {
     throw new DeployError(`Production is deployed from main, not from ${branch || "no branch"}.`);
@@ -384,13 +399,7 @@ export async function deploy(options: DeployOptions, system: System = realSystem
     () => checkMain(commit, branch, system),
   ];
   const checks: [name: string, check: () => void | Promise<void>, onlyWarns?: boolean][] = [
-    [
-      "the git tree is clean",
-      () => {
-        if (system.read("git", ["status", "--porcelain"]).trim() === "") return;
-        throw new DeployError("Commit or remove the local changes first.");
-      },
-    ],
+    ["the git tree is clean", () => checkTree(commit, system)],
     ...(target === "production" ? [mainCheck] : []),
     // Preview exists to try what is not proven yet.
     ["CI has passed on the commit", () => checkCi(commit, system), target === "preview"],
@@ -469,6 +478,9 @@ export async function deploy(options: DeployOptions, system: System = realSystem
     return;
   }
   for (const [description, change] of changes) {
+    // Again before each step: the build and the migrations take a while, and all of them read
+    // the files on disk.
+    checkTree(commit, system);
     console.log(`now: ${description}`);
     await change();
   }

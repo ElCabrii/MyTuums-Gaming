@@ -145,7 +145,11 @@ to run.
 | `ACCESS_AUDIENCE` is set                                                     | stops       | not needed |
 
 Then it builds, migrates the database, reads the live modes again, and deploys `gaming-api`
-and then `stats-web`, each tagged with the commit. It ends only once that commit answers.
+and then `stats-web`, each tagged with the commit. Wrangler bundles the files on disk, whatever
+the tag says, so leave the checkout alone until the end: before each step the deploy checks
+again that the git tree is clean and still at that commit, and stops if not.
+
+It ends only once that commit answers.
 Cloudflare has to confirm it for `gaming-api`. In production `/live` must name it and
 `/health` must say `ok`. Access protects preview, so open
 `https://preview-stats.mytuums.com/health` yourself.

@@ -1,3 +1,4 @@
+import { Duplex } from "node:stream";
 import pg from "pg";
 import { expect, test } from "vitest";
 import { addCork, corkClientSocket, type CorkableSocket } from "./socket-cork.js";
@@ -11,6 +12,10 @@ function workerSocket() {
       callback?.();
       return true;
     },
+    destroy() {
+      return this;
+    },
+    emit: () => true,
   };
   return { socket: addCork(socket), writes };
 }
@@ -25,6 +30,23 @@ test("messages written while corked leave as one write, then their callbacks run
   expect({ writes, called }).toEqual({ writes: ["PBDES"], called: 5 });
   socket.write("Q");
   expect(writes).toEqual(["PBDES", "Q"]);
+});
+
+test("node-postgres gives up in time on a Worker's socket that never opens", async () => {
+  // Like pg-cloudflare's while TCP or TLS gets no answer: `destroy` ends in no "close".
+  const socket = Object.assign(new Duplex(), {
+    cork: undefined,
+    uncork: undefined,
+    connect() {},
+    setNoDelay() {},
+    destroy() {
+      return this;
+    },
+  });
+  const client = new pg.Client({ stream: () => socket, connectionTimeoutMillis: 20 });
+  corkClientSocket(client);
+  await expect(client.connect()).rejects.toThrow("terminated");
+  await client.end();
 });
 
 test("a Node socket keeps its own cork", () => {

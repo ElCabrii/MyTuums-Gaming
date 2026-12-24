@@ -19,8 +19,8 @@ const verdicts = new Map<string, "ok" | EnvironmentMismatchError>();
  * `withDb` on the database of this environment, and no other. Never call a
  * provider inside `work`: it holds the connection.
  *
- * With a `call`, no connection is opened after its deadline and a statement still
- * running then is cut off. The Cron has no caller and passes none.
+ * With a `call`, no connection is opened after its deadline, and one still opening
+ * or a statement still running then is cut off. The Cron has no caller and passes none.
  */
 export async function withGamingDb<T>(
   { config, call }: { config: GamingConfig; call?: Call },
@@ -48,7 +48,7 @@ export async function withGamingDb<T>(
   try {
     return await withDb(url, checked, { deadline });
   } catch (error) {
-    // `withDb` has logged which statement was cut off.
+    // `withDb` has logged what was cut off.
     if (call && error instanceof DatabaseError && error.code === "ETIMEDOUT") {
       throw new DeadlinePassed();
     }

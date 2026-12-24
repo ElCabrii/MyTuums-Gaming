@@ -32,7 +32,8 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
   reachable only after `migrateDatabase` runs.
 - **Only a local database whose name ends in `_test` may be dropped by a test.**
 - **`withDb` cuts a statement off** after ten seconds, or at the `deadline` it is given,
-  which covers all the statements together. A cut-off one leaves as `ETIMEDOUT`.
+  which covers all the statements together. A cut-off one leaves as `ETIMEDOUT`, and so
+  does a connection still opening at the deadline.
 - **An index on an expression serves only that same expression.** Sort and compare the
   recent library with `lastPlayedOrNever`, which `game_ownership_recent_idx` holds.
 - Provider text goes through `stripNul`, in `packages/providers`, before it is written.

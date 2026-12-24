@@ -49,6 +49,7 @@ const [VERIFY, SUITES] = [run("Verify", "success"), run("Postgres suites", "succ
 /** What a command answers: a text, or an error with what it said. */
 type Answer = string | Error;
 interface World {
+  head: string;
   tree: string;
   branch: string;
   main: Answer;
@@ -67,6 +68,7 @@ interface World {
 /** A world where a deploy succeeds, changed by `change`, and what was done to it. */
 function pretend(change: Partial<World> = {}) {
   const world: World = {
+    head: COMMIT,
     tree: "",
     branch: "main",
     main: ref(COMMIT),
@@ -90,7 +92,7 @@ function pretend(change: Partial<World> = {}) {
   const system: System = {
     read: (command, args) => {
       const words = args.join(" ");
-      if (words === "rev-parse HEAD") return `${COMMIT}\n`;
+      if (words === "rev-parse HEAD") return `${world.head}\n`;
       if (words === "branch --show-current") return `${world.branch}\n`;
       if (command === "git") return world.tree;
       if (command === "gh") {
@@ -250,6 +252,31 @@ describe("the commit", () => {
     expect(changes).toEqual(deployed("off", "on"));
     const warnings = printed.filter((line) => line.startsWith("WARNING: "));
     expect(warnings).toEqual([expect.stringContaining(warning)]);
+  });
+
+  // wrangler bundles the files on disk, so its --tag would name a commit that is not deployed.
+  test.each<[string, Partial<World>, RegExp]>([
+    ["HEAD moves", { head: OLD }, /HEAD was c0de\w+ and is now 01d0/],
+    ["a file changes", { tree: " M apps/gaming-api/src/index.ts\n" }, /local changes/],
+  ])("goes no further once %s, whatever step is running", async (_name, change, message) => {
+    // The build, the migration, gaming-api, stats-web.
+    for (const step of [1, 2, 3, 4]) {
+      const { world, system, changes } = pretend();
+      const { pnpm, migrate } = system;
+      const meanwhile = () => {
+        if (changes.length === step) Object.assign(world, change);
+      };
+      system.pnpm = (args) => {
+        pnpm(args);
+        meanwhile();
+      };
+      system.migrate = async (...args) => {
+        await migrate(...args);
+        meanwhile();
+      };
+      await expect(deploy(PREVIEW, system), `during step ${step}`).rejects.toThrow(message);
+      expect(changes).toEqual(deployed("off", "on").slice(0, step));
+    }
   });
 });
 

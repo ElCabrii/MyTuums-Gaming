@@ -29,7 +29,7 @@ session, so they use the direct port `5432`.
 | ------------------------- | ------------------------------------- | ------------------------------------------------ |
 | opening a connection      | `withDb`                              | 5 s, or less if the caller's deadline is nearer  |
 | one statement             | `withDb`                              | 10 s, or less if the caller's deadline is nearer |
-| a commit                  | `commitInTime`                        | refused after the caller's deadline              |
+| a commit                  | `commitInTime`                        | the caller's deadline, verified right before it  |
 | one query on the server   | PgBouncer, `query_timeout`            | 30 s                                             |
 | an open, idle transaction | PgBouncer, `idle_transaction_timeout` | 30 s                                             |
 
@@ -80,8 +80,9 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
 
 - **It is null while an account is paused or its sync is off**, which keeps the row out of the
   index and out of the queue.
-- **Resuming sets it to a day after the last success**, or to now if there was none. Nobody
-  gets an earlier sync by pausing and resuming.
+- **Resuming sets it to a day after the last success**, or to now if there was none. When the
+  last sync failed or found the library private, it is a day from now. Nobody gets an earlier
+  sync by pausing and resuming.
 - **Neither touches `private_since`**, so neither moves the seven days after which a private
   library is deleted.
 
