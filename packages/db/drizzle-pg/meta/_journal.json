@@ -15,6 +15,13 @@
       "when": 1798072583136,
       "tag": "0001_link-revision-zero",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798074989601,
+      "tag": "0002_game-external-id-miss-index",
+      "breakpoints": true
     }
   ]
 }

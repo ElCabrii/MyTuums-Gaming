@@ -471,12 +471,17 @@ export function createInternalService(
                 rev: sql`${platformAccount.rev} + ((${platformAccount.publicProfile}, ${platformAccount.syncLibrary}, ${platformAccount.paused}) is distinct from (${publicProfile}::boolean, ${syncLibrary}::boolean, ${paused}::boolean))::int`,
               })
               .where(eq(platformAccount.id, id));
-            // Nobody read the library meanwhile, so the seven private days start again.
+            // Nobody read the library meanwhile, so the seven private days start again. They
+            // start now, or an account turned off before its next sync would keep it for good.
             if (!wasRead && syncLibrary && !paused) {
               await tx
                 .update(accountSync)
-                .set({ privateSince: null })
-                .where(eq(accountSync.platformAccountId, id));
+                .set({
+                  privateSince: sql`case when ${accountSync.sourceState} = 'private' then now() end`,
+                })
+                .where(
+                  and(eq(accountSync.platformAccountId, id), eq(accountSync.scope, "library")),
+                );
             }
             return success({ appliedRevision: linkRevision });
           }),

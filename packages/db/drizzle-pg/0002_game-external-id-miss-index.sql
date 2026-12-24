@@ -1,0 +1,1 @@
+CREATE INDEX "game_external_id_miss_idx" ON "game_external_id" USING btree ("provider","igdb_checked_at","external_id") WHERE "game_external_id"."igdb_status" = 'miss';

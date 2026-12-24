@@ -82,6 +82,9 @@ export const gameExternalId = pgTable(
     index("game_external_id_pending_idx")
       .on(t.provider, t.externalId)
       .where(sql`${t.igdbStatus} = 'pending'`),
+    index("game_external_id_miss_idx")
+      .on(t.provider, t.igdbCheckedAt, t.externalId)
+      .where(sql`${t.igdbStatus} = 'miss'`),
     check("game_external_id_provider", sql`${t.provider} in ('steam', 'riot', 'epic')`),
     check(
       "game_external_id_igdb_status",

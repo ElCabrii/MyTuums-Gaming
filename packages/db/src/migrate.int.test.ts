@@ -30,7 +30,7 @@ test("an empty database is migrated once, however many runs start together", asy
         (select datlocale from pg_database where datname = current_database()) as locale`);
     return rows[0];
   }, database.migratorUrl);
-  expect(found).toEqual({ tables: 8, applied: 2, locale: "C.UTF-8" });
+  expect(found).toEqual({ tables: 8, applied: 3, locale: "C.UTF-8" });
   await check(database.appUrl);
 });
 

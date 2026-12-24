@@ -484,9 +484,8 @@ describe("the library", () => {
       },
     );
 
-    test("counts its private days again once the account is read again", async () => {
-      const linkId = await privateLibrary();
-      const update = (linkRevision: number, paused: boolean, syncLibrary: boolean) =>
+    const preferences =
+      (linkId: string) => (linkRevision: number, paused: boolean, syncLibrary: boolean) =>
         service.updateLinkPreferences(call(), {
           linkId,
           linkRevision,
@@ -494,6 +493,9 @@ describe("the library", () => {
           syncLibrary,
           paused,
         });
+
+    test("counts its private days again once the account is read again", async () => {
+      const update = preferences(await privateLibrary());
       await update(1, true, false);
       const stale = daysAgo(8);
       await changeSync({ privateSince: stale });
@@ -502,11 +504,43 @@ describe("the library", () => {
       expect(await privateSince()).toEqual(stale);
 
       await update(3, false, true);
-      expect(await privateSince()).toBeNull();
+      const restarted = await privateSince();
+      expect(restarted?.getTime()).toBeGreaterThan(Date.now() - 60_000);
       await syncNow();
       expect(providers.requests).toContain("GetOwnedGames");
       expect(await inDb((db) => db.$count(gameOwnership))).toBe(2);
-      expect((await privateSince())?.getTime()).toBeGreaterThan(Date.now() - 60_000);
+      expect(await privateSince()).toEqual(restarted);
+    });
+
+    test("is still deleted when sync goes off, on and off again before a reading", async () => {
+      const update = preferences(await privateLibrary());
+      await update(1, false, false);
+      await update(2, false, true);
+      await update(3, false, false);
+      const since = await privateSince();
+      expect(since?.getTime()).toBeGreaterThan(Date.now() - 60_000);
+      await changeSync({ privateSince: daysAgo(8) });
+      await syncNow();
+      expect(await inDb((db) => db.$count(gameOwnership))).toBe(0);
+    });
+
+    test("a visible library that is read again has no private days to count", async () => {
+      const update = preferences(await linked(MOCK_STEAM_IDS.publicLibrary));
+      await runCron(env);
+      await update(1, false, false);
+      await update(2, false, true);
+      expect(await privateSince()).toBeNull();
+    });
+
+    test("is deleted after seven days while ingestion is paused for everyone", async () => {
+      await privateLibrary();
+      await changeSync({ privateSince: daysAgo(6) });
+      const paused = { ...env, INGEST_MODE: "paused" } as const;
+      await runCron(paused);
+      expect(await inDb((db) => db.$count(gameOwnership))).toBe(2);
+      await changeSync({ privateSince: daysAgo(8) });
+      await runCron(paused);
+      expect(await inDb((db) => db.$count(gameOwnership))).toBe(0);
     });
   });
 
@@ -740,7 +774,33 @@ test("a game IGDB did not know is looked up again after a month", async () => {
   expect(providers.requests).toEqual([]);
 });
 
-test("the Cron deletes ended links after a week and nonces that expired", async () => {
+test("a new game is looked up before one IGDB did not know", async () => {
+  const provider = "steam" as const;
+  // As many new games as one run looks up.
+  const pending = Array.from({ length: 500 }, (_, index) => ({
+    provider,
+    externalId: String(2_000_000 + index),
+  }));
+  const { matched: externalId } = MOCK_STEAM_APPS;
+  const miss = { provider, externalId, igdbStatus: "miss" as const, igdbCheckedAt: new Date(0) };
+  await inDb((db) => db.insert(gameExternalId).values(pending));
+  await inDb((db) => db.insert(gameExternalId).values(miss));
+  const left = (status: "pending" | "matched") =>
+    inDb((db) => db.$count(gameExternalId, eq(gameExternalId.igdbStatus, status)));
+  await runCron(env);
+  expect([await left("pending"), await left("matched")]).toEqual([0, 0]);
+  await runCron(env);
+  expect(await left("matched")).toBe(1);
+});
+
+test.each<[string, Partial<GamingEnv>, boolean]>([
+  ["deletes", {}, true],
+  ["deletes, while ingestion is paused,", { INGEST_MODE: "paused" }, true],
+  ["keeps, while writes are blocked,", { MAINTENANCE_MODE: "writes-blocked" }, false],
+])("the Cron %s week-old ended links and expired nonces", async (_name, change, isDeleted) => {
+  await linked(MOCK_STEAM_IDS.publicLibrary);
+  await inDb((db) => db.delete(openidNonce));
+  providers.requests.length = 0;
   const [old, recent] = [newId(), newId()];
   await inDb((db) =>
     db.insert(endedLink).values([
@@ -754,11 +814,16 @@ test("the Cron deletes ended links after a week and nonces that expired", async 
       { nonceHash: "live", expiresAt: new Date(Date.now() + 60_000) },
     ]),
   );
-  await runCron(env);
+  await runCron({ ...env, ...change });
   const links = (await inDb((db) => db.select().from(endedLink))).map((row) => row.linkId);
   expect(links).toContain(recent);
-  expect(links).not.toContain(old);
-  expect(await inDb((db) => db.select().from(openidNonce))).toMatchObject([{ nonceHash: "live" }]);
+  expect(links.includes(old)).toBe(!isDeleted);
+  const nonces = await inDb((db) => db.select().from(openidNonce));
+  expect(nonces.map((row) => row.nonceHash).sort()).toEqual(
+    isDeleted ? ["live"] : ["expired", "live"],
+  );
+  // The account is due, so only a gate keeps the Cron away from Steam.
+  expect(providers.requests.length > 0).toBe(Object.keys(change).length === 0);
 });
 
 test("nothing logged by the tests above names a person, an account or a secret", () => {

@@ -66,13 +66,13 @@ test("maintenance refuses every write before the database or Steam is reached", 
   expect(connections).toBe(0);
 });
 
-test.each<[string, Partial<GamingEnv>]>([
-  ["ingestion is paused", { INGEST_MODE: "paused" }],
-  ["writes are blocked", { MAINTENANCE_MODE: "writes-blocked" }],
-])("the Cron reaches nothing while %s", async (_name, change) => {
-  await runCron({ ...env, ...change });
-  expect(connections).toBe(0);
-});
+test.each(["on", "paused"] as const)(
+  "the Cron reaches nothing while writes are blocked and ingestion is %s",
+  async (INGEST_MODE) => {
+    await runCron({ ...env, INGEST_MODE, MAINTENANCE_MODE: "writes-blocked" });
+    expect(connections).toBe(0);
+  },
+);
 
 test("a refresh is refused, without using up its cooldown, while ingestion is paused", async () => {
   const service = createInternalService({ ...env, INGEST_MODE: "paused" }, app);

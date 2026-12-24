@@ -484,31 +484,41 @@ async function syncSteam(run: Run): Promise<void> {
  */
 function claimPendingGames(db: Database): Promise<string[]> {
   return db.transaction(async (tx) => {
+    // Two queries, because each has its own partial index and an `or` would use neither.
     const pending = await tx
       .select({ externalId: gameExternalId.externalId })
       .from(gameExternalId)
       .where(
         and(
           eq(gameExternalId.provider, "steam"),
+          eq(gameExternalId.igdbStatus, "pending"),
           or(
-            and(
-              eq(gameExternalId.igdbStatus, "pending"),
-              or(
-                isNull(gameExternalId.igdbCheckedAt),
-                lt(gameExternalId.igdbCheckedAt, sql`now() - interval '5 minutes'`),
-              ),
-            ),
-            and(
-              eq(gameExternalId.igdbStatus, "miss"),
-              lt(gameExternalId.igdbCheckedAt, sql`now() - interval '30 days'`),
-            ),
+            isNull(gameExternalId.igdbCheckedAt),
+            lt(gameExternalId.igdbCheckedAt, sql`now() - interval '5 minutes'`),
           ),
         ),
       )
-      .orderBy(sql`${gameExternalId.igdbStatus} = 'miss'`, asc(gameExternalId.externalId))
+      .orderBy(asc(gameExternalId.externalId))
       .limit(IGDB_APPS_PER_RUN)
       .for("update", { skipLocked: true });
-    const appIds = pending.map((row) => row.externalId);
+    const slotsLeft = IGDB_APPS_PER_RUN - pending.length;
+    const missed =
+      slotsLeft === 0
+        ? []
+        : await tx
+            .select({ externalId: gameExternalId.externalId })
+            .from(gameExternalId)
+            .where(
+              and(
+                eq(gameExternalId.provider, "steam"),
+                eq(gameExternalId.igdbStatus, "miss"),
+                lt(gameExternalId.igdbCheckedAt, sql`now() - interval '30 days'`),
+              ),
+            )
+            .orderBy(asc(gameExternalId.igdbCheckedAt), asc(gameExternalId.externalId))
+            .limit(slotsLeft)
+            .for("update", { skipLocked: true });
+    const appIds = [...pending, ...missed].map((row) => row.externalId);
     if (appIds.length > 0) {
       await tx
         .update(gameExternalId)
@@ -548,15 +558,18 @@ async function matchGames({ config }: Run): Promise<void> {
           .where(ofApps)
       ).map((row) => [row.externalId, row.name]),
     );
-    const titles = [...matches].flatMap(([appId, match]) =>
-      match.status === "matched"
-        ? {
-            id: `igdb-${match.igdbId}`,
-            igdbId: match.igdbId,
-            name: names.get(appId) ?? `Steam app ${appId}`,
-          }
-        : [],
-    );
+    // In one order, so two runs that insert the same titles cannot deadlock.
+    const titles = [...matches]
+      .flatMap(([appId, match]) =>
+        match.status === "matched"
+          ? {
+              id: `igdb-${match.igdbId}`,
+              igdbId: match.igdbId,
+              name: names.get(appId) ?? `Steam app ${appId}`,
+            }
+          : [],
+      )
+      .sort((a, b) => a.igdbId - b.igdbId);
     const titleIds = new Map<number | null, string>();
     if (titles.length > 0) {
       await db.insert(gameTitle).values(titles).onConflictDoNothing();
@@ -596,15 +609,16 @@ function deleteExpired({ config }: Run): Promise<void> {
   return withGamingDb(config, async (db) => {
     await db.delete(endedLink).where(lt(endedLink.endedAt, sql`now() - interval '7 days'`));
     await db.delete(openidNonce).where(lt(openidNonce.expiresAt, sql`now()`));
-    await deleteUnreadPrivateLibraries(db);
+    await deleteUnreadPrivateLibraries(db, config.INGEST_MODE === "paused");
   });
 }
 
 /**
  * A private library is deleted when a reading confirms its seventh day, but a paused
- * or opted-out account is never read again, so the last reading decides.
+ * or opted-out account is never read again, so the last reading decides. While
+ * ingestion is paused that is every account.
  */
-function deleteUnreadPrivateLibraries(db: Database): Promise<void> {
+function deleteUnreadPrivateLibraries(db: Database, isNobodyRead: boolean): Promise<void> {
   return db.transaction(async (tx) => {
     // Both rows are locked, so an account that resumes right now is left alone.
     const expired = await tx
@@ -613,7 +627,9 @@ function deleteUnreadPrivateLibraries(db: Database): Promise<void> {
       .innerJoin(accountSync, eq(accountSync.platformAccountId, platformAccount.id))
       .where(
         and(
-          or(eq(platformAccount.paused, true), eq(platformAccount.syncLibrary, false)),
+          isNobodyRead
+            ? undefined
+            : or(eq(platformAccount.paused, true), eq(platformAccount.syncLibrary, false)),
           eq(accountSync.scope, "library"),
           eq(accountSync.sourceState, "private"),
           lte(accountSync.privateSince, sql`now() - interval '7 days'`),
@@ -633,20 +649,25 @@ function deleteUnreadPrivateLibraries(db: Database): Promise<void> {
   });
 }
 
-/** One minute's work. Each step runs even when the one before it failed. */
+/**
+ * One minute's work. Each step runs even when the one before it failed. Paused
+ * ingestion stops only the providers: what was promised to be deleted still is.
+ */
 export async function runCron(env: GamingEnv): Promise<void> {
   const started = Date.now();
   const requestId = crypto.randomUUID();
   const event = { service: "gaming-api", requestId } as const;
   try {
     const config = readConfig(env);
-    if (config.INGEST_MODE === "paused" || config.MAINTENANCE_MODE === "writes-blocked") return;
+    if (config.MAINTENANCE_MODE === "writes-blocked") return;
     const steam = createSteamWebApiClient({
       apiKey: config.STEAM_WEB_API_KEY,
       baseUrl: config.STEAM_API_BASE_URL,
     });
     const run: Run = { config, steam, requestId, handled: 0, failures: 0 };
-    for (const step of [syncSteam, matchGames, deleteExpired]) {
+    const steps =
+      config.INGEST_MODE === "paused" ? [deleteExpired] : [syncSteam, matchGames, deleteExpired];
+    for (const step of steps) {
       await isolate(run, step.name, () => step(run));
     }
     emitStructuredEvent({
