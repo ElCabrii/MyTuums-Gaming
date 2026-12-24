@@ -550,6 +550,8 @@ async function syncSteam(run: Run): Promise<void> {
 function claimPendingGames(db: Database): Promise<string[]> {
   return db.transaction(async (tx) => {
     // Two queries, because each has its own partial index and an `or` would use neither.
+    // `no key`, because a plain `update` makes a sync that adds one of these games to a library
+    // wait: its foreign key locks the row of the game.
     const pending = await tx
       .select({ externalId: gameExternalId.externalId })
       .from(gameExternalId)
@@ -565,7 +567,7 @@ function claimPendingGames(db: Database): Promise<string[]> {
       )
       .orderBy(asc(gameExternalId.externalId))
       .limit(IGDB_APPS_PER_RUN)
-      .for("update", { skipLocked: true });
+      .for("no key update", { skipLocked: true });
     const slotsLeft = IGDB_APPS_PER_RUN - pending.length;
     const missed =
       slotsLeft === 0
@@ -582,7 +584,7 @@ function claimPendingGames(db: Database): Promise<string[]> {
             )
             .orderBy(asc(gameExternalId.igdbCheckedAt), asc(gameExternalId.externalId))
             .limit(slotsLeft)
-            .for("update", { skipLocked: true });
+            .for("no key update", { skipLocked: true });
     const appIds = [...pending, ...missed].map((row) => row.externalId);
     if (appIds.length > 0) {
       await tx

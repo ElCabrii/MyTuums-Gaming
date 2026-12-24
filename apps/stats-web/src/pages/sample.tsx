@@ -48,7 +48,7 @@ export function SamplePage({ game, ...context }: PageContext & { game: RiotGame 
       <div class="mx-auto max-w-6xl px-4 pt-10 sm:px-6">
         <div class="flex flex-wrap items-end justify-between gap-6">
           <div>
-            <h1 class="text-4xl font-bold tracking-tight sm:text-5xl">
+            <h1 class="text-3xl font-bold tracking-tight wrap-anywhere sm:text-5xl">
               {gameName} <span class="text-muted-foreground font-normal">#{tagLine}</span>
             </h1>
             <p class="text-muted-foreground mt-2">{m.sample_region(undefined, o)}</p>

@@ -14,7 +14,19 @@ import {
   stripNul,
   verifySteamOpenId,
 } from "@mytuums-gaming/providers";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+  type AnyColumn,
+} from "drizzle-orm";
 import type * as z from "zod";
 import type { GamingEnv } from "./config.js";
 import { decodeLibraryCursor, encodeLibraryCursor, type LibraryPosition } from "./cursor.js";
@@ -361,7 +373,12 @@ async function getUserGamingSummary(
   });
 }
 
-const gameName = sql<string>`coalesce(${gameExternalId.providerName}, ${gameTitle.name}, 'Steam app ' || ${gameOwnership.externalId})`;
+const appName = sql`'Steam app ' || ${gameOwnership.externalId}`;
+/** What a library is searched and sorted on. */
+const gameName = sql`coalesce(${gameExternalId.providerName}, ${appName})`;
+/** Read for the rows of the page alone. A join would read a title for every game searched. */
+const ofTitle = (column: AnyColumn) =>
+  sql`(select ${column} from ${gameTitle} where ${gameTitle.id} = ${gameExternalId.gameTitleId})`;
 const lastPlayed = schema.lastPlayedOrNever(gameOwnership.lastPlayedAt);
 const nameKey = sql`left(lower(${gameName}), 40)`;
 /**
@@ -407,8 +424,8 @@ export function findLibraryPage(
     .select({
       key,
       externalId: gameOwnership.externalId,
-      name: gameName,
-      igdbId: gameTitle.igdbId,
+      name: sql<string>`coalesce(${gameExternalId.providerName}, ${ofTitle(gameTitle.name)}, ${appName})`,
+      igdbId: sql<number | null>`${ofTitle(gameTitle.igdbId)}`,
       playtimeMinutes: gameOwnership.playtimeMinutes,
       playtime2wMinutes: gameOwnership.playtime2wMinutes,
       lastPlayedAt: gameOwnership.lastPlayedAt,
@@ -421,7 +438,6 @@ export function findLibraryPage(
         eq(gameExternalId.externalId, gameOwnership.externalId),
       ),
     )
-    .leftJoin(gameTitle, eq(gameTitle.id, gameExternalId.gameTitleId))
     .where(
       and(
         eq(gameOwnership.platformAccountId, accountId),
@@ -430,7 +446,7 @@ export function findLibraryPage(
         minPlaytimeMinutes === undefined
           ? undefined
           : gte(gameOwnership.playtimeMinutes, sql`${minPlaytimeMinutes}::bigint`),
-        matchedOnly ? isNotNull(gameTitle.igdbId) : undefined,
+        matchedOnly ? isNotNull(gameExternalId.gameTitleId) : undefined,
         q === "" ? undefined : sql`strpos(lower(${gameName}), lower(${q})) > 0`,
         after
           ? sql`(${by}, ${gameOwnership.externalId}) ${comparison} (${from(after.key)}, ${after.externalId})`

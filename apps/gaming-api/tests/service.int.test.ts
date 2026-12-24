@@ -863,6 +863,13 @@ describe("the library", () => {
         })),
       ),
     );
+    // Steam left out a name: the game shows its title's, but is found and sorted as its app.
+    await inDb((db) =>
+      db
+        .update(gameExternalId)
+        .set({ providerName: null })
+        .where(eq(gameExternalId.externalId, "570")),
+    );
 
     const read = async (query: Omit<Parameters<typeof service.getSteamLibrary>[1], "linkId">) => {
       const answer = await service.getSteamLibrary(call(), { linkId, ...query });
@@ -871,11 +878,13 @@ describe("the library", () => {
     };
     type Item = Awaited<ReturnType<typeof read>>["items"][number];
     const compare = <T extends string | number>(a: T, b: T) => (a < b ? -1 : Number(a > b));
+    const nameKey = ({ appId, name }: Item) =>
+      appId === 570 ? "steam app 570" : name.toLowerCase();
     const orders = {
       playtime: (a: Item, b: Item) => compare(b.playtimeMinutes, a.playtimeMinutes),
       // Never played comes last.
       recent: (a: Item, b: Item) => compare(b.lastPlayedAt ?? "", a.lastPlayedAt ?? ""),
-      name: (a: Item, b: Item) => compare(a.name.toLowerCase(), b.name.toLowerCase()),
+      name: (a: Item, b: Item) => compare(nameKey(a), nameKey(b)),
     };
     const filters = [
       [{}, 8],
@@ -911,6 +920,7 @@ describe("the library", () => {
     expect(await found({ q: "ALPHA" })).toEqual(["Alpha", "alpha"]);
     expect(await found({ q: "élan" })).toEqual(["Élan"]);
     expect(await found({ q: "%" })).toEqual(["100% Orange"]);
+    expect(await found({ q: "app 570" })).toEqual(["Dota 2"]);
     expect(await found({ matchedOnly: true })).toEqual(["Counter-Strike 2", "Dota 2"]);
     expect(await found({ min: 2 })).toEqual(["Dota 2"]);
     expect(await found({ q: "\0", min: 3_000_000_000 })).toEqual([]);
@@ -927,7 +937,7 @@ describe("the library", () => {
   });
 });
 
-test("the recent library and the private sweep each read their index, whatever the size", async () => {
+test("a library page and the private sweep read only what they need, whatever the size", async () => {
   await withDb(database.migratorUrl, async (db) => {
     await db.execute(sql`
       insert into platform_account
@@ -939,19 +949,24 @@ test("the recent library and the private sweep each read their index, whatever t
       select id, scope, 'private', case when id <= lpad('20', 16, '0') then now() - interval '9 days' end
       from platform_account, (values ('library'), ('profile')) as part (scope)`);
     await db.execute(sql`
-      insert into game_external_id (provider, external_id, provider_name)
-      select 'steam', n, 'Game ' || n from generate_series(1, 5000) as n`);
+      insert into game_title (id, name, igdb_id)
+      select 'igdb-' || n, 'Title ' || n, n from generate_series(1, 5000) as n`);
+    await db.execute(sql`
+      insert into game_external_id (provider, external_id, provider_name, game_title_id)
+      select 'steam', n, 'Game ' || n, 'igdb-' || n from generate_series(1, 5000) as n`);
     await db.execute(sql`
       insert into game_ownership
         (platform_account_id, provider, external_id, last_played_at, synced_at)
       select lpad('1', 16, '0'), 'steam', n,
         case when n % 3 > 0 then now() - n * interval '1 hour' end, now()
       from generate_series(1, 5000) as n`);
-    await db.execute(sql`analyze platform_account, account_sync, game_external_id, game_ownership`);
+    await db.execute(
+      sql`analyze platform_account, account_sync, game_title, game_external_id, game_ownership`,
+    );
   });
   const explain = async (build: (db: Database) => SQLWrapper) => {
     const { rows } = await inDb((db) =>
-      db.execute<{ "QUERY PLAN": string }>(sql`explain ${build(db).getSQL()}`),
+      db.execute<{ "QUERY PLAN": string }>(sql`explain analyze ${build(db).getSQL()}`),
     );
     return rows.map((row) => row["QUERY PLAN"]).join("\n");
   };
@@ -965,6 +980,11 @@ test("the recent library and the private sweep each read their index, whatever t
     // A cursor starts inside the index: the rows before it are not read again.
     if (after) expect(plan).toMatch(/Index Cond: .*ROW\(COALESCE/);
   }
+  // A search reads every game of the library, but the titles of its page alone.
+  const search = { ...query, sort: "name" as const, q: "game" };
+  const plan = await explain((db) => findLibraryPage(db, accountId, search, null));
+  const titleReads = [...plan.matchAll(/ on game_title .* rows=(\S+) loops=(\d+)/g)];
+  expect(titleReads.map(([, rows, loops]) => Number(rows) * Number(loops))).toEqual([51]);
   for (const isNobodyRead of [true, false]) {
     const plan = await explain((db) => findUnreadPrivateLibraries(db, { isNobodyRead }));
     expect(plan).toContain("account_sync_private_since_idx");
@@ -993,6 +1013,30 @@ test("a game IGDB did not know is looked up again after a month", async () => {
   providers.requests.length = 0;
   await runCron(env);
   expect(providers.requests).toEqual([]);
+});
+
+test("a game is matched while a sync adds it to a library, so neither waits for the other", async () => {
+  const [id, provider, externalId] = [newId(), "steam" as const, MOCK_STEAM_APPS.matched];
+  await inDb(async (db) => {
+    await db.insert(gameExternalId).values({ provider, externalId });
+    await db.insert(platformAccount).values({
+      id,
+      provider,
+      providerAccountId: MOCK_STEAM_IDS.publicLibrary,
+      displayName: "Player",
+      linkId: newId(),
+      linkedAt: new Date(),
+    });
+    await db.transaction(async (tx) => {
+      // Until the commit, its foreign key keeps a lock on the row of the game.
+      await tx
+        .insert(gameOwnership)
+        .values({ platformAccountId: id, provider, externalId, syncedAt: new Date() });
+      await runCron(env);
+    });
+    const [game] = await db.select().from(gameExternalId);
+    expect(game?.igdbStatus).toBe("matched");
+  });
 });
 
 test("a new game is looked up before one IGDB did not know", async () => {

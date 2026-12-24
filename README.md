@@ -109,6 +109,7 @@ steps.
 | [docs/operations.md](docs/operations.md)           | how is it set up, deployed and rolled back? |
 | [docs/security.md](docs/security.md)               | what protects it, and where is each check?  |
 | [docs/postgres-design.md](docs/postgres-design.md) | why is the database built like this?        |
+| [docs/phase-1b.md](docs/phase-1b.md)               | what do Riot accounts need first?           |
 | [AGENTS.md](AGENTS.md)                             | how should an agent work here?              |
 | [TESTING_STRATEGY.md](TESTING_STRATEGY.md)         | does this need a test, and at which layer?  |
 | [SECURITY.md](SECURITY.md)                         | how do I report a problem?                  |

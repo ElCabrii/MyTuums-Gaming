@@ -56,9 +56,12 @@ transaction, and its locks would stay ([set them once](operations.md#2-the-time-
   matched. An index with only the exceptions costs next to nothing to keep and to read.
 - **One partial index, one query.** A single query for "pending or missed" could use neither
   of the two, so the Cron asks twice.
+- **A page reads only its own titles**, in subselects on `game_title`. A join would read one for
+  every game of a large library. So a search and a sort by name see Steam's name, not the title's.
 
 `apps/gaming-api/tests/service.int.test.ts` asks Postgres for its plan, and fails when a
-library page or the search for private libraries stops using its index.
+library page or the search for private libraries stops using its index, or when a page reads
+the titles of other games.
 
 ## Syncs write only what changed
 
@@ -99,6 +102,9 @@ If Postgres still has to stop one of them, `withDb` runs the transaction again, 
 times in all. The callback of a transaction must therefore change nothing outside the
 database.
 
+The Cron claims games for IGDB with `for no key update skip locked`. A plain `for update` would
+hold up each sync that adds one of them to a library: its foreign key locks the game's row.
+
 ## Migrations
 
 A deploy migrates the database before it replaces the Workers, and a
@@ -123,4 +129,5 @@ partitions split on. So, from the first migration of `match` and `match_particip
 - every query for a list of matches also filters on that start, so that Postgres can skip the
   other months later.
 
-Both begin as plain tables. Partition them only when the monthly deletion becomes slow.
+Both begin as plain tables. Partition them only when the monthly deletion becomes slow. What
+else Phase 1B needs first is in [phase-1b.md](phase-1b.md).

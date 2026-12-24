@@ -18,8 +18,9 @@ workspace you change: it has the invariants.
 | `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of both built Workers together                                 |
 
 Phase 1A is implemented and not deployed. Phase 1B adds `apps/gaming-ingest` and the
-Riot client. Only the owner deploys ([how](docs/operations.md#deploy)). CI runs the same
-checks as `pnpm verify` and deploys nothing ([context](.github/CONTEXT.md)).
+Riot client ([what it needs first](docs/phase-1b.md)). Only the owner deploys
+([how](docs/operations.md#deploy)). CI runs the same checks as `pnpm verify` and deploys
+nothing ([context](.github/CONTEXT.md)).
 
 ## Where a change goes
 

@@ -112,7 +112,7 @@ export const SAMPLES = {
       ["EMERALD", "III", 57],
     ],
     [
-      lolMatch(21, "win", "Ahri", [9, 3, 11, 214], 1812),
+      lolMatch(21, "win", "Heimerdinger", [19, 13, 21, 214], 1812),
       lolMatch(20, "win", "Orianna", [6, 2, 14, 251], 2034),
       lolMatch(19, "loss", "Ahri", [4, 7, 6, 188], 1745),
       lolMatch(18, "win", "Viktor", [11, 4, 8, 267], 2190),
