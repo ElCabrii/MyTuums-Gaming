@@ -3,8 +3,8 @@
 // - IDs are text. Instants are `timestamptz(3)`.
 // - CHECK constraints, not Postgres enums.
 // - List indexes are ascending; Postgres reads them backwards for newest-first lists.
-// - Text from a provider goes through `stripNul` before it is written.
-import { sql } from "drizzle-orm";
+// - Text from a provider goes through `stripNul` of packages/providers before it is written.
+import { sql, type SQLWrapper } from "drizzle-orm";
 import {
   boolean,
   check,
@@ -23,6 +23,14 @@ import {
 import { newId } from "../values.js";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, precision: 3, mode: "date" });
+
+/**
+ * When a game was last played, or 1970 for never, which sorts last and is never null.
+ * `game_ownership_recent_idx` holds this expression, so a query can only use the index
+ * with exactly the same one.
+ */
+export const lastPlayedOrNever = (lastPlayedAt: SQLWrapper) =>
+  sql`coalesce(${lastPlayedAt}, to_timestamp(0))`;
 
 /** One row saying whose database this is. Only a migration writes it; the app login reads it. */
 export const environmentIdentity = pgTable(
@@ -166,10 +174,12 @@ export const accountSync = pgTable(
       .notNull()
       .default("unknown"),
     privateSince: ts("private_since"),
+    /** What a sync remembers for the next one. `cron.ts` in gaming-api checks it when it reads it. */
     cursor: jsonb("cursor")
       .$type<Record<string, string | number | boolean | null>>()
       .notNull()
       .default({}),
+    /** Null while the account is paused or its sync is off, which keeps it out of the Cron's queue. */
     nextSyncAt: ts("next_sync_at"),
     leaseId: text("lease_id"),
     leaseUntil: ts("lease_until"),
@@ -183,6 +193,9 @@ export const accountSync = pgTable(
     index("account_sync_due_idx")
       .on(t.priorityTier, t.nextSyncAt)
       .where(sql`${t.nextSyncAt} is not null`),
+    index("account_sync_private_since_idx")
+      .on(t.privateSince)
+      .where(sql`${t.privateSince} is not null`),
     check("account_sync_priority_tier", sql`${t.priorityTier} between 0 and 3`),
     check(
       "account_sync_source_state",
@@ -205,6 +218,7 @@ export const gameOwnership = pgTable(
     playtime2wMinutes: integer("playtime_2w_minutes").notNull().default(0),
     lastPlayedAt: ts("last_played_at"),
     firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
+    /** When a sync last changed this row. One that finds nothing new does not write it. */
     syncedAt: ts("synced_at").notNull(),
     removedAt: ts("removed_at"),
   },
@@ -219,8 +233,10 @@ export const gameOwnership = pgTable(
       .on(t.platformAccountId, t.playtimeMinutes, t.externalId)
       .where(sql`${t.removedAt} is null`),
     index("game_ownership_recent_idx")
-      .on(t.platformAccountId, t.lastPlayedAt, t.externalId)
+      .on(t.platformAccountId, lastPlayedOrNever(t.lastPlayedAt), t.externalId)
       .where(sql`${t.removedAt} is null`),
+    // For the foreign key: deleting a game would otherwise scan every library.
+    index("game_ownership_external_id_idx").on(t.provider, t.externalId),
     check(
       "game_ownership_playtime",
       sql`${t.playtimeMinutes} >= 0 and ${t.playtime2wMinutes} >= 0`,

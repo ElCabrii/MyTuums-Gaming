@@ -1,0 +1,38 @@
+# `packages/providers`
+
+The clients for Steam and IGDB, and a mock that stands in for both. The clients run in
+a Worker; only the mock needs Node. The design is in [TRD.md](../../TRD.md), "Auth &
+security".
+
+| File                   | Owns                                                                    |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `src/http.ts`          | every request: time and size limits, no redirects, `ProviderError`      |
+| `src/steam-openid.ts`  | the Steam sign-in URL, and the check of the proof that comes back       |
+| `src/steam-web-api.ts` | names, libraries, and the signs of a private or hidden one              |
+| `src/igdb-external.ts` | which IGDB game a Steam app is, and the Twitch token for asking         |
+| `src/types.ts`         | `Lookup`: found, private or missing                                     |
+| `src/mock-server.ts`   | the mock Steam, Twitch and IGDB; the SteamID or App ID picks the answer |
+
+## Invariants
+
+- **A client returns an answer or throws `ProviderError`.** "Private" and "missing" are
+  answers. The error has a few fixed fields and no `cause`, because the text of a
+  failed request can quote its URL, which holds the Steam key.
+- **An incomplete answer is an error.** A library cut short, or empty when Steam counts
+  games in it, must not pass for one that lost its games.
+- **Provider text goes through `stripNul`.** Postgres refuses a NUL.
+- **An endpoint override must be on this machine**: `assertLoopbackOrigin` refuses any
+  other, so no setting can send a key or a proof elsewhere.
+- **IGDB is asked for 250 apps at a time**, half of the 500 rows that an answer can
+  hold, because an app can have several. A full answer is asked again in halves.
+- **Keep the IGDB client between uses.** It holds the Twitch token, and drops one that
+  IGDB refuses.
+- **Teach the mock every new request**, in the same change. No test calls a live
+  provider.
+
+## Commands
+
+| Command                                             | What it does                          |
+| --------------------------------------------------- | ------------------------------------- |
+| `pnpm --filter @mytuums-gaming/providers mock`      | starts the mock on `127.0.0.1:3019`   |
+| `pnpm --filter @mytuums-gaming/providers test:unit` | runs the clients against stub answers |

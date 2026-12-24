@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 
 export type LibrarySort = "playtime" | "recent" | "name";
 
@@ -21,7 +21,8 @@ export interface LibraryQuery {
 /** Each key is cast to its column's type in SQL, so nothing that would fail the cast may pass. */
 const keySchemas = {
   playtime: z.int32().nonnegative(),
-  recent: z.number().nonnegative(),
+  // Seconds. `to_timestamp` fails after the year 294276, which is 9.22e12.
+  recent: z.number().nonnegative().max(9e12),
   name: z.string().regex(/^[^\0]*$/),
 } satisfies Record<LibrarySort, z.ZodType<string | number>>;
 

@@ -6,12 +6,12 @@ import {
   MOCK_STEAM_APPS,
   MOCK_STEAM_IDS,
 } from "@mytuums-gaming/providers/mock-server";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQLWrapper } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { startProviders } from "./providers.js";
 import type { GamingEnv } from "../src/config.js";
-import { runCron } from "../src/cron.js";
-import { createInternalService } from "../src/internal-service.js";
+import { findUnreadPrivateLibraries, runCron } from "../src/cron.js";
+import { createInternalService, findLibraryPage } from "../src/internal-service.js";
 import { createPublicService } from "../src/public-service.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
@@ -262,6 +262,24 @@ test("health checks that this is the database of the caller's environment", asyn
   expect(await other.health(call())).toMatchObject(code("UNAVAILABLE"));
 });
 
+test("reads stuck behind a lock end at their deadline and give their connections back", async () => {
+  const linkIds = [await linked(MOCK_STEAM_IDS.publicLibrary)];
+  const stats = createPublicService(env, { caller: "stats-web", environment: "test" });
+  await withDb(database.migratorUrl, (db) =>
+    db.transaction(async (tx) => {
+      await tx.execute(sql`lock table platform_account in access exclusive mode`);
+      const started = Date.now();
+      // PgBouncer has two connections for them, and `health` needs one too.
+      const answers = await Promise.all(
+        [1, 2, 3].map(() => service.getUserGamingSummary(call(500), { linkIds })),
+      );
+      for (const answer of answers) expect(answer).toMatchObject(code("UNAVAILABLE"));
+      expect(await stats.health(call())).toMatchObject({ ok: true });
+      expect(Date.now() - started).toBeLessThan(5_000);
+    }),
+  );
+});
+
 describe("the library", () => {
   const library = async (linkId: string) => {
     const answer = await service.getSteamLibrary(call(), { linkId, sort: "playtime", limit: 100 });
@@ -280,6 +298,17 @@ describe("the library", () => {
     providers.requests.length = 0;
     await runCron(env);
   };
+  const preferences =
+    (linkId: string) => (linkRevision: number, paused: boolean, syncLibrary: boolean) =>
+      service.updateLinkPreferences(call(), {
+        linkId,
+        linkRevision,
+        publicProfile: false,
+        syncLibrary,
+        paused,
+      });
+  const syncs = () => inDb((db) => db.select().from(accountSync));
+  const nextSyncs = async () => (await syncs()).map((sync) => sync.nextSyncAt);
   /** The mock chooses its scenario by SteamID, so a new one is Steam changing its answer. */
   const steamNowAnswersLike = (providerAccountId: string) =>
     inDb((db) => db.update(platformAccount).set({ providerAccountId }));
@@ -297,10 +326,10 @@ describe("the library", () => {
     );
     providers.requests.length = 0;
     await runCron(env);
-    expect(providers.requests).toEqual([
+    // Twitch is asked for a token only when an earlier run left none.
+    expect(providers.requests.filter((name) => name !== "token")).toEqual([
       "GetPlayerSummaries",
       "GetOwnedGames",
-      "token",
       "external_games",
     ]);
 
@@ -342,6 +371,56 @@ describe("the library", () => {
     providers.requests.length = 0;
     await runCron(env);
     expect(providers.requests).toEqual([]);
+  });
+
+  test("is written only where Steam's answer differs", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    const { items } = await library(linkId);
+    /** Every write and every row lock changes these. */
+    const rowVersions = async () => {
+      const { rows } = await inDb((db) =>
+        db.execute<{ id: string; version: string }>(sql`
+          select 'owned ' || external_id as id, concat_ws(' ', ctid, xmin, xmax) as version
+          from game_ownership
+          union all
+          select 'game ' || external_id, concat_ws(' ', ctid, xmin, xmax) from game_external_id`),
+      );
+      return new Map(rows.map(({ id, version }) => [id, version]));
+    };
+    /** The rows that the next sync writes. It must bring the library back to Steam's answer. */
+    const writtenBySync = async (priorityTier?: number) => {
+      const before = await rowVersions();
+      await syncNow(priorityTier);
+      const after = await rowVersions();
+      expect((await library(linkId)).items).toEqual(items);
+      return [...after.keys()].filter((id) => after.get(id) !== before.get(id));
+    };
+    const change = (values: Partial<typeof gameOwnership.$inferInsert>) =>
+      inDb((db) => db.update(gameOwnership).set(values).where(eq(gameOwnership.externalId, "570")));
+
+    expect(await writtenBySync(1)).toEqual([]);
+    expect(providers.requests).toContain("GetRecentlyPlayedGames");
+    expect(await writtenBySync()).toEqual([]);
+    expect(providers.requests).toContain("GetOwnedGames");
+
+    for (const stale of [
+      { playtimeMinutes: 1 },
+      { playtime2wMinutes: 1 },
+      { lastPlayedAt: new Date(0) },
+      { lastPlayedAt: null },
+      { removedAt: new Date() },
+    ]) {
+      await change(stale);
+      expect(await writtenBySync(), JSON.stringify(stale)).toEqual(["owned 570"]);
+    }
+    await inDb((db) =>
+      db
+        .update(gameExternalId)
+        .set({ providerName: "Old name" })
+        .where(eq(gameExternalId.externalId, "570")),
+    );
+    expect(await writtenBySync()).toEqual(["game 570"]);
   });
 
   test("is polled lightly between full syncs, and only a full one removes games", async () => {
@@ -486,16 +565,6 @@ describe("the library", () => {
       },
     );
 
-    const preferences =
-      (linkId: string) => (linkRevision: number, paused: boolean, syncLibrary: boolean) =>
-        service.updateLinkPreferences(call(), {
-          linkId,
-          linkRevision,
-          publicProfile: false,
-          syncLibrary,
-          paused,
-        });
-
     test("keeps counting its private days when it is paused and resumed", async () => {
       const update = preferences(await privateLibrary());
       const since = daysAgo(6);
@@ -624,6 +693,70 @@ describe("the library", () => {
     }
   });
 
+  test.each([
+    { paused: true, syncLibrary: true },
+    { paused: false, syncLibrary: false },
+  ])(
+    "leaves the queue with %o, and comes back a day after its last sync",
+    async ({ paused, syncLibrary }) => {
+      const update = preferences(await linked(MOCK_STEAM_IDS.publicLibrary));
+      await update(1, paused, syncLibrary);
+      expect(await nextSyncs()).toEqual([null, null]);
+      // Never synced, so there is nothing to wait for.
+      await update(2, false, true);
+      providers.requests.length = 0;
+      await runCron(env);
+      expect(providers.requests).toContain("GetOwnedGames");
+
+      const planned = await nextSyncs();
+      await update(3, false, true);
+      expect(await nextSyncs()).toEqual(planned);
+
+      await update(4, paused, syncLibrary);
+      expect(await nextSyncs()).toEqual([null, null]);
+      await update(5, false, true);
+      const day = 24 * 60 * 60_000;
+      const synced = await syncs();
+      expect(synced).toHaveLength(2);
+      for (const { nextSyncAt, lastSuccessAt } of synced) {
+        expect(nextSyncAt).toEqual(new Date((lastSuccessAt?.getTime() ?? 0) + day));
+      }
+    },
+  );
+
+  test("stays out of the queue when a sync or a refresh meets the pause", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    const update = preferences(linkId);
+    providers.during.set("GetOwnedGames", async () => {
+      await update(1, true, true);
+    });
+    await runCron(env);
+    expect(await nextSyncs()).toEqual([null, null]);
+    expect(await inDb((db) => db.$count(gameOwnership))).toBe(0);
+
+    await update(2, false, true);
+    const isBlocked = async () => {
+      const { rows } = await inDb((db) =>
+        db.execute(sql`
+          select from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`),
+      );
+      return rows.length > 0;
+    };
+    const refreshed = await inDb((db) =>
+      db.transaction(async (tx) => {
+        await tx.update(platformAccount).set({ paused: true });
+        await tx.update(accountSync).set({ nextSyncAt: null });
+        const refresh = service.requestRefresh(call(), { linkId });
+        await expect.poll(isBlocked).toBe(true);
+        // Not awaited here: it needs the commit that follows.
+        return { refresh };
+      }),
+    );
+    expect(await refreshed.refresh).toMatchObject(code("NOT_FOUND"));
+    expect(await nextSyncs()).toEqual([null, null]);
+  });
+
   test("an unlink during a sync leaves nothing behind", async () => {
     const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
     providers.during.set("GetOwnedGames", async () => {
@@ -705,17 +838,34 @@ describe("the library", () => {
       if (!answer.ok) throw new Error(answer.error.code);
       return answer.data;
     };
+    type Item = Awaited<ReturnType<typeof read>>["items"][number];
+    const compare = <T extends string | number>(a: T, b: T) => (a < b ? -1 : Number(a > b));
+    const orders = {
+      playtime: (a: Item, b: Item) => compare(b.playtimeMinutes, a.playtimeMinutes),
+      // Never played comes last.
+      recent: (a: Item, b: Item) => compare(b.lastPlayedAt ?? "", a.lastPlayedAt ?? ""),
+      name: (a: Item, b: Item) => compare(a.name.toLowerCase(), b.name.toLowerCase()),
+    };
+    const filters = [
+      [{}, 8],
+      [{ q: "a" }, 7],
+      [{ minPlaytimeMinutes: 1 }, 4],
+      [{ matchedOnly: true }, 2],
+    ] as const;
     for (const sort of ["playtime", "recent", "name"] as const) {
-      const whole = (await read({ sort, limit: 100 })).items.map((item) => item.appId);
-      expect(whole).toHaveLength(8);
-      const paged: number[] = [];
-      let cursor: string | undefined;
-      do {
-        const page = await read({ sort, limit: 3, cursor });
-        paged.push(...page.items.map((item) => item.appId));
-        cursor = page.nextCursor ?? undefined;
-      } while (cursor);
-      expect(paged).toEqual(whole);
+      for (const [filter, count] of filters) {
+        const { items: whole } = await read({ sort, limit: 100, ...filter });
+        expect(whole).toHaveLength(count);
+        expect(whole).toEqual([...whole].sort(orders[sort]));
+        const paged: Item[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await read({ sort, limit: 1, ...filter, cursor });
+          paged.push(...page.items);
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor);
+        expect(paged).toEqual(whole);
+      }
     }
     const found = async (filter: { q?: string; matchedOnly?: boolean; min?: number }) =>
       (
@@ -744,6 +894,51 @@ describe("the library", () => {
       }),
     ).toMatchObject(code("BAD_CURSOR"));
   });
+});
+
+test("the recent library and the private sweep each read their index, whatever the size", async () => {
+  await withDb(database.migratorUrl, async (db) => {
+    await db.execute(sql`
+      insert into platform_account
+        (id, link_id, provider_account_id, provider, display_name, linked_at)
+      select id, id, id, 'steam', '', now()
+      from (select lpad(n::text, 16, '0') as id from generate_series(1, 3000) as n) as account`);
+    await db.execute(sql`
+      insert into account_sync (platform_account_id, scope, source_state, private_since)
+      select id, scope, 'private', case when id <= lpad('20', 16, '0') then now() - interval '9 days' end
+      from platform_account, (values ('library'), ('profile')) as part (scope)`);
+    await db.execute(sql`
+      insert into game_external_id (provider, external_id, provider_name)
+      select 'steam', n, 'Game ' || n from generate_series(1, 5000) as n`);
+    await db.execute(sql`
+      insert into game_ownership
+        (platform_account_id, provider, external_id, last_played_at, synced_at)
+      select lpad('1', 16, '0'), 'steam', n,
+        case when n % 3 > 0 then now() - n * interval '1 hour' end, now()
+      from generate_series(1, 5000) as n`);
+    await db.execute(sql`analyze platform_account, account_sync, game_external_id, game_ownership`);
+  });
+  const explain = async (build: (db: Database) => SQLWrapper) => {
+    const { rows } = await inDb((db) =>
+      db.execute<{ "QUERY PLAN": string }>(sql`explain ${build(db).getSQL()}`),
+    );
+    return rows.map((row) => row["QUERY PLAN"]).join("\n");
+  };
+
+  const accountId = "1".padStart(16, "0");
+  const query = { linkId: accountId, sort: "recent" as const, limit: 50 };
+  for (const after of [null, { key: 1.7e9, externalId: "570" }]) {
+    const plan = await explain((db) => findLibraryPage(db, accountId, query, after));
+    expect(plan).toContain("using game_ownership_recent_idx");
+    expect(plan).not.toContain("Sort");
+    // A cursor starts inside the index: the rows before it are not read again.
+    if (after) expect(plan).toMatch(/Index Cond: .*ROW\(COALESCE/);
+  }
+  for (const isNobodyRead of [true, false]) {
+    const plan = await explain((db) => findUnreadPrivateLibraries(db, { isNobodyRead }));
+    expect(plan).toContain("account_sync_private_since_idx");
+    expect(plan).not.toContain("Seq Scan on account_sync");
+  }
 });
 
 test("a game IGDB did not know is looked up again after a month", async () => {
@@ -784,8 +979,13 @@ test("a new game is looked up before one IGDB did not know", async () => {
     inDb((db) => db.$count(gameExternalId, eq(gameExternalId.igdbStatus, status)));
   await runCron(env);
   expect([await left("pending"), await left("matched")]).toEqual([0, 0]);
+  expect(providers.requests.filter((name) => name === "external_games")).toHaveLength(2);
+
+  providers.requests.length = 0;
   await runCron(env);
   expect(await left("matched")).toBe(1);
+  // The Twitch token of the run before still serves.
+  expect(providers.requests).toEqual(["external_games"]);
 });
 
 test.each<[string, Partial<GamingEnv>, boolean]>([

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { assertLoopbackOrigin, fetchCappedJson, ProviderError, type FetchImpl } from "./http.js";
 
 const TWITCH_TOKEN_URL = "https://id.twitch.tv/oauth2/token";
@@ -7,6 +7,8 @@ const TIMEOUT_MS = 10_000;
 const TOKEN_EXPIRY_MARGIN_MS = 5 * 60_000;
 /** IGDB's maximum for `limit`, so also the most rows one answer can hold. */
 const MAX_ROWS = 500;
+/** Half of it: an app can have several rows, and a full answer has to be asked again in halves. */
+const APPS_PER_REQUEST = MAX_ROWS / 2;
 /** IGDB allows four requests a second. */
 const REQUEST_INTERVAL_MS = 260;
 /** App IDs are written into the query text, so nothing but digits may pass. */
@@ -133,8 +135,9 @@ export function createIgdbExternalClient({
       }
       const gamesByApp = new Map(appIds.map((appId) => [appId, new Set<number>()]));
       const uniqueIds = [...gamesByApp.keys()];
-      for (let start = 0; start < uniqueIds.length; start += MAX_ROWS) {
-        for (const { uid, game } of await completeRows(uniqueIds.slice(start, start + MAX_ROWS))) {
+      for (let start = 0; start < uniqueIds.length; start += APPS_PER_REQUEST) {
+        const batch = uniqueIds.slice(start, start + APPS_PER_REQUEST);
+        for (const { uid, game } of await completeRows(batch)) {
           if (game !== undefined) gamesByApp.get(uid)?.add(game);
         }
       }

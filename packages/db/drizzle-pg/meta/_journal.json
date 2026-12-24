@@ -22,6 +22,13 @@
       "when": 1798074989601,
       "tag": "0002_game-external-id-miss-index",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798105641412,
+      "tag": "0003_sync-queue-and-indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -110,6 +110,22 @@ test("invalid arguments are refused", async () => {
   expect(connections).toBe(0);
 });
 
+test("a call whose deadline has passed opens no connection", async () => {
+  const late = { ...call(), deadline: new Date(Date.now() - 1).toISOString() };
+  const service = createInternalService(env, app);
+  const stats = createPublicService(env, { caller: "stats-web", environment: "test" });
+  const answers = [
+    await service.getSteamLibrary(late, { linkId, sort: "recent", limit: 1 }),
+    await service.getUserGamingSummary(late, { linkIds: [linkId] }),
+    await service.unlinkAccount(late, { linkId }),
+    await stats.health(late),
+  ];
+  for (const answer of answers) {
+    expect(answer).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+  }
+  expect(connections).toBe(0);
+});
+
 test("beginLink sends Steam the exact return address and its origin as the realm", async () => {
   const input = {
     state: "s".repeat(32),

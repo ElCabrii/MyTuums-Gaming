@@ -2,16 +2,13 @@
  * Worker-safe provider clients. The mock server needs Node, so it is only
  * reachable as `@mytuums-gaming/providers/mock-server`.
  */
-export type { ComplianceTier, Lookup, ProviderAdapter, ProviderName } from "./types.js";
+export type { Lookup, ProviderName } from "./types.js";
 export {
   assertLoopbackOrigin,
-  fetchCappedJson,
-  fetchCappedText,
   ProviderError,
   stripNul,
   type FetchImpl,
   type ProviderErrorCode,
-  type ProviderRequest,
 } from "./http.js";
 export {
   buildSteamAuthorizeUrl,
@@ -23,9 +20,7 @@ export {
 export {
   createSteamWebApiClient,
   detectHiddenPlaytime,
-  steamAdapter,
   type SteamGame,
-  type SteamOwnedGames,
   type SteamPlayerSummary,
   type SteamWebApiClient,
 } from "./steam-web-api.js";

@@ -1,0 +1,37 @@
+# `packages/contract`
+
+The Zod schemas and types of both RPC services, the gate for public pages and the
+stats URL codec. MyTuums holds a copy of `src`. The design is in
+[TRD.md](../../TRD.md), "API contract".
+
+| File                       | Owns                                                                      |
+| -------------------------- | ------------------------------------------------------------------------- |
+| `src/rpc.ts`               | what methods share: `Call`, binding props, `RpcResult`, pages and cursors |
+| `src/gaming-internal.ts`   | the methods MyTuums calls: each one's input, result and errors            |
+| `src/stats-public.ts`      | the methods `stats-web` calls                                             |
+| `src/dto.ts`               | the values that cross a binding                                           |
+| `src/publication.ts`       | `publicationDecision()`: which pages are public, and which are indexed    |
+| `src/url.ts`               | locales, regions, Riot ID slugs, canonical paths                          |
+| `scripts/contract-hash.ts` | the hash of `src`, tests excluded                                         |
+| `contract-hash.json`       | the recorded version and hash                                             |
+
+## Invariants
+
+- **MyTuums copies `src` byte for byte**, as `packages/gaming-contract`. Every edit
+  changes the hash, a comment included, and MyTuums then needs the new copy.
+- **`src` imports only `zod`, as `import * as z from "zod"`.** `import { z }` puts all
+  of Zod in every Worker that uses the contract, its messages in every language
+  included: about 560 KiB before minification.
+- **Changes are additive.** The two sides deploy at different times, so a breaking
+  change needs a second service, `GamingInternalServiceV2`.
+- **An expected failure is a returned code**, listed with its method. A throw always
+  means that the infrastructure failed.
+- **The `reason` of `publicationDecision()` stays inside Gaming**: showing it would
+  reveal an opt-out.
+
+## Commands
+
+| Command                                            | What it does                                      |
+| -------------------------------------------------- | ------------------------------------------------- |
+| `pnpm contract:hash`                               | records the new hash; run `pnpm format` before it |
+| `pnpm --filter @mytuums-gaming/contract test:unit` | also fails while the recorded hash is an old one  |

@@ -6,6 +6,7 @@ import * as schema from "./schema/index.js";
 import { corkClientSocket } from "./socket-cork.js";
 
 export type Database = NodePgDatabase<typeof schema>;
+export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 /**
  * What a failed connection or query becomes when it leaves `withDb`. The driver's
@@ -26,13 +27,14 @@ export class DatabaseError extends Error {
 /** Postgres undid the whole transaction and asks for it again: serialization failure, deadlock. */
 const RETRYABLE = new Set(["40001", "40P01"]);
 const MAX_ATTEMPTS = 3;
+/** Near the deadline a statement still gets this long: enough to end well, a ROLLBACK included. */
+const MIN_QUERY_MS = 100;
 
 const SQL_VERB =
   /^\s*(begin|commit|delete|insert|release|rollback|savepoint|select|set|update|with)\b/i;
 
 /** The statement's verb from a fixed list, so no other SQL text reaches a log. */
-function operationOf(query: string | { text: string }): string {
-  const text = query instanceof Object ? query.text : query;
+function operationOf(text: string): string {
   return SQL_VERB.exec(text)?.[1]?.toLowerCase() ?? "query";
 }
 
@@ -42,6 +44,10 @@ const trace = createDatabaseQueryTracer({ service: "gaming-api" });
  * One unit of database work on one connection, closed when `work` settles. Never
  * call a provider inside `work`: finish, call the provider, then open another.
  *
+ * A statement is cut off after `queryTimeoutMillis`, or at `deadline` (epoch
+ * milliseconds) when that comes first: its caller has given up, so it must not keep
+ * the connection.
+ *
  * `db.transaction` runs its callback again, up to three times, after a deadlock or
  * a serialization failure, so the callback must have no effect outside the
  * database. A single statement is not retried.
@@ -49,13 +55,17 @@ const trace = createDatabaseQueryTracer({ service: "gaming-api" });
 export async function withDb<T>(
   databaseUrl: string,
   work: (db: Database) => Promise<T>,
-  { queryTimeoutMillis = 10_000 }: { queryTimeoutMillis?: number } = {},
+  {
+    queryTimeoutMillis = 10_000,
+    deadline = Infinity,
+  }: { queryTimeoutMillis?: number; deadline?: number } = {},
 ): Promise<T> {
+  const timeLeft = () =>
+    Math.min(queryTimeoutMillis, Math.max(MIN_QUERY_MS, deadline - Date.now()));
   // No setting is sent to the server: PgBouncer lends the same server connection to other clients.
   const client = new pg.Client({
     connectionString: databaseUrl,
-    connectionTimeoutMillis: 5_000,
-    query_timeout: queryTimeoutMillis,
+    connectionTimeoutMillis: Math.min(5_000, timeLeft()),
     application_name: "mytuums-gaming",
   });
   // A lost connection also emits "error", which would crash the process. Queries still reject.
@@ -84,8 +94,11 @@ export async function withDb<T>(
 
   const send = client.query.bind(client);
   Object.assign(client, {
-    query: (...args: Parameters<pg.Client["query"]>) =>
-      guarded(operationOf(args[0]), async () => Promise.resolve(send(...args))),
+    // As Drizzle calls it. pg reads a timeout from each query, though its types leave that out.
+    query: (query: pg.QueryConfig, values?: pg.QueryConfigValues<unknown[]>) => {
+      const timed = { ...query, query_timeout: timeLeft() };
+      return guarded(operationOf(query.text), () => send(timed, values));
+    },
   });
 
   const db = drizzle(client, { schema });

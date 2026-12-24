@@ -77,28 +77,37 @@ it("counts repeated rows of one game as one match, and a row without a game as n
   );
 });
 
-it("asks for 500 apps at a time with one token", async () => {
-  const { batches, fetchImpl } = fakeIgdb(() => []);
+it("asks for 500 apps in two calls, though some have several rows, and keeps its token", async () => {
+  // 600 rows: asked for in one call, IGDB would cut them at 500.
+  const { batches, fetchImpl } = fakeIgdb((ids) =>
+    ids.flatMap((uid) => {
+      const row = { uid, game: Number(uid) + 1 };
+      return Number(uid) % 5 === 0 ? [row, row] : [row];
+    }),
+  );
   const igdb = createIgdbExternalClient({ ...credentials, fetchImpl });
-  const result = await igdb.lookupSteamApps(Array.from({ length: 1201 }, (_, id) => String(id)));
-  expect(result.size).toBe(1201);
-  expect(batches.map((ids) => ids.length)).toEqual([500, 500, 201]);
-  expect(fetchImpl).toHaveBeenCalledTimes(4);
+  const result = await igdb.lookupSteamApps(Array.from({ length: 500 }, (_, id) => String(id)));
+  expect([...result.values()].filter(({ status }) => status === "matched")).toHaveLength(500);
+  expect(batches.map((ids) => ids.length)).toEqual([250, 250]);
+
+  await igdb.lookupSteamApps(["1"]);
+  const tokens = fetchImpl.mock.calls.filter(([url]) => url.startsWith("https://id.twitch.tv/"));
+  expect(tokens).toHaveLength(1);
 });
 
 it("does not call an app matched when the row limit cut its second game off", async () => {
-  // Two games per app, one app's rows after the other's: 600 rows for 300 apps.
+  // 750 rows for 250 apps, the first game of each twice: every second game is cut off.
   const { fetchImpl } = fakeIgdb((ids) =>
     ids
-      .flatMap((uid) => [
-        { uid, game: Number(uid) + 1 },
-        { uid, game: Number(uid) + 5000 },
-      ])
+      .flatMap((uid) => {
+        const first = { uid, game: Number(uid) + 1 };
+        return [first, first, { uid, game: Number(uid) + 5000 }];
+      })
       .sort((a, b) => a.game - b.game)
       .slice(0, 500),
   );
   const igdb = createIgdbExternalClient({ ...credentials, fetchImpl });
-  const result = await igdb.lookupSteamApps(Array.from({ length: 300 }, (_, id) => String(id)));
+  const result = await igdb.lookupSteamApps(Array.from({ length: 250 }, (_, id) => String(id)));
   expect([...result.values()].every(({ status }) => status === "ambiguous")).toBe(true);
 });
 

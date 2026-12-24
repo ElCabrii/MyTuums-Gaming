@@ -37,6 +37,10 @@ test("a value that Postgres could not cast is refused, even with a valid checksu
     [query, { key: 1.5, externalId: "1" }],
     [query, { key: 2 ** 31, externalId: "1" }],
     [byName, { key: "a\0", externalId: "1" }],
+    [
+      { ...query, sort: "recent" },
+      { key: 1e13, externalId: "1" },
+    ],
     [query, { key: 1, externalId: "1; drop" }],
   ] as const;
   for (const [of, bad] of forged) {

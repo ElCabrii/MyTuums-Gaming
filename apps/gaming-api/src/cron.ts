@@ -1,4 +1,10 @@
-import { EnvironmentMismatchError, newId, schema, type Database } from "@mytuums-gaming/db";
+import {
+  EnvironmentMismatchError,
+  newId,
+  schema,
+  type Database,
+  type Transaction,
+} from "@mytuums-gaming/db";
 import {
   emitStructuredEvent,
   reportBackendFailure,
@@ -9,15 +15,18 @@ import {
   createSteamWebApiClient,
   detectHiddenPlaytime,
   ProviderError,
+  type IgdbExternalClient,
+  type IgdbSteamMatch,
   type SteamGame,
   type SteamPlayerSummary,
   type SteamWebApiClient,
 } from "@mytuums-gaming/providers";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
+import * as z from "zod";
 import { readConfig, type GamingConfig, type GamingEnv } from "./config.js";
 import { withGamingDb } from "./db-guard.js";
-import { reportMismatch } from "./rpc.js";
+import { reportMismatch, reportProviderFailure } from "./rpc.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
 const { platformAccount } = schema;
@@ -36,8 +45,13 @@ const CONFIRM_EMPTY_MS = 15 * MINUTE_MS;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const WEEK_MS = 7 * DAY_MS;
 
-type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type SyncUpdate = PgUpdateSetSource<typeof accountSync>;
+
+/** What one library reading leaves for the next. Anything else counts as nothing. */
+const syncCursorSchema = z
+  .object({ lastFullSyncAt: z.iso.datetime(), emptyFullReadings: z.int().nonnegative() })
+  .partial()
+  .catch({});
 
 /** Up to a tenth later, so accounts linked together drift apart. */
 const inAbout = (delayMs: number) => new Date(Date.now() + delayMs * (1 + Math.random() / 10));
@@ -53,6 +67,9 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
     items.slice(index * size, (index + 1) * size),
   );
 }
+
+const steamApps = (appIds: string[]) =>
+  and(eq(gameExternalId.provider, "steam"), inArray(gameExternalId.externalId, appIds));
 
 /** Leases the most urgent due rows, so an overlapping run cannot take them too. */
 function claimDueSyncs(db: Database) {
@@ -92,7 +109,7 @@ function claimDueSyncs(db: Database) {
           and(eq(accountSync.scope, scope), inArray(accountSync.platformAccountId, accountIds)),
         );
     }
-    return due.map((row) => ({ ...row, leaseId }));
+    return due.map((row) => ({ ...row, cursor: syncCursorSchema.parse(row.cursor), leaseId }));
   });
 }
 type Claim = Awaited<ReturnType<typeof claimDueSyncs>>[number];
@@ -163,20 +180,12 @@ async function isolate(run: Run, operation: string, work: () => Promise<void>): 
   } catch (error) {
     if (error instanceof EnvironmentMismatchError) throw error;
     run.failures += 1;
-    const event = { service: "gaming-api", requestId: run.requestId } as const;
-    if (error instanceof ProviderError) {
-      emitStructuredEvent({
-        ...event,
-        event: "provider_call_failed",
-        level: "warn",
-        provider: error.provider,
-        operation: error.operation,
-        outcome: error.code,
-        status: error.status,
-      });
-    } else {
-      reportBackendFailure({ ...event, event: "steam_sync_failed", operation }, error);
-    }
+    const { requestId } = run;
+    if (error instanceof ProviderError) return reportProviderFailure(error, requestId);
+    reportBackendFailure(
+      { event: "steam_sync_failed", service: "gaming-api", operation, requestId },
+      error,
+    );
   }
 }
 
@@ -235,7 +244,7 @@ async function settleAll<T>(run: Run, answers: Answered<T>[], store: Store<T>): 
   const left = [...answers];
   while (left.length > 0) {
     try {
-      await withGamingDb(run.config, async (db) => {
+      await withGamingDb(run, async (db) => {
         for (let next = left[0]; next; next = left[0]) {
           await settle(run, db, next, store);
           left.shift();
@@ -249,7 +258,7 @@ async function settleAll<T>(run: Run, answers: Answered<T>[], store: Store<T>): 
       reportBackendFailure({ ...eventOf(run, claim), event: "steam_sync_failed" }, error);
       const code = safeErrorDetails(error).dbCode ?? "INTERNAL";
       // When this fails too the database is down: give up the group, whose leases expire.
-      await withGamingDb(run.config, (db) => recordFailure(db, claim, code));
+      await withGamingDb(run, (db) => recordFailure(db, claim, code));
     }
   }
 }
@@ -295,12 +304,13 @@ async function storeProfile(
  * last two weeks are enough.
  */
 function needsFullSync({ priorityTier, sourceState, cursor }: Claim): boolean {
-  const lastFullSync = Date.parse(String(cursor.lastFullSyncAt));
+  const { lastFullSyncAt, emptyFullReadings } = cursor;
   return (
     priorityTier === 0 ||
     sourceState !== "visible" ||
-    Boolean(cursor.emptyFullReadings) ||
-    !(Date.now() - lastFullSync < WEEK_MS)
+    Boolean(emptyFullReadings) ||
+    lastFullSyncAt === undefined ||
+    Date.now() - Date.parse(lastFullSyncAt) >= WEEK_MS
   );
 }
 
@@ -341,15 +351,34 @@ async function storePrivateLibrary(db: Database, claim: Claim): Promise<number> 
 
 const excluded = (column: { name: string }) => sql`excluded.${sql.identifier(column.name)}`;
 
-/** Outside the account's transaction: every account shares these rows. */
+/**
+ * Writes the games nobody owned yet and the names and icons that changed. Outside the
+ * account's transaction: every account shares these rows.
+ */
 async function storeGames(db: Database, games: SteamGame[]): Promise<void> {
-  const name = sql`coalesce(${excluded(gameExternalId.providerName)}, ${gameExternalId.providerName})`;
-  const icon = sql`coalesce(${excluded(gameExternalId.iconHash)}, ${gameExternalId.iconHash})`;
   for (const chunk of chunks(games, ROWS_PER_WRITE)) {
+    const stored = await db
+      .select({
+        externalId: gameExternalId.externalId,
+        name: gameExternalId.providerName,
+        iconHash: gameExternalId.iconHash,
+      })
+      .from(gameExternalId)
+      .where(steamApps(chunk.map((game) => String(game.appId))));
+    const known = new Map(stored.map((row) => [row.externalId, row]));
+    const changed = chunk.filter((game) => {
+      const row = known.get(String(game.appId));
+      if (!row) return true;
+      // Steam can leave either out, and then the stored one stays.
+      return (
+        (game.name ?? row.name) !== row.name || (game.iconHash ?? row.iconHash) !== row.iconHash
+      );
+    });
+    if (changed.length === 0) continue;
     await db
       .insert(gameExternalId)
       .values(
-        chunk.map((game) => ({
+        changed.map((game) => ({
           provider: "steam" as const,
           externalId: String(game.appId),
           providerName: game.name,
@@ -358,76 +387,116 @@ async function storeGames(db: Database, games: SteamGame[]): Promise<void> {
       )
       .onConflictDoUpdate({
         target: [gameExternalId.provider, gameExternalId.externalId],
-        set: { providerName: name, iconHash: icon },
-        setWhere: sql`(${gameExternalId.providerName}, ${gameExternalId.iconHash}) is distinct from (${name}, ${icon})`,
+        set: {
+          providerName: sql`coalesce(${excluded(gameExternalId.providerName)}, ${gameExternalId.providerName})`,
+          iconHash: sql`coalesce(${excluded(gameExternalId.iconHash)}, ${gameExternalId.iconHash})`,
+        },
+      });
+  }
+}
+
+/** What a sync compares with Steam's answer. */
+const ownedFields = {
+  externalId: gameOwnership.externalId,
+  playtimeMinutes: gameOwnership.playtimeMinutes,
+  playtime2wMinutes: gameOwnership.playtime2wMinutes,
+  lastPlayedAt: gameOwnership.lastPlayedAt,
+  removedAt: gameOwnership.removedAt,
+};
+type OwnedGame = Pick<typeof gameOwnership.$inferSelect, keyof typeof ownedFields>;
+
+/** Steam leaves the date out when it does not know it, and then the stored one stays. */
+const playtimeChanged = (game: SteamGame, owned: OwnedGame) =>
+  game.playtimeMinutes !== owned.playtimeMinutes ||
+  game.playtime2wMinutes !== owned.playtime2wMinutes ||
+  (game.lastPlayedAt !== null && game.lastPlayedAt.getTime() !== owned.lastPlayedAt?.getTime());
+const playtimeFromSteam = {
+  playtimeMinutes: excluded(gameOwnership.playtimeMinutes),
+  playtime2wMinutes: excluded(gameOwnership.playtime2wMinutes),
+  lastPlayedAt: sql`coalesce(${excluded(gameOwnership.lastPlayedAt)}, ${gameOwnership.lastPlayedAt})`,
+};
+
+/** Adds, restores or updates the games whose row differs from Steam's answer, and no others. */
+async function storeChanges(
+  tx: Transaction,
+  accountId: string,
+  games: SteamGame[],
+  owned: OwnedGame[],
+  syncedAt: Date,
+): Promise<void> {
+  const isHidden = detectHiddenPlaytime(
+    games,
+    owned.some((row) => row.playtimeMinutes > 0),
+  );
+  const ownedById = new Map(owned.map((row) => [row.externalId, row]));
+  const changed = games.filter((game) => {
+    const row = ownedById.get(String(game.appId));
+    return !row || row.removedAt !== null || (!isHidden && playtimeChanged(game, row));
+  });
+  const listed = { syncedAt, removedAt: null };
+  for (const chunk of chunks(changed, ROWS_PER_WRITE)) {
+    await tx
+      .insert(gameOwnership)
+      .values(
+        chunk.map((game) => ({
+          platformAccountId: accountId,
+          provider: "steam" as const,
+          externalId: String(game.appId),
+          playtimeMinutes: game.playtimeMinutes,
+          playtime2wMinutes: game.playtime2wMinutes,
+          lastPlayedAt: game.lastPlayedAt,
+          syncedAt,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [gameOwnership.platformAccountId, gameOwnership.provider, gameOwnership.externalId],
+        set: isHidden ? listed : { ...listed, ...playtimeFromSteam },
       });
   }
 }
 
 async function storeLibrary(db: Database, claim: Claim, library: Library): Promise<number> {
   if (library === null) return storePrivateLibrary(db, claim);
+  const { accountId, cursor } = claim;
   const games = [...new Map(library.games.map((game) => [game.appId, game])).values()].sort(
     (a, b) => byText(String(a.appId), String(b.appId)),
   );
+  const listedIds = games.map((game) => String(game.appId));
   await storeGames(db, games);
 
   await finish(db, claim, async (tx) => {
     const syncedAt = new Date();
-    const ofAccount = eq(gameOwnership.platformAccountId, claim.accountId);
-    // Steam can answer "no games" by mistake, so a second reading must agree.
-    if (library.isFull && games.length === 0 && !claim.cursor.emptyFullReadings) {
-      const live = await tx
-        .select({ externalId: gameOwnership.externalId })
-        .from(gameOwnership)
-        .where(and(ofAccount, isNull(gameOwnership.removedAt)))
-        .limit(1);
-      if (live.length > 0) {
-        return succeeded({
-          nextSyncAt: inAbout(CONFIRM_EMPTY_MS),
-          cursor: { ...claim.cursor, emptyFullReadings: 1 },
-        });
-      }
-    }
-    const played = await tx
-      .select({ externalId: gameOwnership.externalId })
+    const ofAccount = eq(gameOwnership.platformAccountId, accountId);
+    // `finish` has locked the account, so these rows stay as they are until the writes below.
+    const owned = await tx
+      .select(ownedFields)
       .from(gameOwnership)
-      .where(and(ofAccount, gt(gameOwnership.playtimeMinutes, 0)))
-      .limit(1);
-    const listed = { syncedAt, removedAt: null };
-    const isHidden = detectHiddenPlaytime(games, played.length > 0);
-    for (const chunk of chunks(games, ROWS_PER_WRITE)) {
-      await tx
-        .insert(gameOwnership)
-        .values(
-          chunk.map((game) => ({
-            platformAccountId: claim.accountId,
-            provider: "steam" as const,
-            externalId: String(game.appId),
-            playtimeMinutes: game.playtimeMinutes,
-            playtime2wMinutes: game.playtime2wMinutes,
-            lastPlayedAt: game.lastPlayedAt,
-            syncedAt,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [
-            gameOwnership.platformAccountId,
-            gameOwnership.provider,
-            gameOwnership.externalId,
-          ],
-          set: isHidden ? listed : { ...listed, ...playtimeFromSteam },
-        });
+      .where(
+        and(ofAccount, library.isFull ? undefined : inArray(gameOwnership.externalId, listedIds)),
+      );
+    const liveIds = owned.filter((row) => row.removedAt === null).map((row) => row.externalId);
+    // Steam can answer "no games" by mistake, so a second reading must agree.
+    if (library.isFull && games.length === 0 && liveIds.length > 0 && !cursor.emptyFullReadings) {
+      return succeeded({
+        nextSyncAt: inAbout(CONFIRM_EMPTY_MS),
+        cursor: { ...cursor, emptyFullReadings: 1 },
+      });
     }
+    await storeChanges(tx, accountId, games, owned, syncedAt);
     // shortcut: a light sync leaves the two-week playtime of a game no longer listed
     // until the weekly full one; clear it here if that figure must be exact.
     if (!library.isFull) {
       return succeeded({ sourceState: "visible", privateSince: null, lastSuccessAt: syncedAt });
     }
     // Only a complete list proves that a game is gone.
-    await tx
-      .update(gameOwnership)
-      .set({ removedAt: syncedAt })
-      .where(and(ofAccount, isNull(gameOwnership.removedAt), lt(gameOwnership.syncedAt, syncedAt)));
+    const listed = new Set(listedIds);
+    const goneIds = liveIds.filter((id) => !listed.has(id));
+    for (const chunk of chunks(goneIds, ROWS_PER_WRITE)) {
+      await tx
+        .update(gameOwnership)
+        .set({ syncedAt, removedAt: syncedAt })
+        .where(and(ofAccount, inArray(gameOwnership.externalId, chunk)));
+    }
     return succeeded({
       sourceState: "visible",
       privateSince: null,
@@ -437,16 +506,10 @@ async function storeLibrary(db: Database, claim: Claim, library: Library): Promi
   });
   return games.length;
 }
-const playtimeFromSteam = {
-  playtimeMinutes: excluded(gameOwnership.playtimeMinutes),
-  playtime2wMinutes: excluded(gameOwnership.playtime2wMinutes),
-  // Steam leaves the date out when it does not know it.
-  lastPlayedAt: sql`coalesce(${excluded(gameOwnership.lastPlayedAt)}, ${gameOwnership.lastPlayedAt})`,
-};
 
 async function syncSteam(run: Run): Promise<void> {
-  const { config, steam } = run;
-  const claims = await withGamingDb(config, claimDueSyncs);
+  const { steam } = run;
+  const claims = await withGamingDb(run, claimDueSyncs);
 
   const profiles = claims.filter((claim) => claim.scope === "profile");
   if (profiles.length > 0) {
@@ -525,93 +588,101 @@ function claimPendingGames(db: Database): Promise<string[]> {
       await tx
         .update(gameExternalId)
         .set({ igdbStatus: "pending", igdbCheckedAt: sql`now()` })
-        .where(
-          and(eq(gameExternalId.provider, "steam"), inArray(gameExternalId.externalId, appIds)),
-        );
+        .where(steamApps(appIds));
     }
     return appIds;
   });
 }
 
-async function matchGames({ config }: Run): Promise<void> {
-  const { IGDB_CLIENT_ID: clientId, IGDB_CLIENT_SECRET: clientSecret } = config;
-  if (!clientId || !clientSecret) return;
-  const appIds = await withGamingDb(config, claimPendingGames);
-  if (appIds.length === 0) return;
+/** Per isolate, so one Twitch token serves many runs. */
+const igdbClients = new Map<string, IgdbExternalClient>();
 
-  const igdb = createIgdbExternalClient({
+/** Null without credentials: games then wait for their match. */
+function igdbClientOf(config: GamingConfig): IgdbExternalClient | null {
+  const { IGDB_CLIENT_ID: clientId, IGDB_CLIENT_SECRET: clientSecret } = config;
+  if (!clientId || !clientSecret) return null;
+  const settings = {
     clientId,
     clientSecret,
     tokenUrl: config.IGDB_TOKEN_URL,
     apiBaseUrl: config.IGDB_API_BASE_URL,
-  });
-  const matches = await igdb.lookupSteamApps(appIds);
-
-  await withGamingDb(config, async (db) => {
-    const ofApps = and(
-      eq(gameExternalId.provider, "steam"),
-      inArray(gameExternalId.externalId, appIds),
-    );
-    const names = new Map(
-      (
-        await db
-          .select({ externalId: gameExternalId.externalId, name: gameExternalId.providerName })
-          .from(gameExternalId)
-          .where(ofApps)
-      ).map((row) => [row.externalId, row.name]),
-    );
-    // In one order, so two runs that insert the same titles cannot deadlock.
-    const titles = [...matches]
-      .flatMap(([appId, match]) =>
-        match.status === "matched"
-          ? {
-              id: `igdb-${match.igdbId}`,
-              igdbId: match.igdbId,
-              name: names.get(appId) ?? `Steam app ${appId}`,
-            }
-          : [],
-      )
-      .sort((a, b) => a.igdbId - b.igdbId);
-    const titleIds = new Map<number | null, string>();
-    if (titles.length > 0) {
-      await db.insert(gameTitle).values(titles).onConflictDoNothing();
-      // Read back: another title may already hold this IGDB ID.
-      const igdbIds = titles.map((title) => title.igdbId);
-      const stored = await db
-        .select({ id: gameTitle.id, igdbId: gameTitle.igdbId })
-        .from(gameTitle)
-        .where(and(isNotNull(gameTitle.igdbId), inArray(gameTitle.igdbId, igdbIds)));
-      for (const title of stored) titleIds.set(title.igdbId, title.id);
-    }
-    await db
-      .insert(gameExternalId)
-      .values(
-        [...matches]
-          .sort(([a], [b]) => byText(a, b))
-          .map(([externalId, match]) => ({
-            provider: "steam" as const,
-            externalId,
-            igdbStatus: match.status,
-            gameTitleId: match.status === "matched" ? titleIds.get(match.igdbId) : null,
-            igdbCheckedAt: sql`now()`,
-          })),
-      )
-      .onConflictDoUpdate({
-        target: [gameExternalId.provider, gameExternalId.externalId],
-        set: {
-          igdbStatus: excluded(gameExternalId.igdbStatus),
-          gameTitleId: excluded(gameExternalId.gameTitleId),
-          igdbCheckedAt: excluded(gameExternalId.igdbCheckedAt),
-        },
-      });
-  });
+  };
+  const key = JSON.stringify(settings);
+  const client = igdbClients.get(key) ?? createIgdbExternalClient(settings);
+  igdbClients.set(key, client);
+  return client;
 }
 
-function deleteExpired({ config }: Run): Promise<void> {
-  return withGamingDb(config, async (db) => {
+type Matches = ReadonlyMap<string, IgdbSteamMatch>;
+
+/** Adds the titles that IGDB matched. Returns the ID of each one, by IGDB ID. */
+async function storeTitles(db: Database, matches: Matches): Promise<Map<number | null, string>> {
+  const matched = [...matches].flatMap(([appId, match]) =>
+    match.status === "matched" ? { appId, igdbId: match.igdbId } : [],
+  );
+  if (matched.length === 0) return new Map();
+  const games = await db
+    .select({ externalId: gameExternalId.externalId, name: gameExternalId.providerName })
+    .from(gameExternalId)
+    .where(steamApps(matched.map(({ appId }) => appId)));
+  const names = new Map(games.map((game) => [game.externalId, game.name]));
+  // In one order, so two runs that insert the same titles cannot deadlock.
+  const titles = matched
+    .map(({ appId, igdbId }) => ({
+      id: `igdb-${igdbId}`,
+      igdbId,
+      name: names.get(appId) ?? `Steam app ${appId}`,
+    }))
+    .sort((a, b) => a.igdbId - b.igdbId);
+  await db.insert(gameTitle).values(titles).onConflictDoNothing();
+  // Read back: another title may already hold this IGDB ID.
+  const igdbIds = titles.map((title) => title.igdbId);
+  const stored = await db
+    .select({ id: gameTitle.id, igdbId: gameTitle.igdbId })
+    .from(gameTitle)
+    .where(and(isNotNull(gameTitle.igdbId), inArray(gameTitle.igdbId, igdbIds)));
+  return new Map(stored.map((title) => [title.igdbId, title.id]));
+}
+
+async function storeMatches(db: Database, matches: Matches): Promise<void> {
+  const titleIds = await storeTitles(db, matches);
+  await db
+    .insert(gameExternalId)
+    .values(
+      [...matches]
+        .sort(([a], [b]) => byText(a, b))
+        .map(([externalId, match]) => ({
+          provider: "steam" as const,
+          externalId,
+          igdbStatus: match.status,
+          gameTitleId: match.status === "matched" ? titleIds.get(match.igdbId) : null,
+          igdbCheckedAt: sql`now()`,
+        })),
+    )
+    .onConflictDoUpdate({
+      target: [gameExternalId.provider, gameExternalId.externalId],
+      set: {
+        igdbStatus: excluded(gameExternalId.igdbStatus),
+        gameTitleId: excluded(gameExternalId.gameTitleId),
+        igdbCheckedAt: excluded(gameExternalId.igdbCheckedAt),
+      },
+    });
+}
+
+async function matchGames(run: Run): Promise<void> {
+  const igdb = igdbClientOf(run.config);
+  if (!igdb) return;
+  const appIds = await withGamingDb(run, claimPendingGames);
+  if (appIds.length === 0) return;
+  const matches = await igdb.lookupSteamApps(appIds);
+  await withGamingDb(run, (db) => storeMatches(db, matches));
+}
+
+function deleteExpired(run: Run): Promise<void> {
+  return withGamingDb(run, async (db) => {
     await db.delete(endedLink).where(lt(endedLink.endedAt, sql`now() - interval '7 days'`));
     await db.delete(openidNonce).where(lt(openidNonce.expiresAt, sql`now()`));
-    await deleteUnreadPrivateLibraries(db, config.INGEST_MODE === "paused");
+    await deleteUnreadPrivateLibraries(db, run.config.INGEST_MODE === "paused");
   });
 }
 
@@ -621,10 +692,12 @@ function deleteExpired({ config }: Run): Promise<void> {
  * ingestion is paused that is every account. The others get one more day for that
  * reading, which comes daily; after it, Steam keeps failing and the last one decides too.
  */
-function deleteUnreadPrivateLibraries(db: Database, isNobodyRead: boolean): Promise<void> {
-  return db.transaction(async (tx) => {
-    // Both rows are locked, so an account that resumes right now is left alone.
-    const expired = await tx
+export function findUnreadPrivateLibraries(
+  db: Pick<Database, "select">,
+  { isNobodyRead }: { isNobodyRead: boolean },
+) {
+  return (
+    db
       .select({ accountId: platformAccount.id })
       .from(platformAccount)
       .innerJoin(accountSync, eq(accountSync.platformAccountId, platformAccount.id))
@@ -643,7 +716,14 @@ function deleteUnreadPrivateLibraries(db: Database, isNobodyRead: boolean): Prom
         ),
       )
       .limit(CLAIMS_PER_RUN)
-      .for("no key update", { skipLocked: true });
+      // Both rows are locked, so an account that resumes right now is left alone.
+      .for("no key update", { skipLocked: true })
+  );
+}
+
+function deleteUnreadPrivateLibraries(db: Database, isNobodyRead: boolean): Promise<void> {
+  return db.transaction(async (tx) => {
+    const expired = await findUnreadPrivateLibraries(tx, { isNobodyRead });
     const accountIds = expired.map((row) => row.accountId);
     if (accountIds.length === 0) return;
     await tx.delete(gameOwnership).where(inArray(gameOwnership.platformAccountId, accountIds));

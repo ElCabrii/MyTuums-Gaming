@@ -1,6 +1,6 @@
 import { environmentSchema } from "@mytuums-gaming/contract";
 import { assertLoopbackOrigin } from "@mytuums-gaming/providers";
-import { z } from "zod";
+import * as z from "zod";
 
 /** Only for the loopback mock: refused in preview and production, and for any other host. */
 const mockUrl = z.string().optional();

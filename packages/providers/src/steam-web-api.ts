@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import {
   assertLoopbackOrigin,
   fetchCappedJson,
@@ -6,17 +6,7 @@ import {
   stripNul,
   type FetchImpl,
 } from "./http.js";
-import type { Lookup, ProviderAdapter } from "./types.js";
-
-export const steamAdapter = {
-  provider: "steam",
-  complianceTier: 1,
-  // Steam would answer, but only linked accounts are ever synced (TRD.md).
-  supportsPublicLookup: false,
-  supportsLibrary: true,
-  supportsMatches: false,
-  supportsRanks: false,
-} as const satisfies ProviderAdapter;
+import type { Lookup } from "./types.js";
 
 const STEAM_API_ORIGIN = "https://api.steampowered.com";
 const TIMEOUT_MS = 10_000;
@@ -42,14 +32,11 @@ const summariesSchema = z.object({
         .object({
           steamid: z.string(),
           personaname: z.string(),
-          avatarhash: imageHash,
           communityvisibilitystate: z.int(),
         })
         .transform((player) => ({
           steamId64: player.steamid,
           personaName: stripNul(player.personaname),
-          /** Never a URL: the image is copied, not hotlinked. */
-          avatarHash: player.avatarhash,
           /** 3 is public; 1 is anything this key cannot see. */
           communityVisibilityState: player.communityvisibilitystate,
         })),
@@ -90,19 +77,10 @@ const recentGamesSchema = z.object({
 export type SteamPlayerSummary = z.infer<typeof summariesSchema>["response"]["players"][number];
 export type SteamGame = z.infer<typeof gameSchema>;
 
-export interface SteamOwnedGames {
-  games: SteamGame[];
-  /**
-   * Every game reports zero minutes: playtime is hidden, or nothing was ever played.
-   * `detectHiddenPlaytime` tells the two apart once something is stored.
-   */
-  playtimeHidden: boolean;
-}
-
 export interface SteamWebApiClient {
   /** By SteamID64. An account Steam does not know is absent. */
   getPlayerSummaries(steamIds: string[]): Promise<Map<string, SteamPlayerSummary>>;
-  getOwnedGames(steamId64: string): Promise<Lookup<SteamOwnedGames>>;
+  getOwnedGames(steamId64: string): Promise<Lookup<{ games: SteamGame[] }>>;
   /** Games of the last two weeks: the light poll between full syncs. */
   getRecentlyPlayedGames(steamId64: string): Promise<Lookup<{ games: SteamGame[] }>>;
 }
@@ -192,16 +170,11 @@ export function createSteamWebApiClient({
         ownedGamesSchema,
       );
       const library = readGames(operation, response.game_count, response.games);
-      if (library.status !== "found") return library;
-      const { games } = library.value;
       // The full list proves which games are gone, so one cut short must not pass for it.
-      if (games.length < (response.game_count ?? 0)) {
+      if (library.status === "found" && library.value.games.length < (response.game_count ?? 0)) {
         throw new ProviderError({ provider: "steam", operation, code: "BAD_RESPONSE" });
       }
-      return {
-        status: "found",
-        value: { games, playtimeHidden: detectHiddenPlaytime(games, true) },
-      };
+      return library;
     },
 
     async getRecentlyPlayedGames(steamId64) {

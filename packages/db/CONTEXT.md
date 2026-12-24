@@ -10,7 +10,7 @@ database. The design is in [TRD.md](../../TRD.md), "Data model".
 | `pg-environments.json`        | the host, branch, database and roles of preview and production         |
 | `src/database-url.ts`         | which database URL each environment accepts                            |
 | `src/environment-identity.ts` | the check that a connected database and login are the right ones       |
-| `src/request-database.ts`     | `withDb`: one connection for one unit of work, timeouts, retries       |
+| `src/request-database.ts`     | `withDb`: one connection for one unit of work, its deadline, retries   |
 | `src/link-lock.ts`            | the lock that linking and unlinking share                              |
 | `src/grants.ts`               | what the app login may do                                              |
 | `src/migrate.ts`              | `migrateDatabase`: migrations, then the identity row, then grants      |
@@ -31,7 +31,11 @@ database. The design is in [TRD.md](../../TRD.md), "Data model".
 - **The app login never owns anything.** Grants name each table, so a new table is
   reachable only after `migrateDatabase` runs.
 - **Only a local database whose name ends in `_test` may be dropped by a test.**
-- Provider text goes through `stripNul` before it is written.
+- **`withDb` cuts a statement off** after ten seconds, or at the `deadline` it is given,
+  which covers all the statements together. A cut-off one leaves as `ETIMEDOUT`.
+- **An index on an expression serves only that same expression.** Sort and compare the
+  recent library with `lastPlayedOrNever`, which `game_ownership_recent_idx` holds.
+- Provider text goes through `stripNul`, in `packages/providers`, before it is written.
 
 ## Commands
 

@@ -1,14 +1,15 @@
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import * as z from "zod";
 import {
   assertLoopbackOrigin,
   fetchCappedJson,
   fetchCappedText,
   ProviderError,
+  stripNul,
   type FetchImpl,
   type ProviderRequest,
-} from "./index.js";
+} from "./http.js";
 
 const API_KEY = "0123456789ABCDEF0123456789ABCDEF";
 const STEAM_ID = "76561198012345678";
@@ -94,4 +95,9 @@ it("accepts only plain HTTP on this machine as an override", () => {
   ]) {
     expect(() => assertLoopbackOrigin(bad)).toThrow("loopback");
   }
+});
+
+it("removes NUL and changes nothing else", () => {
+  expect(stripNul("\0Half\0-Life 2\0\0")).toBe("Half-Life 2");
+  expect(stripNul("é 日本 \n\t 🎮")).toBe("é 日本 \n\t 🎮");
 });

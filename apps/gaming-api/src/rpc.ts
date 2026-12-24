@@ -9,8 +9,10 @@ import {
 } from "@mytuums-gaming/contract";
 import { EnvironmentMismatchError } from "@mytuums-gaming/db";
 import { emitStructuredEvent, reportBackendFailure } from "@mytuums-gaming/observability";
-import { z } from "zod";
+import type { ProviderError } from "@mytuums-gaming/providers";
+import * as z from "zod";
 import { readConfig, type GamingConfig, type GamingEnv } from "./config.js";
+import { DeadlinePassed } from "./db-guard.js";
 
 export type CallerProps = GamingInternalProps | StatsPublicProps;
 const callerPropsSchema = z.union([gamingInternalPropsSchema, statsPublicPropsSchema]);
@@ -44,10 +46,24 @@ export function reportMismatch(check: string, requestId?: string): void {
   });
 }
 
+export function reportProviderFailure(error: ProviderError, requestId?: string): void {
+  emitStructuredEvent({
+    event: "provider_call_failed",
+    level: "warn",
+    service: "gaming-api",
+    provider: error.provider,
+    operation: error.operation,
+    outcome: error.code,
+    status: error.status,
+    requestId,
+  });
+}
+
 /**
  * Checks who calls, from which environment and with what, runs the method, and logs
- * its outcome. An expected failure is returned. Anything else is logged and thrown
- * again without its message, which the caller's Worker would log.
+ * its outcome. An expected failure is returned, a passed deadline included. Anything
+ * else is logged and thrown again without its message, which the caller's Worker
+ * would log.
  */
 export async function runRpc<Input extends z.ZodType, T, E extends string>(
   {
@@ -98,14 +114,15 @@ export async function runRpc<Input extends z.ZodType, T, E extends string>(
   try {
     result = await answer();
   } catch (error) {
-    if (!(error instanceof EnvironmentMismatchError)) {
+    if (error instanceof EnvironmentMismatchError) {
+      reportMismatch(error.check, event.requestId);
+    } else if (!(error instanceof DeadlinePassed)) {
       reportBackendFailure(
         { ...event, event: "rpc_failed", durationMs: Date.now() - started },
         error,
       );
       throw new RpcFailure(method);
     }
-    reportMismatch(error.check, event.requestId);
     result = failure("UNAVAILABLE");
   }
   emitStructuredEvent({

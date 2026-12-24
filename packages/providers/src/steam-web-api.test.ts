@@ -20,7 +20,6 @@ describe("getOwnedGames", () => {
     expect(await steam.getOwnedGames(MOCK_STEAM_IDS.publicLibrary)).toEqual({
       status: "found",
       value: {
-        playtimeHidden: false,
         games: [
           {
             appId: 570,
@@ -43,15 +42,11 @@ describe("getOwnedGames", () => {
     });
   });
 
-  it("tells a private library from an empty one and from hidden playtime", async () => {
+  it("tells a private library from an empty one", async () => {
     expect(await steam.getOwnedGames(MOCK_STEAM_IDS.privateLibrary)).toEqual({ status: "private" });
     expect(await steam.getOwnedGames(MOCK_STEAM_IDS.emptyLibrary)).toEqual({
       status: "found",
-      value: { games: [], playtimeHidden: false },
-    });
-    expect(await steam.getOwnedGames(MOCK_STEAM_IDS.hiddenPlaytime)).toMatchObject({
-      status: "found",
-      value: { playtimeHidden: true },
+      value: { games: [] },
     });
   });
 
@@ -74,6 +69,18 @@ describe("getOwnedGames", () => {
       fetchImpl: () => Promise.resolve(new Response(body)),
     });
     await expect(client.getOwnedGames("1")).rejects.toMatchObject({ code: "BAD_RESPONSE" });
+  });
+
+  it("drops an icon hash that is not one", async () => {
+    const game = { appid: 1, img_icon_url: "../../evil", playtime_forever: 0 };
+    const client = createSteamWebApiClient({
+      apiKey: "k",
+      fetchImpl: () =>
+        Promise.resolve(Response.json({ response: { game_count: 1, games: [game] } })),
+    });
+    expect(await client.getOwnedGames("1")).toMatchObject({
+      value: { games: [{ appId: 1, iconHash: null }] },
+    });
   });
 });
 
@@ -116,7 +123,6 @@ describe("getPlayerSummaries", () => {
         {
           steamId64: known,
           personaName: "Mock Player 1",
-          avatarHash: "fef49e7fa7e1997310d705b2a6158ff8dc1cdfeb",
           communityVisibilityState: 3,
         },
       ],
@@ -125,20 +131,6 @@ describe("getPlayerSummaries", () => {
       ([url]) => new URL(url).searchParams.get("steamids")?.split(",").length,
     );
     expect(batches).toEqual([100, 50]);
-  });
-
-  it("drops an avatar hash that is not one", async () => {
-    const player = {
-      steamid: "1",
-      personaname: "x",
-      avatarhash: "../../evil",
-      communityvisibilitystate: 3,
-    };
-    const client = createSteamWebApiClient({
-      apiKey: "k",
-      fetchImpl: () => Promise.resolve(Response.json({ response: { players: [player] } })),
-    });
-    expect((await client.getPlayerSummaries(["1"])).get("1")?.avatarHash).toBeNull();
   });
 });
 

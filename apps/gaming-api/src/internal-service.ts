@@ -1,25 +1,25 @@
 import {
   gamingInternalContract as contract,
   opaqueIdSchema,
-  type Call,
   type GamingInternalProps,
   type GamingInternalService,
   type SyncDto,
 } from "@mytuums-gaming/contract";
-import { lockLink, schema, stripNul, type Database } from "@mytuums-gaming/db";
+import { lockLink, schema, type Database, type Transaction } from "@mytuums-gaming/db";
 import { emitStructuredEvent } from "@mytuums-gaming/observability";
 import {
   buildSteamAuthorizeUrl,
   createSteamWebApiClient,
   ProviderError,
+  stripNul,
   verifySteamOpenId,
 } from "@mytuums-gaming/providers";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import type { z } from "zod";
-import type { GamingConfig, GamingEnv } from "./config.js";
-import { decodeLibraryCursor, encodeLibraryCursor } from "./cursor.js";
-import { withGamingDb } from "./db-guard.js";
-import { failure, runRpc, success, type RpcContext } from "./rpc.js";
+import type * as z from "zod";
+import type { GamingEnv } from "./config.js";
+import { decodeLibraryCursor, encodeLibraryCursor, type LibraryPosition } from "./cursor.js";
+import { DeadlinePassed, withGamingDb } from "./db-guard.js";
+import { failure, reportProviderFailure, runRpc, success, type RpcContext } from "./rpc.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
 const { platformAccount } = schema;
@@ -30,34 +30,36 @@ const NONCE_LIFETIME_MS = 24 * 60 * 60_000;
 const NAME_TIMEOUT_MS = 3_000;
 const UNKNOWN_NAME = "Steam Player";
 
-type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
-
-class DeadlinePassed extends Error {}
+type Contract = typeof contract;
+type Input<Name extends keyof Contract> = z.infer<Contract[Name]["input"]>;
+type Result<Name extends keyof Contract> = z.infer<Contract[Name]["result"]>;
 
 /**
  * One transaction that commits only before the caller's deadline: past it, the
  * caller has given up and may already have told the user that nothing happened.
  */
-async function commitInTime<Result>(
-  { config, call }: RpcContext,
-  work: (tx: Transaction) => Promise<Result>,
-) {
-  try {
-    return await withGamingDb(config, (db) =>
-      db.transaction(async (tx) => {
-        const result = await work(tx);
-        // Last, so that time spent waiting for a lock counts.
-        const { rows } = await tx.execute<{ in_time: boolean }>(
-          sql`select clock_timestamp() < ${call.deadline}::timestamptz as in_time`,
-        );
-        if (!rows[0]?.in_time) throw new DeadlinePassed();
-        return result;
-      }),
-    );
-  } catch (error) {
-    if (error instanceof DeadlinePassed) return failure("UNAVAILABLE");
-    throw error;
-  }
+function commitInTime<T>(context: RpcContext, work: (tx: Transaction) => Promise<T>): Promise<T> {
+  return withGamingDb(context, (db) =>
+    db.transaction(async (tx) => {
+      const result = await work(tx);
+      // Last, so that time spent waiting for a lock counts.
+      const { rows } = await tx.execute<{ in_time: boolean }>(
+        sql`select clock_timestamp() < ${context.call.deadline}::timestamptz as in_time`,
+      );
+      if (!rows[0]?.in_time) throw new DeadlinePassed();
+      return result;
+    }),
+  );
+}
+
+function beginLink({ config }: RpcContext, { provider, returnTo }: Input<"beginLink">) {
+  if (provider === "riot") return Promise.resolve(failure("PROVIDER_DISABLED"));
+  const authorizeUrl = buildSteamAuthorizeUrl({
+    returnTo,
+    realm: new URL(returnTo).origin,
+    opEndpointOverride: config.STEAM_OPENID_ENDPOINT,
+  });
+  return Promise.resolve(success({ authorizeUrl }));
 }
 
 /** The answer when `linkId` was already decided, by a first try whose reply was lost or by an unlink. */
@@ -77,7 +79,7 @@ async function findDecided(db: Pick<Database, "select">, linkId: string) {
 }
 
 /** Steam accepts a proof once, so a failure here must not cost the user the whole sign-in. */
-async function readDisplayName(config: GamingConfig, call: Call, steamId64: string) {
+async function readDisplayName({ config, call }: RpcContext, steamId64: string) {
   const steam = createSteamWebApiClient({
     apiKey: config.STEAM_WEB_API_KEY,
     baseUrl: config.STEAM_API_BASE_URL,
@@ -88,28 +90,17 @@ async function readDisplayName(config: GamingConfig, call: Call, steamId64: stri
     return summaries.get(steamId64)?.personaName || UNKNOWN_NAME;
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error;
-    emitStructuredEvent({
-      event: "provider_call_failed",
-      level: "warn",
-      service: "gaming-api",
-      provider: "steam",
-      operation: error.operation,
-      outcome: error.code,
-      status: error.status,
-      requestId: call.requestId,
-    });
+    reportProviderFailure(error, call.requestId);
     return UNKNOWN_NAME;
   }
 }
 
 async function linkSteamAccount(
   context: RpcContext,
-  input: z.infer<typeof contract.linkAccount.input>,
-): Promise<z.infer<typeof contract.linkAccount.result>> {
-  const { config, call } = context;
-  const { linkId, existingUserLinkIds, proof } = input;
+  { linkId, existingUserLinkIds, proof }: Input<"linkAccount">,
+): Promise<Result<"linkAccount">> {
   // Before Steam: it accepts a proof once, so a retry would fail there.
-  const decided = await withGamingDb(config, (db) => findDecided(db, linkId));
+  const decided = await withGamingDb(context, (db) => findDecided(db, linkId));
   if (decided) return decided;
   // Phase 1A cannot verify a Riot proof.
   if (proof.kind !== "steam_openid") return failure("PROOF_INVALID");
@@ -120,17 +111,17 @@ async function linkSteamAccount(
       Object.entries(proof.params).filter(([name]) => name.startsWith("openid.")),
     ),
     expectedReturnTo: proof.expectedReturnTo,
-    opEndpointOverride: config.STEAM_OPENID_ENDPOINT,
+    opEndpointOverride: context.config.STEAM_OPENID_ENDPOINT,
   });
   if (!verdict.ok) {
     if (verdict.reason === "provider_unavailable") return failure("PROVIDER_UNAVAILABLE");
     // The first try may have used the proof and committed since the check above.
     return (
-      (await withGamingDb(config, (db) => findDecided(db, linkId))) ?? failure("PROOF_INVALID")
+      (await withGamingDb(context, (db) => findDecided(db, linkId))) ?? failure("PROOF_INVALID")
     );
   }
   const { steamId64, nonceHash } = verdict;
-  const displayName = await readDisplayName(config, call, steamId64);
+  const displayName = await readDisplayName(context, steamId64);
 
   return commitInTime(context, async (tx) => {
     await lockLink(tx, linkId);
@@ -188,6 +179,70 @@ async function linkSteamAccount(
   });
 }
 
+async function linkAccount(context: RpcContext, link: Input<"linkAccount">) {
+  const result = await linkSteamAccount(context, link);
+  if (result.ok) {
+    emitStructuredEvent({
+      event: "link_completed",
+      level: "info",
+      service: "gaming-api",
+      provider: link.provider,
+      created: result.data.created,
+      requestId: context.call.requestId,
+    });
+  }
+  return result;
+}
+
+function unlinkAccount(context: RpcContext, { linkId }: Input<"unlinkAccount">) {
+  return commitInTime(context, async (tx) => {
+    await lockLink(tx, linkId);
+    await tx.insert(endedLink).values({ linkId }).onConflictDoNothing();
+    const removed = await tx
+      .delete(platformAccount)
+      .where(eq(platformAccount.linkId, linkId))
+      .returning({ id: platformAccount.id });
+    return success({ removed: removed.length > 0 });
+  });
+}
+
+function updateLinkPreferences(context: RpcContext, input: Input<"updateLinkPreferences">) {
+  const { linkId, linkRevision, publicProfile, syncLibrary, paused } = input;
+  return commitInTime(context, async (tx) => {
+    const [account] = await tx
+      .select({ id: platformAccount.id, appliedRevision: platformAccount.linkRevision })
+      .from(platformAccount)
+      .where(eq(platformAccount.linkId, linkId))
+      .for("no key update");
+    if (!account) return failure("NOT_FOUND");
+    const { id, appliedRevision } = account;
+    if (appliedRevision >= linkRevision) return success({ appliedRevision });
+    await tx
+      .update(platformAccount)
+      .set({
+        linkRevision,
+        publicProfile,
+        syncLibrary,
+        paused,
+        rev: sql`${platformAccount.rev} + ((${platformAccount.publicProfile}, ${platformAccount.syncLibrary}, ${platformAccount.paused}) is distinct from (${publicProfile}::boolean, ${syncLibrary}::boolean, ${paused}::boolean))::int`,
+      })
+      .where(eq(platformAccount.id, id));
+
+    const { nextSyncAt, lastSuccessAt, platformAccountId } = accountSync;
+    const isSynced = syncLibrary && !paused;
+    // Out of the Cron's queue, or back in it a day after the last success and not at once,
+    // so nobody skips the wait by pausing and resuming. `private_since` stays as it is:
+    // neither may extend the seven days.
+    await tx
+      .update(accountSync)
+      .set({
+        nextSyncAt: isSynced ? sql`coalesce(${lastSuccessAt} + interval '1 day', now())` : null,
+      })
+      .where(and(eq(platformAccountId, id), isSynced ? isNull(nextSyncAt) : isNotNull(nextSyncAt)));
+    return success({ appliedRevision: linkRevision });
+  });
+}
+
 const librarySync = and(
   eq(accountSync.platformAccountId, platformAccount.id),
   eq(accountSync.scope, "library"),
@@ -238,8 +293,8 @@ function toSyncDto(row: SyncRow, now: Date): SyncDto {
   };
 }
 
-function readSummaries(config: GamingConfig, linkIds: string[]) {
-  return withGamingDb(config, async (db) => {
+function readSummaries(context: RpcContext, linkIds: string[]) {
+  return withGamingDb(context, async (db) => {
     const totals = db
       .select({
         gameCount: sql<number>`count(*)::int`.as("game_count"),
@@ -273,91 +328,130 @@ function readSummaries(config: GamingConfig, linkIds: string[]) {
   });
 }
 
+async function getUserGamingSummary(
+  context: RpcContext,
+  { linkIds }: Input<"getUserGamingSummary">,
+) {
+  const rows = await readSummaries(context, linkIds);
+  const now = new Date();
+  const accounts = new Map(
+    rows.map((row) => {
+      const { linkId, provider, displayName, gameCount, totalPlaytimeMinutes } = row;
+      const hasTotals = row.lastSuccessAt !== null && row.sourceState !== "private";
+      const account = {
+        linkId,
+        provider,
+        displayName,
+        // Only Riot profiles get a public page.
+        publicPath: null,
+        steam: hasTotals ? { gameCount, totalPlaytimeMinutes } : null,
+        topRanks: [],
+        sync: toSyncDto(row, now),
+      };
+      return [linkId, account] as const;
+    }),
+  );
+  return success({
+    accounts: [...new Set(linkIds)].flatMap((linkId) => accounts.get(linkId) ?? []),
+  });
+}
+
 const gameName = sql<string>`coalesce(${gameExternalId.providerName}, ${gameTitle.name}, 'Steam app ' || ${gameOwnership.externalId})`;
-/** `cast` is the type of `key`, for the value that comes back in a cursor. */
+const lastPlayed = schema.lastPlayedOrNever(gameOwnership.lastPlayedAt);
+const nameKey = sql`left(lower(${gameName}), 40)`;
+/**
+ * `by` is what a page is sorted on, `key` its value in a cursor, and `from` turns that
+ * value back into `by`. An index serves a sort only when it holds exactly `by`.
+ */
 const librarySorts = {
   playtime: {
+    by: gameOwnership.playtimeMinutes,
     key: sql<number | string>`${gameOwnership.playtimeMinutes}`,
-    cast: sql`int`,
+    from: (key: LibraryPosition["key"]) => sql`${key}::int`,
     descending: true,
   },
-  // Seconds, with 0 for a game never played, so those come last and compare.
   recent: {
-    key: sql<
-      number | string
-    >`coalesce(extract(epoch from ${gameOwnership.lastPlayedAt}), 0)::float8`,
-    cast: sql`float8`,
+    by: lastPlayed,
+    key: sql<number | string>`extract(epoch from ${lastPlayed})::float8`,
+    from: (key: LibraryPosition["key"]) => sql`to_timestamp(${key}::float8)`,
     descending: true,
   },
   // 40 characters, so that a cursor always fits the contract's 512.
   name: {
-    key: sql<number | string>`left(lower(${gameName}), 40)`,
-    cast: sql`text`,
+    by: nameKey,
+    key: sql<number | string>`${nameKey}`,
+    from: (key: LibraryPosition["key"]) => sql`${key}::text`,
     descending: false,
   },
 };
 
-async function readLibrary(
-  config: GamingConfig,
-  query: z.infer<typeof contract.getSteamLibrary.input>,
+/** One page of an account's library, and the row after it when there is one. */
+export function findLibraryPage(
+  db: Pick<Database, "select">,
+  accountId: string,
+  query: Input<"getSteamLibrary">,
+  after: LibraryPosition | null,
 ) {
-  const { linkId, sort, matchedOnly, minPlaytimeMinutes, limit } = query;
-  const after = query.cursor === undefined ? null : decodeLibraryCursor(query, query.cursor);
-  if (query.cursor !== undefined && !after) return failure("BAD_CURSOR");
+  const { sort, matchedOnly, minPlaytimeMinutes, limit } = query;
   // Postgres refuses a NUL, and this one comes from a person.
   const q = stripNul(query.q ?? "");
+  const { by, key, from, descending } = librarySorts[sort];
+  const direction = descending ? desc : asc;
+  const comparison = descending ? sql`<` : sql`>`;
+  return db
+    .select({
+      key,
+      externalId: gameOwnership.externalId,
+      name: gameName,
+      igdbId: gameTitle.igdbId,
+      playtimeMinutes: gameOwnership.playtimeMinutes,
+      playtime2wMinutes: gameOwnership.playtime2wMinutes,
+      lastPlayedAt: gameOwnership.lastPlayedAt,
+    })
+    .from(gameOwnership)
+    .innerJoin(
+      gameExternalId,
+      and(
+        eq(gameExternalId.provider, gameOwnership.provider),
+        eq(gameExternalId.externalId, gameOwnership.externalId),
+      ),
+    )
+    .leftJoin(gameTitle, eq(gameTitle.id, gameExternalId.gameTitleId))
+    .where(
+      and(
+        eq(gameOwnership.platformAccountId, accountId),
+        eq(gameOwnership.provider, "steam"),
+        isNull(gameOwnership.removedAt),
+        minPlaytimeMinutes === undefined
+          ? undefined
+          : gte(gameOwnership.playtimeMinutes, sql`${minPlaytimeMinutes}::bigint`),
+        matchedOnly ? isNotNull(gameTitle.igdbId) : undefined,
+        q === "" ? undefined : sql`strpos(lower(${gameName}), lower(${q})) > 0`,
+        after
+          ? sql`(${by}, ${gameOwnership.externalId}) ${comparison} (${from(after.key)}, ${after.externalId})`
+          : undefined,
+      ),
+    )
+    .orderBy(direction(by), direction(gameOwnership.externalId))
+    .limit(limit + 1);
+}
 
-  return withGamingDb(config, async (db) => {
+async function getSteamLibrary(context: RpcContext, query: Input<"getSteamLibrary">) {
+  const after = query.cursor === undefined ? null : decodeLibraryCursor(query, query.cursor);
+  if (query.cursor !== undefined && !after) return failure("BAD_CURSOR");
+
+  return withGamingDb(context, async (db) => {
     const [account] = await db
       .select({ id: platformAccount.id, ...syncFields })
       .from(platformAccount)
       .innerJoin(accountSync, librarySync)
-      .where(and(eq(platformAccount.linkId, linkId), eq(platformAccount.provider, "steam")));
+      .where(and(eq(platformAccount.linkId, query.linkId), eq(platformAccount.provider, "steam")));
     if (!account) return failure("NOT_FOUND");
     const sync = toSyncDto(account, new Date());
     if (account.sourceState === "private") return success({ items: [], nextCursor: null, sync });
 
-    const { key, cast, descending } = librarySorts[sort];
-    const direction = descending ? desc : asc;
-    const comparison = descending ? sql`<` : sql`>`;
-    const rows = await db
-      .select({
-        key,
-        externalId: gameOwnership.externalId,
-        name: gameName,
-        igdbId: gameTitle.igdbId,
-        playtimeMinutes: gameOwnership.playtimeMinutes,
-        playtime2wMinutes: gameOwnership.playtime2wMinutes,
-        lastPlayedAt: gameOwnership.lastPlayedAt,
-      })
-      .from(gameOwnership)
-      .innerJoin(
-        gameExternalId,
-        and(
-          eq(gameExternalId.provider, gameOwnership.provider),
-          eq(gameExternalId.externalId, gameOwnership.externalId),
-        ),
-      )
-      .leftJoin(gameTitle, eq(gameTitle.id, gameExternalId.gameTitleId))
-      .where(
-        and(
-          eq(gameOwnership.platformAccountId, account.id),
-          eq(gameOwnership.provider, "steam"),
-          isNull(gameOwnership.removedAt),
-          minPlaytimeMinutes === undefined
-            ? undefined
-            : gte(gameOwnership.playtimeMinutes, sql`${minPlaytimeMinutes}::bigint`),
-          matchedOnly ? isNotNull(gameTitle.igdbId) : undefined,
-          q === "" ? undefined : sql`strpos(lower(${gameName}), lower(${q})) > 0`,
-          after
-            ? sql`(${key}, ${gameOwnership.externalId}) ${comparison} (${after.key}::${cast}, ${after.externalId})`
-            : undefined,
-        ),
-      )
-      .orderBy(direction(key), direction(gameOwnership.externalId))
-      .limit(limit + 1);
-
-    const page = rows.slice(0, limit);
+    const rows = await findLibraryPage(db, account.id, query, after);
+    const page = rows.slice(0, query.limit);
     const last = page.at(-1);
     return success({
       items: page.map((row) => ({
@@ -368,10 +462,56 @@ async function readLibrary(
         playtime2wMinutes: row.playtime2wMinutes,
         lastPlayedAt: row.lastPlayedAt?.toISOString() ?? null,
       })),
-      nextCursor: last && rows.length > limit ? encodeLibraryCursor(query, last) : null,
+      nextCursor: last && rows.length > query.limit ? encodeLibraryCursor(query, last) : null,
       sync,
     });
   });
+}
+
+async function requestRefresh(context: RpcContext, { linkId }: Input<"requestRefresh">) {
+  // Nothing would come of it, and the user would lose the refresh for 15 minutes.
+  if (context.config.INGEST_MODE === "paused") return failure("UNAVAILABLE");
+  return commitInTime(context, async (tx) => {
+    // The account is locked too, so a pause at the same moment cannot be missed.
+    const [account] = await tx
+      .select({ id: platformAccount.id, ...syncFields })
+      .from(platformAccount)
+      .innerJoin(accountSync, librarySync)
+      .where(eq(platformAccount.linkId, linkId))
+      .for("no key update");
+    // The Cron skips a paused account, so "queued" would never come true.
+    if (!account || account.paused || !account.syncLibrary) return failure("NOT_FOUND");
+
+    const now = new Date();
+    const cooldownMs = cooldownEnd(account.lastManualRefreshAt).getTime() - now.getTime();
+    if (cooldownMs > 0) return failure("COOLDOWN", Math.ceil(cooldownMs / 1000));
+    if (account.leaseUntil && account.leaseUntil > now) {
+      return refresh("running", account.leaseUntil);
+    }
+    await tx
+      .update(accountSync)
+      .set({ lastManualRefreshAt: now, priorityTier: 0, nextSyncAt: now })
+      .where(and(eq(accountSync.platformAccountId, account.id), eq(accountSync.scope, "library")));
+    return refresh("queued", cooldownEnd(now));
+  });
+}
+
+async function reconcileLinks(context: RpcContext, { cursor, limit }: Input<"reconcileLinks">) {
+  // The cursor is the last link ID itself.
+  if (cursor !== undefined && !opaqueIdSchema.safeParse(cursor).success) {
+    return failure("INVALID_ARGUMENT");
+  }
+  const rows = await withGamingDb(context, (db) =>
+    db
+      .select({ linkId: platformAccount.linkId })
+      .from(platformAccount)
+      .where(cursor === undefined ? undefined : gt(platformAccount.linkId, cursor))
+      .orderBy(asc(platformAccount.linkId))
+      .limit(limit + 1),
+  );
+  const linkIds = rows.slice(0, limit).map((row) => row.linkId);
+  const nextCursor = rows.length > limit ? (linkIds.at(-1) ?? null) : null;
+  return success({ linkIds, nextCursor });
 }
 
 const CORE = ["core-app", "core-jobs"] as const;
@@ -382,176 +522,57 @@ export function createInternalService(
   props: GamingInternalProps,
 ): GamingInternalService {
   const rpc = { env, props, callers: CORE };
+  const write = { ...rpc, writes: true };
   return {
     beginLink: (call, input) =>
       runRpc(
         { ...rpc, method: "beginLink", input: contract.beginLink.input },
         call,
         input,
-        ({ config }, { provider, returnTo }) => {
-          if (provider === "riot") return Promise.resolve(failure("PROVIDER_DISABLED"));
-          const authorizeUrl = buildSteamAuthorizeUrl({
-            returnTo,
-            realm: new URL(returnTo).origin,
-            opEndpointOverride: config.STEAM_OPENID_ENDPOINT,
-          });
-          return Promise.resolve(success({ authorizeUrl }));
-        },
+        beginLink,
       ),
-
     linkAccount: (call, input) =>
       runRpc(
-        { ...rpc, method: "linkAccount", input: contract.linkAccount.input, writes: true },
+        { ...write, method: "linkAccount", input: contract.linkAccount.input },
         call,
         input,
-        async (context, link) => {
-          const result = await linkSteamAccount(context, link);
-          if (result.ok) {
-            emitStructuredEvent({
-              event: "link_completed",
-              level: "info",
-              service: "gaming-api",
-              provider: link.provider,
-              created: result.data.created,
-              requestId: context.call.requestId,
-            });
-          }
-          return result;
-        },
+        linkAccount,
       ),
-
     unlinkAccount: (call, input) =>
       runRpc(
-        { ...rpc, method: "unlinkAccount", input: contract.unlinkAccount.input, writes: true },
+        { ...write, method: "unlinkAccount", input: contract.unlinkAccount.input },
         call,
         input,
-        (context, { linkId }) =>
-          commitInTime(context, async (tx) => {
-            await lockLink(tx, linkId);
-            await tx.insert(endedLink).values({ linkId }).onConflictDoNothing();
-            const removed = await tx
-              .delete(platformAccount)
-              .where(eq(platformAccount.linkId, linkId))
-              .returning({ id: platformAccount.id });
-            return success({ removed: removed.length > 0 });
-          }),
+        unlinkAccount,
       ),
-
     updateLinkPreferences: (call, input) =>
       runRpc(
-        {
-          ...rpc,
-          method: "updateLinkPreferences",
-          input: contract.updateLinkPreferences.input,
-          writes: true,
-        },
+        { ...write, method: "updateLinkPreferences", input: contract.updateLinkPreferences.input },
         call,
         input,
-        (context, { linkId, linkRevision, publicProfile, syncLibrary, paused }) =>
-          commitInTime(context, async (tx) => {
-            const [account] = await tx
-              .select({
-                id: platformAccount.id,
-                appliedRevision: platformAccount.linkRevision,
-              })
-              .from(platformAccount)
-              .where(eq(platformAccount.linkId, linkId))
-              .for("no key update");
-            if (!account) return failure("NOT_FOUND");
-            const { id, appliedRevision } = account;
-            if (appliedRevision >= linkRevision) return success({ appliedRevision });
-            await tx
-              .update(platformAccount)
-              .set({
-                linkRevision,
-                publicProfile,
-                syncLibrary,
-                paused,
-                rev: sql`${platformAccount.rev} + ((${platformAccount.publicProfile}, ${platformAccount.syncLibrary}, ${platformAccount.paused}) is distinct from (${publicProfile}::boolean, ${syncLibrary}::boolean, ${paused}::boolean))::int`,
-              })
-              .where(eq(platformAccount.id, id));
-            // `private_since` stays as it is: pausing and resuming must not extend the seven days.
-            return success({ appliedRevision: linkRevision });
-          }),
+        updateLinkPreferences,
       ),
-
     getUserGamingSummary: (call, input) =>
       runRpc(
         { ...rpc, method: "getUserGamingSummary", input: contract.getUserGamingSummary.input },
         call,
         input,
-        async ({ config }, { linkIds }) => {
-          const rows = await readSummaries(config, linkIds);
-          const now = new Date();
-          const accounts = new Map(
-            rows.map((row) => {
-              const { linkId, provider, displayName, gameCount, totalPlaytimeMinutes } = row;
-              const hasTotals = row.lastSuccessAt !== null && row.sourceState !== "private";
-              const account = {
-                linkId,
-                provider,
-                displayName,
-                // Only Riot profiles get a public page.
-                publicPath: null,
-                steam: hasTotals ? { gameCount, totalPlaytimeMinutes } : null,
-                topRanks: [],
-                sync: toSyncDto(row, now),
-              };
-              return [linkId, account] as const;
-            }),
-          );
-          return success({
-            accounts: [...new Set(linkIds)].flatMap((linkId) => accounts.get(linkId) ?? []),
-          });
-        },
+        getUserGamingSummary,
       ),
-
     getSteamLibrary: (call, input) =>
       runRpc(
         { ...rpc, method: "getSteamLibrary", input: contract.getSteamLibrary.input },
         call,
         input,
-        ({ config }, query) => readLibrary(config, query),
+        getSteamLibrary,
       ),
-
     requestRefresh: (call, input) =>
       runRpc(
-        { ...rpc, method: "requestRefresh", input: contract.requestRefresh.input, writes: true },
+        { ...write, method: "requestRefresh", input: contract.requestRefresh.input },
         call,
         input,
-        async (context, { linkId }) => {
-          // Nothing would come of it, and the user would lose the refresh for 15 minutes.
-          if (context.config.INGEST_MODE === "paused") return failure("UNAVAILABLE");
-          return commitInTime(context, async (tx) => {
-            const [account] = await tx
-              .select({ id: platformAccount.id, ...syncFields })
-              .from(platformAccount)
-              .innerJoin(accountSync, librarySync)
-              .where(eq(platformAccount.linkId, linkId))
-              .for("update", { of: accountSync });
-            // The Cron skips a paused account, so "queued" would never come true.
-            if (!account || account.paused || !account.syncLibrary) return failure("NOT_FOUND");
-
-            const now = new Date();
-            const cooldownMs = cooldownEnd(account.lastManualRefreshAt).getTime() - now.getTime();
-            if (cooldownMs > 0) return failure("COOLDOWN", Math.ceil(cooldownMs / 1000));
-            if (account.leaseUntil && account.leaseUntil > now) {
-              return refresh("running", account.leaseUntil);
-            }
-            await tx
-              .update(accountSync)
-              .set({ lastManualRefreshAt: now, priorityTier: 0, nextSyncAt: now })
-              .where(
-                and(
-                  eq(accountSync.platformAccountId, account.id),
-                  eq(accountSync.scope, "library"),
-                ),
-              );
-            return refresh("queued", cooldownEnd(now));
-          });
-        },
+        requestRefresh,
       ),
-
     reconcileLinks: (call, input) =>
       runRpc(
         {
@@ -562,23 +583,7 @@ export function createInternalService(
         },
         call,
         input,
-        async ({ config }, { cursor, limit }) => {
-          // The cursor is the last link ID itself.
-          if (cursor !== undefined && !opaqueIdSchema.safeParse(cursor).success) {
-            return failure("INVALID_ARGUMENT");
-          }
-          const rows = await withGamingDb(config, (db) =>
-            db
-              .select({ linkId: platformAccount.linkId })
-              .from(platformAccount)
-              .where(cursor === undefined ? undefined : gt(platformAccount.linkId, cursor))
-              .orderBy(asc(platformAccount.linkId))
-              .limit(limit + 1),
-          );
-          const linkIds = rows.slice(0, limit).map((row) => row.linkId);
-          const nextCursor = rows.length > limit ? (linkIds.at(-1) ?? null) : null;
-          return success({ linkIds, nextCursor });
-        },
+        reconcileLinks,
       ),
   };
 }

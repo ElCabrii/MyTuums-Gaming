@@ -15,6 +15,7 @@ test.each([
     name,
     workers_dev: false,
     preview_urls: false,
+    minify: true,
     upload_source_maps: true,
     triggers: { crons: ["* * * * *"] },
     r2_buckets: [{ bucket_name: `mytuums-gaming-${bucket}-public`, jurisdiction: "eu" }],

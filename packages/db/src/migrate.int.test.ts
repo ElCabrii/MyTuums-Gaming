@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { afterAll, expect, test } from "vitest";
 import { assertEnvironmentIdentity } from "./environment-identity.js";
 import { migrateDatabase } from "./migrate.js";
@@ -30,8 +31,31 @@ test("an empty database is migrated once, however many runs start together", asy
         (select datlocale from pg_database where datname = current_database()) as locale`);
     return rows[0];
   }, database.migratorUrl);
-  expect(found).toEqual({ tables: 8, applied: 3, locale: "C.UTF-8" });
+  expect(found).toEqual({ tables: 8, applied: 4, locale: "C.UTF-8" });
   await check(database.appUrl);
+});
+
+test("0003 takes only the accounts that do not sync out of the queue", async () => {
+  const database = await newDatabase();
+  const file = new URL("../drizzle-pg/0003_sync-queue-and-indexes.sql", import.meta.url);
+  const byHand = (await readFile(file, "utf8")).split("--> statement-breakpoint").at(-1) ?? "";
+  const queued = await asAdmin(async (client) => {
+    await client.query(`
+      insert into platform_account
+        (id, link_id, provider_account_id, paused, sync_library, provider, display_name, linked_at)
+      select id, id, id, paused, sync_library, 'steam', '', now()
+      from (values ('active', false, true), ('paused', true, true), ('sync-off', false, false))
+        as account (id, paused, sync_library)`);
+    await client.query(`
+      insert into account_sync (platform_account_id, scope, next_sync_at)
+      select id, 'library', now() from platform_account`);
+    await client.query(byHand);
+    const { rows } = await client.query<{ id: string }>(
+      "select platform_account_id as id from account_sync where next_sync_at is not null",
+    );
+    return rows;
+  }, database.migratorUrl);
+  expect(queued).toEqual([{ id: "active" }]);
 });
 
 test("a database that belongs to MyTuums is neither migrated nor used", async () => {

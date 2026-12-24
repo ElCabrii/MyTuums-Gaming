@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import type * as z from "zod";
 import type { ProviderName } from "./types.js";
 
 export type FetchImpl = (url: string, init: RequestInit) => Promise<Response>;

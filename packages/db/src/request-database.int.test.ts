@@ -89,6 +89,24 @@ test("a query that takes too long is cut off, inside a transaction too", async (
   expect(performance.now() - started).toBeLessThan(5_000);
 });
 
+test("a deadline covers all the statements together, not each one", async () => {
+  const started = Date.now();
+  let finished = 0;
+  const endless = withDb(
+    database.appUrl,
+    async (db) => {
+      for (;;) {
+        await db.execute(sql`select pg_sleep(0.2)`);
+        finished += 1;
+      }
+    },
+    { deadline: started + 700 },
+  );
+  await expect(endless).rejects.toMatchObject({ name: "DatabaseError", code: "ETIMEDOUT" });
+  expect(finished).toBeGreaterThan(0);
+  expect(Date.now() - started).toBeLessThan(5_000);
+});
+
 test("both sides of a deadlock commit, because the loser runs again", async () => {
   await withDb(database.appUrl, (db) =>
     db.insert(gameTitle).values([
