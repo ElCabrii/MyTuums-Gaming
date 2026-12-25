@@ -124,6 +124,14 @@ Create an Access application for `preview-stats.mytuums.com`, with a service tok
 own. Put its audience tag in `ACCESS_AUDIENCE` of `apps/stats-web/wrangler.preview.jsonc`.
 While it is empty, preview answers `500` to everyone, and a deploy stops.
 
+### 6. No analytics on the stats site
+
+Cloudflare adds Zaraz, and Google Analytics with it, to every page of the zone. One
+Configuration Rule, `Stats site: no Zaraz, no Web Analytics`, turns Zaraz and Web Analytics
+(RUM) off for `stats.mytuums.com` and `preview-stats.mytuums.com`.
+
+- [ ] It is on, under **Rules** of `mytuums.com`, and names both hosts.
+
 Then [deploy](#deploy), with a dry run first.
 
 ## Deploy

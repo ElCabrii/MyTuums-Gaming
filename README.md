@@ -90,14 +90,15 @@ count.
 These need the owner. [docs/operations.md](docs/operations.md#set-up-an-environment) has the
 steps.
 
-1. Create the roles and the database of each environment, and set the time limits of
-   PgBouncer. The production cluster exists.
+1. Create the roles and the database of each environment.
 2. Replace the production `<record: ...>` placeholders in `packages/db/pg-environments.json`.
    Until then every production database URL is refused.
-3. Create the two EU buckets, and set the four secrets of each `gaming-api`.
-4. Create the Access application of preview, and set `ACCESS_AUDIENCE`.
-5. After the first production deploy, set `RIOT_VERIFY_TOKEN` to
+3. Set the four secrets of each `gaming-api`.
+4. After the first production deploy, set `RIOT_VERIFY_TOKEN` to
    [prove the domain to Riot](docs/operations.md#prove-the-domain-to-riot).
+
+Already done, checked on 2026-12-25: the production cluster, the time limits of PgBouncer, the
+two EU buckets and the Access application of preview.
 
 ## Documentation
 

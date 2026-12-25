@@ -37,7 +37,7 @@
     "ACCESS_TEAM_DOMAIN": "https://mytuums.cloudflareaccess.com",
     // The audience tag of the Access application for preview-stats.mytuums.com.
     // While it is empty the Worker refuses every request.
-    "ACCESS_AUDIENCE": "",
+    "ACCESS_AUDIENCE": "69bbce8df4a146721ac9a7ddeb5b311d3063d375350554dc637b231aa613ad64",
     "PUBLIC_PROFILE_SCOPE": "opted-in",
     "STEAM_LINKING_STATUS": "live",
     "RIOT_VERIFY_TOKEN": "",
