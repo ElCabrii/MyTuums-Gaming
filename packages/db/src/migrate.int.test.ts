@@ -54,6 +54,23 @@ test("the pending migrations are those a database still needs, and asking runs n
   expect(await pending()).toEqual(all.slice(2));
 });
 
+test("a migration waits ten seconds for a table, and thirty for a client that is gone", async () => {
+  const database = await newDatabase({ migrated: false });
+  // Stops the first statement that changes the schema, and says which limits it runs under.
+  await asAdmin(async (client) => {
+    await client.query(`
+      create function report_limits() returns event_trigger language plpgsql as $$
+      begin
+        raise exception '% %', current_setting('lock_timeout'),
+          current_setting('idle_in_transaction_session_timeout');
+      end $$`);
+    await client.query(
+      "create event trigger report_limits on ddl_command_start execute function report_limits()",
+    );
+  }, database.migratorUrl);
+  await expect(migrate(database)).rejects.toMatchObject({ cause: { message: "10s 30s" } });
+});
+
 test("0003 takes only the accounts that do not sync out of the queue", async () => {
   const database = await newDatabase();
   const file = new URL("../drizzle-pg/0003_sync-queue-and-indexes.sql", import.meta.url);

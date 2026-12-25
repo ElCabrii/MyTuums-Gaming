@@ -21,6 +21,11 @@ export async function migrateDatabase(
   await asOwner(databaseUrl, environment, async (client) => {
     // Held by the session, so closing the connection releases it.
     await client.query("select pg_advisory_lock(hashtext('mytuums_gaming_migrate'))");
+    // While a migration waits for a table, every later query on that table waits behind it. So it
+    // gives up, and a connection that is lost halfway gives its locks back. Set only now, because
+    // the first limit would also end the wait for another run above.
+    await client.query("set lock_timeout = '10s'");
+    await client.query("set idle_in_transaction_session_timeout = '30s'");
     await assertOwnDatabase(client, environment);
     await migrate(drizzle(client), { migrationsFolder });
     await client.query(

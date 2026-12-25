@@ -25,13 +25,15 @@ connection goes to another client. So nothing may outlive a transaction: no `SET
 `LISTEN` and no session lock. A named lock is `pg_advisory_xact_lock`. Migrations need a
 session, so they use the direct port `5432`.
 
-| Limit                     | Where                                 | Value                                            |
-| ------------------------- | ------------------------------------- | ------------------------------------------------ |
-| opening a connection      | `withDb`                              | 5 s, or less if the caller's deadline is nearer  |
-| one statement             | `withDb`                              | 10 s, or less if the caller's deadline is nearer |
-| a commit                  | `commitInTime`                        | the caller's deadline, verified right before it  |
-| one query on the server   | PgBouncer, `query_timeout`            | 30 s                                             |
-| an open, idle transaction | PgBouncer, `idle_transaction_timeout` | 30 s                                             |
+| Limit                            | Where                                 | Value                                            |
+| -------------------------------- | ------------------------------------- | ------------------------------------------------ |
+| opening a connection             | `withDb`                              | 5 s, or less if the caller's deadline is nearer  |
+| one statement                    | `withDb`                              | 10 s, or less if the caller's deadline is nearer |
+| a commit                         | `commitInTime`                        | the caller's deadline, verified right before it  |
+| a migration waiting for a table  | `migrateDatabase`                     | 10 s                                             |
+| a migration whose client is gone | `migrateDatabase`                     | 30 s                                             |
+| one query on the server          | PgBouncer, `query_timeout`            | 30 s                                             |
+| an open, idle transaction        | PgBouncer, `idle_transaction_timeout` | 30 s                                             |
 
 The last two are the safety net. When a Worker is stopped halfway, nobody else ends its
 transaction, and its locks would stay ([set them once](operations.md#2-the-time-limits-of-pgbouncer)).
@@ -113,6 +115,12 @@ the new tables for a while. So **add first, use it, and remove only in a later d
 
 All the migrations of a deploy run in one transaction, and adding an index blocks writes to
 its table until the end. That is short at this size. For a large table, freeze writes first.
+While a migration waits for a table, every query that comes later waits behind it. So it gives
+up after ten seconds, and none of them has run.
+
+Drizzle runs only the migrations dated after the newest one that a database has. After a merge,
+yours can be older than one that is already live, and would never run. A test refuses that:
+delete yours and generate it again.
 
 ## Phase 1B: ready for partitions
 

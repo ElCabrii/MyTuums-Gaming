@@ -162,6 +162,9 @@ Cloudflare has to confirm it for `gaming-api`. In production `/live` must name i
 `/health` must say `ok`. Access protects preview, so open
 `https://preview-stats.mytuums.com/health` yourself.
 
+A migration that waits ten seconds for a table gives up, because every other query on that
+table waits behind it. The deploy then stops with `lock timeout`, and the database is as it was.
+
 A deploy that stops halfway can be run again. When the new version still does not answer after
 two minutes, it fails, and the old one may need to [come back](#roll-back).
 

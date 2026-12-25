@@ -34,6 +34,10 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
 - **`withDb` cuts a statement off** after ten seconds, or at the `deadline` it is given,
   which covers all the statements together. A cut-off one leaves as `ETIMEDOUT`, and so
   does a connection still opening at the deadline.
+- **A migration waits ten seconds for a table**, then all those of the deploy are undone. Every
+  query on that table waits behind it.
+- **Each migration is dated after the one before it**, or a live database skips it. After a
+  merge that brings a newer one, delete yours and generate it again.
 - **An index on an expression serves only that same expression.** Sort and compare the
   recent library with `lastPlayedOrNever`, which `game_ownership_recent_idx` holds.
 - Provider text goes through `stripNul`, in `packages/providers`, before it is written.
