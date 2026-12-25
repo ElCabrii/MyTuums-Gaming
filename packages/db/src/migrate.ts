@@ -27,6 +27,8 @@ export async function migrateDatabase(
     await client.query("set lock_timeout = '10s'");
     await client.query("set idle_in_transaction_session_timeout = '30s'");
     await assertOwnDatabase(client, environment);
+    // Only for its refusal: Drizzle finds the pending ones itself.
+    await readPending(client);
     await migrate(drizzle(client), { migrationsFolder });
     await client.query(
       "insert into public.environment_identity (environment) values ($1) on conflict do nothing",
@@ -43,19 +45,37 @@ export function pendingMigrations(
 ): Promise<string[]> {
   return asOwner(databaseUrl, environment, async (client) => {
     await assertOwnDatabase(client, environment);
-    const ledger = await client.query<{ exists: boolean }>(
-      "select to_regclass('drizzle.__drizzle_migrations') is not null as exists",
-    );
-    // As Drizzle decides it: everything newer than the newest migration it has recorded.
-    let newest = 0;
-    if (ledger.rows[0]?.exists) {
-      const { rows } = await client.query<{ newest: string | null }>(
-        "select max(created_at) as newest from drizzle.__drizzle_migrations",
-      );
-      newest = Number(rows[0]?.newest ?? 0);
-    }
-    return journal.entries.filter(({ when }) => when > newest).map(({ tag }) => tag);
+    return readPending(client);
   });
+}
+
+/**
+ * The committed migrations that Drizzle will run, oldest first: those newer than the newest one it
+ * has recorded. An older one that never ran, as a merge can leave it, would be skipped without an
+ * error, so it is refused here.
+ */
+async function readPending(client: pg.Client): Promise<string[]> {
+  const ledger = await client.query<{ exists: boolean }>(
+    "select to_regclass('drizzle.__drizzle_migrations') is not null as exists",
+  );
+  const recorded = new Set<number>();
+  if (ledger.rows[0]?.exists) {
+    // Its `when` in the journal, and not the time it ran.
+    const { rows } = await client.query<{ created_at: string }>(
+      "select created_at from drizzle.__drizzle_migrations",
+    );
+    for (const row of rows) recorded.add(Number(row.created_at));
+  }
+  const newest = Math.max(...recorded);
+  const pending = journal.entries.filter(({ when }) => !recorded.has(when));
+  const skipped = pending.filter(({ when }) => when < newest).map(({ tag }) => tag);
+  if (skipped.length > 0) {
+    throw new Error(
+      `Drizzle would skip ${skipped.join(", ")}: this database already has a newer migration. ` +
+        "Delete what it would skip, then run pnpm db:generate again.",
+    );
+  }
+  return pending.map(({ tag }) => tag);
 }
 
 async function asOwner<T>(

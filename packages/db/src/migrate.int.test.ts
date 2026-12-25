@@ -54,6 +54,19 @@ test("the pending migrations are those a database still needs, and asking runs n
   expect(await pending()).toEqual(all.slice(2));
 });
 
+test("a migration dated before one that already ran is refused, not skipped", async () => {
+  const database = await newDatabase();
+  // As after a merge: 0003 went live first, and 0002 never ran here.
+  await asAdmin(
+    (client) => client.query("delete from drizzle.__drizzle_migrations where id = 3"),
+    database.migratorUrl,
+  );
+  const refusal = /skip 0002_game-external-id-miss-index/;
+  await expect(migrate(database)).rejects.toThrow(refusal);
+  // So a deploy stops at its checks, before it changes anything.
+  await expect(pendingMigrations(database.migratorUrl, "test")).rejects.toThrow(refusal);
+});
+
 test("a migration waits ten seconds for a table, and thirty for a client that is gone", async () => {
   const database = await newDatabase({ migrated: false });
   // Stops the first statement that changes the schema, and says which limits it runs under.

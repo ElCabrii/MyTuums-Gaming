@@ -119,8 +119,9 @@ While a migration waits for a table, every query that comes later waits behind i
 up after ten seconds, and none of them has run.
 
 Drizzle runs only the migrations dated after the newest one that a database has. After a merge,
-yours can be older than one that is already live, and would never run. A test refuses that:
-delete yours and generate it again.
+yours can be older than one that is already live, and would never run. A test refuses a journal
+that is out of order, and `migrateDatabase` refuses a database that would skip one, before it
+runs any. Delete yours and generate it again.
 
 ## Phase 1B: ready for partitions
 

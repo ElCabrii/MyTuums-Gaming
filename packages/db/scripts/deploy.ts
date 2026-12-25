@@ -413,7 +413,7 @@ export async function deploy(options: DeployOptions, system: System = realSystem
       true,
     ],
     [
-      `MIGRATION_DATABASE_URL opens the ${target} database as its migration login`,
+      `MIGRATION_DATABASE_URL opens the ${target} database as its migration login, and no migration would be skipped`,
       async () => {
         readDatabaseUrl(system.migrationUrl, target, "direct");
         const pending = await system.pendingMigrations(system.migrationUrl, target);

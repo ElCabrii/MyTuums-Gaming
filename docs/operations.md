@@ -149,6 +149,7 @@ to run.
 | `Verify` and `Postgres suites` passed on exactly this commit                 | warns       | stops      |
 | writes are not frozen, or a flag says what to do                             | stops       | stops      |
 | `MIGRATION_DATABASE_URL` opens the recorded database, as its migration login | stops       | stops      |
+| every migration still to run is dated after those that already ran           | stops       | stops      |
 | `gaming-api` has its four secrets, and its EU bucket exists                  | stops       | stops      |
 | `ACCESS_AUDIENCE` is set                                                     | stops       | not needed |
 
