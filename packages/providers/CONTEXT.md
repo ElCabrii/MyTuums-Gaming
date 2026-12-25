@@ -19,7 +19,8 @@ security".
   answers. The error has a few fixed fields and no `cause`, because the text of a
   failed request can quote its URL, which holds the Steam key.
 - **An incomplete answer is an error.** A library cut short, or empty when Steam counts
-  games in it, must not pass for one that lost its games.
+  games in it, must not pass for one that lost its games. Only an answer with nothing in it
+  means private: that hides the library, and deletes it a week later.
 - **Provider text goes through `stripNul`.** Postgres refuses a NUL.
 - **An endpoint override must be on this machine**: `assertLoopbackOrigin` refuses any
   other, so no setting can send a key or a proof elsewhere.

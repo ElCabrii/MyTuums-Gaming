@@ -42,6 +42,11 @@ describe("a failed provider call", () => {
       answers(url, { status: 429, headers: { "Retry-After": "30" } }),
       { code: "RATE_LIMITED", status: 429, retryAfterSeconds: 30 },
     ],
+    [
+      "a rate limit of eleven days, and waits one,",
+      answers(url, { status: 429, headers: { "Retry-After": "999999" } }),
+      { code: "RATE_LIMITED", status: 429, retryAfterSeconds: 86_400 },
+    ],
     ["a refused key", answers(url, { status: 403 }), { code: "UNAUTHORIZED", status: 403 }],
     ["a server error", answers(url, { status: 503 }), { code: "SERVER_ERROR", status: 503 }],
     [

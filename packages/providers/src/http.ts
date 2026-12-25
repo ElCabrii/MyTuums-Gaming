@@ -19,6 +19,7 @@ interface ProviderFailure {
   operation: string;
   code: ProviderErrorCode;
   status?: number;
+  /** At most a day, whatever the provider asks for. */
   retryAfterSeconds?: number;
 }
 
@@ -59,6 +60,8 @@ export interface ProviderRequest {
   fetchImpl?: FetchImpl;
 }
 
+const MAX_RETRY_AFTER_SECONDS = 86_400;
+
 function codeForStatus(status: number): ProviderErrorCode {
   if (status >= 300 && status < 400) return "REDIRECTED";
   if (status === 401 || status === 403) return "UNAUTHORIZED";
@@ -98,7 +101,9 @@ export async function fetchCappedText({
       operation,
       code: codeForStatus(status),
       status,
-      retryAfterSeconds: /^\d{1,6}$/.test(retryAfter) ? Number(retryAfter) : undefined,
+      retryAfterSeconds: /^\d+$/.test(retryAfter)
+        ? Math.min(Number(retryAfter), MAX_RETRY_AFTER_SECONDS)
+        : undefined,
     });
   }
   if (response.body === null) return "";

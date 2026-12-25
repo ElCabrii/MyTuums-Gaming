@@ -157,5 +157,5 @@ Items to verify empirically before Phase 1A/1B hosted cutover:
 
 1. PlanetScale Frankfurt PS-5 pricing, exact PgBouncer pool limits (`max_connections`), PgBouncer port `6432` routing to custom DB name `mytuums_gaming` on preview branch `5cvdpl88im3b`, and live Core preview app role before revoking `CONNECT ON DATABASE postgres FROM PUBLIC`.
 2. Cloudflare zone WAF rate-limiting rule allowance on `mytuums.com`.
-3. Live Steam OpenID `signed` parameter list, live Steam `GetOwnedGames` private/hidden-playtime shapes, and Riot's live policy boilerplate on submission day.
+3. Live Steam OpenID `signed` parameter list, live Steam `GetOwnedGames` private/hidden-playtime shapes (a private library must answer exactly `{"response":{}}`; check whether an `x-eresult` header tells it from a failure), and Riot's live policy boilerplate on submission day.
 4. Owner-provisioned Steam Web API key and dedicated Twitch/IGDB app pair.

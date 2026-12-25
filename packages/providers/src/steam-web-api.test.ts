@@ -62,6 +62,9 @@ describe("getOwnedGames", () => {
     '{"response":{"game_count":3}}',
     '{"response":{"game_count":3,"games":[]}}',
     '{"response":{"game_count":2,"games":[{"appid":570,"playtime_forever":1}]}}',
+    // Read as private, these would hide the library and start the count to its deletion.
+    '{"response":{"games":[]}}',
+    '{"response":{"error":"busy"}}',
     "{}",
   ])("does not read %s as a complete, an emptied or a private library", async (body) => {
     const client = createSteamWebApiClient({
@@ -71,15 +74,15 @@ describe("getOwnedGames", () => {
     await expect(client.getOwnedGames("1")).rejects.toMatchObject({ code: "BAD_RESPONSE" });
   });
 
-  it("drops an icon hash that is not one", async () => {
-    const game = { appid: 1, img_icon_url: "../../evil", playtime_forever: 0 };
+  it("drops an icon hash that is not one, and a playtime below zero", async () => {
+    const game = { appid: 1, img_icon_url: "../../evil", playtime_forever: -1 };
     const client = createSteamWebApiClient({
       apiKey: "k",
       fetchImpl: () =>
         Promise.resolve(Response.json({ response: { game_count: 1, games: [game] } })),
     });
     expect(await client.getOwnedGames("1")).toMatchObject({
-      value: { games: [{ appId: 1, iconHash: null }] },
+      value: { games: [{ appId: 1, iconHash: null, playtimeMinutes: 0 }] },
     });
   });
 });
@@ -131,6 +134,20 @@ describe("getPlayerSummaries", () => {
       ([url]) => new URL(url).searchParams.get("steamids")?.split(",").length,
     );
     expect(batches).toEqual([100, 50]);
+  });
+
+  it("reads every other account when one has no name or visibility", async () => {
+    const players = [
+      { steamid: "1" },
+      { steamid: "2", personaname: "B", communityvisibilitystate: 3 },
+    ];
+    const client = createSteamWebApiClient({
+      apiKey: "k",
+      fetchImpl: () => Promise.resolve(Response.json({ response: { players } })),
+    });
+    const summaries = await client.getPlayerSummaries(["1", "2"]);
+    expect(summaries.get("1")).toMatchObject({ personaName: "" });
+    expect(summaries.get("2")).toMatchObject({ personaName: "B", communityVisibilityState: 3 });
   });
 });
 

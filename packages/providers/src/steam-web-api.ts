@@ -17,7 +17,9 @@ const GAMES_MAX_BYTES = 16 * 1024 * 1024;
 /** Steam sends 0 or 86400 for "unknown"; it did not exist before this second (2001). */
 const EARLIEST_LAST_PLAYED = 1e9;
 
-const minutes = z.int().nonnegative();
+const gameCount = z.int().nonnegative();
+/** Steam's own type is a signed 32-bit number, so a broken counter can be below zero. */
+const minutes = z.int32().transform((value) => Math.max(value, 0));
 /** Null when Steam sent none. It becomes part of an image URL, so any other text is dropped. */
 const imageHash = z
   .string()
@@ -31,13 +33,14 @@ const summariesSchema = z.object({
       z
         .object({
           steamid: z.string(),
-          personaname: z.string(),
-          communityvisibilitystate: z.int(),
+          // One account without these must not fail the 99 others of its request.
+          personaname: z.string().catch(""),
+          communityvisibilitystate: z.int().catch(0),
         })
         .transform((player) => ({
           steamId64: player.steamid,
           personaName: stripNul(player.personaname),
-          /** 3 is public; 1 is anything this key cannot see. */
+          /** 3 is public; anything else is what this key cannot see. */
           communityVisibilityState: player.communityvisibilitystate,
         })),
     ),
@@ -67,11 +70,18 @@ const gameSchema = z
         : null,
   }));
 
+/**
+ * Steam marks a private library only by an answer with nothing in it; an empty one has a count
+ * of 0. Anything else without a count is an error: read as private, it would hide the library
+ * and, a week later, delete it.
+ */
+const privateSchema = z.strictObject({}).transform(() => null);
+const gameList = z.array(gameSchema).default([]);
 const ownedGamesSchema = z.object({
-  response: z.object({ game_count: minutes.optional(), games: z.array(gameSchema).optional() }),
+  response: z.union([privateSchema, z.object({ game_count: gameCount, games: gameList })]),
 });
 const recentGamesSchema = z.object({
-  response: z.object({ total_count: minutes.optional(), games: z.array(gameSchema).optional() }),
+  response: z.union([privateSchema, z.object({ total_count: gameCount, games: gameList })]),
 });
 
 export type SteamPlayerSummary = z.infer<typeof summariesSchema>["response"]["players"][number];
@@ -97,15 +107,15 @@ export function detectHiddenPlaytime(
   );
 }
 
-/** Steam marks a private library only by leaving the count out; an empty one says 0. */
+/** Without a count the library is private: the schemas refuse any other answer that has none. */
 function readGames(
   operation: string,
   count: number | undefined,
   games: SteamGame[] = [],
 ): Lookup<{ games: SteamGame[] }> {
-  if (count === undefined && games.length === 0) return { status: "private" };
+  if (count === undefined) return { status: "private" };
   // A count without its games would read as an emptied library.
-  if (count === undefined || (count > 0 && games.length === 0)) {
+  if (count > 0 && games.length === 0) {
     throw new ProviderError({ provider: "steam", operation, code: "BAD_RESPONSE" });
   }
   return { status: "found", value: { games } };
@@ -169,9 +179,9 @@ export function createSteamWebApiClient({
         GAMES_MAX_BYTES,
         ownedGamesSchema,
       );
-      const library = readGames(operation, response.game_count, response.games);
+      const library = readGames(operation, response?.game_count, response?.games);
       // The full list proves which games are gone, so one cut short must not pass for it.
-      if (library.status === "found" && library.value.games.length < (response.game_count ?? 0)) {
+      if (library.status === "found" && library.value.games.length < (response?.game_count ?? 0)) {
         throw new ProviderError({ provider: "steam", operation, code: "BAD_RESPONSE" });
       }
       return library;
@@ -186,7 +196,7 @@ export function createSteamWebApiClient({
         GAMES_MAX_BYTES,
         recentGamesSchema,
       );
-      return readGames(operation, response.total_count, response.games);
+      return readGames(operation, response?.total_count, response?.games);
     },
   };
 }
