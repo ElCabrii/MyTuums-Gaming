@@ -45,7 +45,8 @@ export type SteamOpenIdResult =
       /** SHA-256 of the response nonce, in hex. The caller must store it once and refuse a repeat. */
       nonceHash: string;
     }
-  | { ok: false; reason: "proof_invalid" | "provider_unavailable" };
+  | { ok: false; reason: "proof_invalid" }
+  | { ok: false; reason: "provider_unavailable"; error: ProviderError };
 
 /** Production passes no override. Local and test mode may only point at this machine. */
 function resolveEndpoint(override: string | undefined): string {
@@ -160,7 +161,7 @@ export async function verifySteamOpenId({
       fetchImpl,
     });
   } catch (error) {
-    if (error instanceof ProviderError) return { ok: false, reason: "provider_unavailable" };
+    if (error instanceof ProviderError) return { ok: false, reason: "provider_unavailable", error };
     throw error;
   }
 

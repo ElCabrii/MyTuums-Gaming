@@ -131,7 +131,10 @@ it.each([
 
 it("reports an oversized answer as Steam being unavailable", async () => {
   const fetchImpl = steamSays(`is_valid:true\n${"x".repeat(4096)}`);
-  expect(await verify(callback(), fetchImpl)).toEqual(unavailable);
+  expect(await verify(callback(), fetchImpl)).toMatchObject({
+    ...unavailable,
+    error: { code: "TOO_LARGE" },
+  });
 });
 
 it("builds the sign-in URL and refuses an endpoint override off this machine", async () => {
@@ -185,10 +188,10 @@ describe("against the mock server", () => {
 
   it.each([
     ["openIdRejected", invalid],
-    ["openIdServerError", unavailable],
+    ["openIdServerError", { ...unavailable, error: { code: "SERVER_ERROR" } }],
     // Following it would reach a page that says is_valid:true.
-    ["openIdRedirect", unavailable],
+    ["openIdRedirect", { ...unavailable, error: { code: "REDIRECTED" } }],
   ] as const)("answers %s with a typed failure", async (scenario, expected) => {
-    expect(await signIn(MOCK_STEAM_IDS[scenario])).toEqual(expected);
+    expect(await signIn(MOCK_STEAM_IDS[scenario])).toMatchObject(expected);
   });
 });

@@ -126,7 +126,10 @@ async function linkSteamAccount(
     opEndpointOverride: context.config.STEAM_OPENID_ENDPOINT,
   });
   if (!verdict.ok) {
-    if (verdict.reason === "provider_unavailable") return failure("PROVIDER_UNAVAILABLE");
+    if (verdict.reason === "provider_unavailable") {
+      reportProviderFailure(verdict.error, context.call.requestId);
+      return failure("PROVIDER_UNAVAILABLE");
+    }
     // The first try may have used the proof and committed since the check above.
     return (
       (await withGamingDb(context, (db) => findDecided(db, linkId))) ?? failure("PROOF_INVALID")

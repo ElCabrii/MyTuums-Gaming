@@ -158,6 +158,9 @@ describe("linking", () => {
     expect(await service.linkAccount(call(), link(MOCK_STEAM_IDS.openIdServerError))).toMatchObject(
       code("PROVIDER_UNAVAILABLE"),
     );
+    // Without this line, nobody could tell why no one can sign in.
+    const reported = logged.find((line) => line.includes('"check_authentication"'));
+    expect(reported).toContain('"outcome":"SERVER_ERROR","status":500');
   });
 
   test("nothing is stored once the deadline has passed", async () => {
