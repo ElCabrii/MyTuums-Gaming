@@ -113,7 +113,8 @@ Each minute runs three steps. One that fails does not stop the next.
    libraries at a time and stores what changed. An account is read once a day. The full list
    of games is read once a week, and what was played lately on the other days. A library that
    turns private is read again after 15 minutes, then after twice as long each time, up to a
-   day: when Steam is in trouble, it can answer the same for a public one.
+   day: when Steam is in trouble, it can answer the same for a public one. A manual refresh
+   does not count as one of those times.
 2. **IGDB.** It matches up to 500 Steam apps, 250 in one request. An app that IGDB does not
    know is asked about again after 30 days.
 3. **Deletions.** Ended links go after seven days, used sign-in nonces after one, and

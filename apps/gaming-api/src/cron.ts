@@ -351,7 +351,8 @@ async function storePrivateLibrary(db: Database, claim: Claim): Promise<number> 
       // Cleared with the deletion above, like in `deleteUnreadPrivateLibraries`.
       privateSince: sql`case when ${isExpired} then null else coalesce(${accountSync.privateSince}, now()) end`,
       // The next visible reading is a full one, and empty readings must follow each other.
-      cursor: { privateReadings: privateReadings + 1 },
+      // A manual refresh does not count, or each one would double the wait for the next reading.
+      cursor: { privateReadings: privateReadings + Number(claim.priorityTier > 0) },
     });
   });
   return 0;

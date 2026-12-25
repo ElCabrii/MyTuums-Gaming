@@ -572,6 +572,26 @@ describe("the library", () => {
     expect(await minutesToNextReading()).toBeGreaterThan(23 * 60);
   });
 
+  test("a manual refresh does not double the wait between automatic readings of a private one", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    await steamNowAnswersLike(MOCK_STEAM_IDS.privateLibrary);
+    await syncNow(1);
+    const librarySync = async () => (await syncs()).find((sync) => sync.scope === "library");
+    expect((await librarySync())?.cursor).toEqual({ privateReadings: 1 });
+
+    expect(await service.requestRefresh(call(), { linkId })).toMatchObject({ ok: true });
+    providers.requests.length = 0;
+    await runCron(env);
+    expect(providers.requests).toEqual(["GetOwnedGames"]);
+    expect((await librarySync())?.cursor).toEqual({ privateReadings: 1 });
+
+    // Half an hour follows the second automatic reading, as it does without the refresh.
+    await syncNow(1);
+    const next = (await librarySync())?.nextSyncAt?.getTime();
+    expect(next).toBeLessThan(Date.now() + 35 * 60_000);
+  });
+
   describe("last read as private, without a new reading", () => {
     const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60_000);
     const privateSince = async () => {
