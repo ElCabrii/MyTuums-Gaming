@@ -157,6 +157,6 @@ Mirrors MyTuums `TESTING_STRATEGY.md` (`pnpm verify:fast`, `pnpm verify`, `pnpm 
 
 Items to verify empirically before Phase 1A/1B hosted cutover:
 
-1. On preview branch `5cvdpl88im3b`: PgBouncer port `6432` routing to custom DB name `mytuums_gaming`, and whether Core's logins hold `CONNECT` on `postgres` themselves, before revoking `CONNECT ON DATABASE postgres FROM PUBLIC`.
+1. **Closed on 2026-12-25.** On preview branch `5cvdpl88im3b` and production branch `8turrfs1kds0`, the direct port `5432` and PgBouncer's `6432` both reach the custom database `mytuums_gaming`. It belongs to `gaming_migrator`, uses `C.UTF-8`, and `PUBLIC` cannot `CONNECT` to it. Core's preview login can `CONNECT` to `postgres` (`has_database_privilege`, which also counts a right held through `PUBLIC`). Nothing here revokes `CONNECT ON DATABASE postgres FROM PUBLIC`; before anyone does, read `pg_database.datacl` to see that Core's logins hold it themselves.
 2. Live Steam OpenID `signed` parameter list, live Steam private/hidden-playtime shapes of both `GetOwnedGames` and `GetRecentlyPlayedGames`, checked before cutover (a private library must answer exactly `{"response":{}}` to both: most daily readings ask only the second, and any other answer there would leave a private library visible for up to a week; check whether an `x-eresult` header tells it from a failure), and Riot's live policy boilerplate on submission day.
-3. Owner-provisioned Steam Web API key and dedicated Twitch/IGDB app pair.
+3. Owner-provisioned Steam Web API key. The dedicated Twitch/IGDB app exists since 2026-12-25 (`IGDB - MyTuums Gaming`).

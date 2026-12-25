@@ -69,8 +69,9 @@ revoke connect on database mytuums_gaming from public;
 - The limit of 5 is for the shared preview cluster. Leave it out in production.
 - A login is written `<role>.<branch>` in a database URL.
 
-In production, also replace each `<record: ...>` in `packages/db/pg-environments.json`, with
-the roles written without `.<branch>`. Until then every production database URL is refused.
+Done on 2026-12-25 for both environments. `packages/db/pg-environments.json` records the host,
+the branch, the database and the roles, written without `.<branch>`. Any other database URL is
+refused, so a change of one of them starts there.
 
 The privacy policy promises that backups are gone within 90 days (`privacy_keep_backup` in
 `apps/stats-web/messages/en.json`). In production, check it now and whenever a backup or a
@@ -78,15 +79,16 @@ schedule is added:
 
 - [ ] On the **Backups** page of `mytuums-gaming`, nothing is kept for more than 90 days, and no
       backup has **Prevent backup deletion** on. PlanetScale's
-      [own backups](https://planetscale.com/docs/postgres/backups) last two days.
+      [own backups](https://planetscale.com/docs/postgres/backups) last two days, as seen there on
+      2026-12-25. **Prevent backup deletion** is still to be checked.
 
 ### 2. The time limits of PgBouncer
 
 Both are off by default. Without them, a Worker that is stopped halfway through a
 transaction can leave its locks behind.
 
-- [ ] `query_timeout` = 30 seconds
-- [ ] `idle_transaction_timeout` = 30 seconds
+- [x] `query_timeout` = 30 seconds (production: 2026-12-25)
+- [x] `idle_transaction_timeout` = 30 seconds (production: 2026-12-25)
 
 ```bash
 pscale branch resize mytuums-gaming <branch name> --wait \
@@ -130,7 +132,7 @@ Cloudflare adds Zaraz, and Google Analytics with it, to every page of the zone. 
 Configuration Rule, `Stats site: no Zaraz, no Web Analytics`, turns Zaraz and Web Analytics
 (RUM) off for `stats.mytuums.com` and `preview-stats.mytuums.com`.
 
-- [ ] It is on, under **Rules** of `mytuums.com`, and names both hosts.
+- [x] It is on, under **Rules** of `mytuums.com`, and names both hosts (2026-12-25).
 
 Then [deploy](#deploy), with a dry run first.
 

@@ -11,6 +11,7 @@ import {
 
 const MIGRATION_URL =
   "postgres://gaming_migrator.5cvdpl88im3b:hunter2@aws-eu-central-1-2.pg.psdb.cloud:5432/mytuums_gaming?sslmode=verify-full";
+const PRODUCTION_MIGRATION_URL = MIGRATION_URL.replace("5cvdpl88im3b", "8turrfs1kds0");
 const SECRETS = ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"];
 const NEVER_DEPLOYED = "✘ [ERROR] The Worker mytuums-gaming-preview-api has no deployments.";
 const PREVIEW: DeployOptions = { target: "preview", "dry-run": false };
@@ -231,9 +232,11 @@ describe("the commit", () => {
 
   test("is taken by production when it is main and its last checks passed", async () => {
     const failedBefore = run("Verify", "failure", { id: 0 });
-    const { system } = pretend({ checkRuns: checkRuns(failedBefore, VERIFY, SUITES) });
-    // The production database is not recorded yet, and its own check says so.
-    await deploy({ ...PRODUCTION, "dry-run": true }, system).catch(() => {});
+    const { system } = pretend({
+      checkRuns: checkRuns(failedBefore, VERIFY, SUITES),
+      migrationUrl: PRODUCTION_MIGRATION_URL,
+    });
+    await deploy({ ...PRODUCTION, "dry-run": true }, system);
     expect(printed).toContain("ok: the commit is main on GitHub");
     expect(printed).toContain("ok: CI has passed on the commit");
   });
@@ -423,9 +426,9 @@ describe("before anything changes, a deploy refuses", () => {
     expect(changes).toEqual([]);
   });
 
-  test("production, while its database is only partly recorded", async () => {
+  test("production, when given preview's database", async () => {
     const { system, changes } = pretend();
-    await expect(deploy(PRODUCTION, system)).rejects.toThrow(/pg-environments\.json is filled in/);
+    await expect(deploy(PRODUCTION, system)).rejects.toThrow(/names another branch/);
     expect(changes).toEqual([]);
   });
 });

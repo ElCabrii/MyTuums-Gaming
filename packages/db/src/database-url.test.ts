@@ -8,6 +8,7 @@ import {
 
 const HOST = "aws-eu-central-1-2.pg.psdb.cloud";
 const PREVIEW = `postgres://gaming_app.5cvdpl88im3b:secret@${HOST}:6432/mytuums_gaming?sslmode=verify-full`;
+const PRODUCTION = PREVIEW.replace("5cvdpl88im3b", "8turrfs1kds0");
 const LOCAL = "postgres://gaming_app:secret@127.0.0.1:55444/mytuums_gaming_development";
 
 function refusal(run: () => void): EnvironmentMismatchError {
@@ -22,8 +23,11 @@ function refusal(run: () => void): EnvironmentMismatchError {
 
 test("the exact database of each environment is accepted unchanged", () => {
   expect(readDatabaseUrl(PREVIEW, "preview")).toBe(PREVIEW);
-  const direct = PREVIEW.replace("gaming_app", "gaming_migrator").replace(":6432", ":5432");
-  expect(readDatabaseUrl(direct, "preview", "direct")).toBe(direct);
+  expect(readDatabaseUrl(PRODUCTION, "production")).toBe(PRODUCTION);
+  const direct = (url: string) =>
+    url.replace("gaming_app", "gaming_migrator").replace(":6432", ":5432");
+  expect(readDatabaseUrl(direct(PREVIEW), "preview", "direct")).toBe(direct(PREVIEW));
+  expect(readDatabaseUrl(direct(PRODUCTION), "production", "direct")).toBe(direct(PRODUCTION));
   expect(readDatabaseUrl(LOCAL, "development")).toBe(LOCAL);
 });
 
@@ -63,10 +67,25 @@ describe("a hosted URL that differs in one part is refused", () => {
   });
 });
 
-test("production is refused until its cluster is recorded", () => {
-  expect(refusal(() => readDatabaseUrl(PREVIEW, "production")).message).toContain(
-    "pg-environments.json",
-  );
+// Both environments share a host, a database name and role names: only the branch tells them apart.
+test.each<[string, string, Environment, string]>([
+  ["preview's database", "branch", "production", PREVIEW],
+  ["another host", "host", "production", PRODUCTION.replace(HOST, "db.example.test")],
+  [
+    "the migration login",
+    "role",
+    "production",
+    PRODUCTION.replace("gaming_app", "gaming_migrator"),
+  ],
+  [
+    "another database",
+    "database_name",
+    "production",
+    PRODUCTION.replace("/mytuums_gaming", "/postgres"),
+  ],
+  ["production's database", "branch", "preview", PRODUCTION],
+])("%s is refused by its %s in %s", (_name, check, environment, url) => {
+  expect(refusal(() => readDatabaseUrl(url, environment)).check).toBe(check);
 });
 
 test.each<[Environment, string]>([

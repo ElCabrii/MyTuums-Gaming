@@ -7,10 +7,10 @@
     "appRole": "gaming_app"
   },
   "production": {
-    "host": "<record: host of the mytuums-gaming cluster>",
+    "host": "aws-eu-central-1-2.pg.psdb.cloud",
     "branch": "8turrfs1kds0",
     "database": "mytuums_gaming",
-    "migratorRole": "<record: role that owns the database, without the branch>",
-    "appRole": "<record: role the Worker uses, without the branch>"
+    "migratorRole": "gaming_migrator",
+    "appRole": "gaming_app"
   }
 }
