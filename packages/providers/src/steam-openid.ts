@@ -31,7 +31,8 @@ const MAX_PARAMS = 32;
 const MAX_VALUE_BYTES = 2048;
 const MAX_NONCE_SKEW_MS = 5 * 60_000;
 
-const CLAIMED_ID = /^https:\/\/steamcommunity\.com\/openid\/id\/(7656119\d{10})$/;
+/** Accounts are numbered up to 76561202255233023, so new ones no longer start with 7656119. */
+const CLAIMED_ID = /^https:\/\/steamcommunity\.com\/openid\/id\/(76561(?:19|20)\d{10})$/;
 const RESPONSE_NONCE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)Z[\x21-\x7e]*$/;
 
 /** `URLSearchParams` keeps a repeated parameter visible, so it can be refused. */

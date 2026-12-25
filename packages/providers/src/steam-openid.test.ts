@@ -45,6 +45,15 @@ it("accepts a proof and posts the received fields back to the fixed Steam endpoi
   expect(init?.body).toBe(params.toString());
 });
 
+// Steam counts accounts in 32 bits, so their IDs go on past 7656119...
+it.each(["76561200000000000", "76561202255233023"])("accepts the account %s", async (newId) => {
+  const params = buildMockSteamCallback({ returnTo, steamId64: newId, now });
+  expect(await verify(params, steamSays("is_valid:true\n"))).toMatchObject({
+    ok: true,
+    steamId64: newId,
+  });
+});
+
 describe("refuses, without calling Steam,", () => {
   const signed = (fields: string) => ["openid.signed", fields] as const;
   it.each<[string, readonly [name: string, value: string]]>([
@@ -79,6 +88,7 @@ describe("refuses, without calling Steam,", () => {
     "http://steamcommunity.com/openid/id/76561190000000001",
     "https://steamcommunity.com.evil.example/openid/id/76561190000000001",
     "https://steamcommunity.com/openid/id/765611900000000012",
+    "https://steamcommunity.com/openid/id/76561210000000000",
     "https://steamcommunity.com/openid/id/76561190000000001\n",
   ])("the claimed_id %j", async (claimedId) => {
     const params = callback();
