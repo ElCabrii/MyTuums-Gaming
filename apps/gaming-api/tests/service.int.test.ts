@@ -549,6 +549,29 @@ describe("the library", () => {
     expect(await inDb((db) => db.$count(accountSync, sql`private_since is not null`))).toBe(0);
   });
 
+  test("is read again within minutes when it turns private, and once a day when it stays so", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    const { items } = await library(linkId);
+    const minutesToNextReading = async () => {
+      const [sync] = await inDb((db) =>
+        db.select().from(accountSync).where(eq(accountSync.scope, "library")),
+      );
+      return ((sync?.nextSyncAt?.getTime() ?? 0) - Date.now()) / 60_000;
+    };
+    // Steam in trouble answers for a public library as it does for a private one.
+    await steamNowAnswersLike(MOCK_STEAM_IDS.privateLibrary);
+    await syncNow(1);
+    expect(await minutesToNextReading()).toBeLessThan(20);
+    await steamNowAnswersLike(MOCK_STEAM_IDS.publicLibrary);
+    await syncNow(1);
+    expect((await library(linkId)).items).toEqual(items);
+
+    await steamNowAnswersLike(MOCK_STEAM_IDS.privateLibrary);
+    for (let reading = 1; reading <= 8; reading += 1) await syncNow(1);
+    expect(await minutesToNextReading()).toBeGreaterThan(23 * 60);
+  });
+
   describe("last read as private, without a new reading", () => {
     const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60_000);
     const privateSince = async () => {

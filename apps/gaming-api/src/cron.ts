@@ -40,8 +40,8 @@ const IGDB_APPS_PER_RUN = 500;
 const ROWS_PER_WRITE = 1000;
 
 const MINUTE_MS = 60_000;
-/** How soon a library that suddenly reads as empty is read again. */
-const CONFIRM_EMPTY_MS = 15 * MINUTE_MS;
+/** How soon a library that suddenly reads as empty or private is read again. */
+const CONFIRM_MS = 15 * MINUTE_MS;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const WEEK_MS = 7 * DAY_MS;
 
@@ -49,7 +49,11 @@ type SyncUpdate = PgUpdateSetSource<typeof accountSync>;
 
 /** What one library reading leaves for the next. Anything else counts as nothing. */
 const syncCursorSchema = z
-  .object({ lastFullSyncAt: z.iso.datetime(), emptyFullReadings: z.int().nonnegative() })
+  .object({
+    lastFullSyncAt: z.iso.datetime(),
+    emptyFullReadings: z.int().nonnegative(),
+    privateReadings: z.int().nonnegative(),
+  })
   .partial()
   .catch({});
 
@@ -326,6 +330,7 @@ type Library = Awaited<ReturnType<typeof readLibrary>>;
 /** Hidden at once by its state, and deleted after seven days without interruption. */
 async function storePrivateLibrary(db: Database, claim: Claim): Promise<number> {
   const isExpired = sql`${accountSync.privateSince} <= now() - interval '7 days'`;
+  const { privateReadings = 0 } = claim.cursor;
   await finish(db, claim, async (tx) => {
     await tx.delete(gameOwnership).where(
       and(
@@ -340,10 +345,13 @@ async function storePrivateLibrary(db: Database, claim: Claim): Promise<number> 
     );
     return succeeded({
       sourceState: "private",
+      // Steam in trouble can answer the same for a public library. So it is read again soon,
+      // then after twice as long each time.
+      nextSyncAt: inAbout(Math.min(CONFIRM_MS * 2 ** privateReadings, DAY_MS)),
       // Cleared with the deletion above, like in `deleteUnreadPrivateLibraries`.
       privateSince: sql`case when ${isExpired} then null else coalesce(${accountSync.privateSince}, now()) end`,
       // The next visible reading is a full one, and empty readings must follow each other.
-      cursor: {},
+      cursor: { privateReadings: privateReadings + 1 },
     });
   });
   return 0;
@@ -478,7 +486,7 @@ async function storeLibrary(db: Database, claim: Claim, library: Library): Promi
     // Steam can answer "no games" by mistake, so a second reading must agree.
     if (library.isFull && games.length === 0 && liveIds.length > 0 && !cursor.emptyFullReadings) {
       return succeeded({
-        nextSyncAt: inAbout(CONFIRM_EMPTY_MS),
+        nextSyncAt: inAbout(CONFIRM_MS),
         cursor: { ...cursor, emptyFullReadings: 1 },
       });
     }
