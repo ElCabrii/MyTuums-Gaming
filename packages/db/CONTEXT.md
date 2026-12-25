@@ -38,7 +38,8 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
   query on that table waits behind it.
 - **Each migration is dated after the one before it**, or Drizzle skips it on a live database.
   `migrateDatabase` and `pendingMigrations` refuse that. After a merge that brings a newer one,
-  delete yours and generate it again.
+  delete yours and generate it again. If another environment already ran it, keep it and repair
+  the database that refuses it instead.
 - **An index on an expression serves only that same expression.** Sort and compare the
   recent library with `lastPlayedOrNever`, which `game_ownership_recent_idx` holds.
 - Provider text goes through `stripNul`, in `packages/providers`, before it is written.

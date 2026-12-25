@@ -514,7 +514,8 @@ async function requestRefresh(context: RpcContext, { linkId }: Input<"requestRef
     }
     await tx
       .update(accountSync)
-      .set({ lastManualRefreshAt: now, priorityTier: 0, nextSyncAt: now })
+      // Earlier failures stop counting, or one more would put the next try off by up to a day.
+      .set({ lastManualRefreshAt: now, priorityTier: 0, nextSyncAt: now, failures: 0 })
       .where(and(eq(accountSync.platformAccountId, account.id), eq(accountSync.scope, "library")));
     return refresh("queued", cooldownEnd(now));
   });

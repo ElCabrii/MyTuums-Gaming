@@ -72,7 +72,8 @@ async function readPending(client: pg.Client): Promise<string[]> {
   if (skipped.length > 0) {
     throw new Error(
       `Drizzle would skip ${skipped.join(", ")}: this database already has a newer migration. ` +
-        "Delete what it would skip, then run pnpm db:generate again.",
+        "Delete what it would skip, then run pnpm db:generate again. " +
+        "If another environment already ran it, keep it and repair this database instead.",
     );
   }
   return pending.map(({ tag }) => tag);

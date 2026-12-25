@@ -900,6 +900,25 @@ describe("the library", () => {
     expect(providers.requests).toEqual(["GetOwnedGames"]);
   });
 
+  test("a refresh that fails is tried again in minutes, whatever failed before it, and in full", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    await steamNowAnswersLike(MOCK_STEAM_IDS.serverError);
+    await changeSync({ failures: 6 });
+
+    expect(await service.requestRefresh(call(), { linkId })).toMatchObject({ ok: true });
+    await runCron(env);
+    const librarySync = (await syncs()).find((sync) => sync.scope === "library");
+    expect(librarySync?.failures).toBe(1);
+    expect(librarySync?.nextSyncAt?.getTime()).toBeLessThan(Date.now() + 6 * 60_000);
+
+    // Not `syncNow`, which would set the tier that the retry must have kept.
+    await changeSync({ nextSyncAt: new Date(0) });
+    providers.requests.length = 0;
+    await runCron(env);
+    expect(providers.requests).toEqual(["GetOwnedGames"]);
+  });
+
   test("pages in every order without a gap or a repeat, and filters", async () => {
     const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
     await runCron(env);
