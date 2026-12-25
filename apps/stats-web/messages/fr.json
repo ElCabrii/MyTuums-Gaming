@@ -29,7 +29,7 @@
   "home_step1_title": "Prouvez que le compte est à vous",
   "home_step1_text": "Vous vous connectez sur le site de Steam ou de Riot. Nous ne voyons jamais votre mot de passe et ne gardons aucun jeton de connexion.",
   "home_step2_title": "Choisissez ce que vous partagez",
-  "home_step2_text": "Un nouveau lien est privé. Une page n’apparaît ici qu’une fois activée dans MyTuums.",
+  "home_step2_text": "Un nouveau lien n’est visible que par vous. Dans les Réglages de MyTuums, vous choisissez qui peut voir le compte et s’il affiche votre bibliothèque Steam. Les pages publiques arriveront sur ce site avec les comptes Riot, et seulement pour les joueurs qui en demandent une.",
   "home_step3_title": "Changez d’avis quand vous voulez",
   "home_step3_text": "Déliez le compte et la page disparaît. Son adresse répond alors comme si elle n’avait jamais existé.",
   "sample_title": "{name} #{tag}, profil {game} d’exemple",

@@ -29,7 +29,7 @@
   "home_step1_title": "Prove the account is yours",
   "home_step1_text": "You sign in on Steam's or Riot's own site. We never see your password and we keep no sign-in token.",
   "home_step2_title": "Choose what to share",
-  "home_step2_text": "A new link is private. A page appears here only after you turn it on in MyTuums.",
+  "home_step2_text": "A new link is visible only to you. In Settings on MyTuums, you choose who can see the account and whether it shows your Steam library. Public pages will come to this site with Riot accounts, only for players who ask for one.",
   "home_step3_title": "Change your mind at any time",
   "home_step3_text": "Unlink the account and the page is gone. Its address then answers like one that never existed.",
   "sample_title": "{name} #{tag}, sample {game} profile",
