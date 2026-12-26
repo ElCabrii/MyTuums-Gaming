@@ -96,6 +96,8 @@
   "privacy_keep_nonce": "24 heures, pour qu’il ne puisse pas servir deux fois.",
   "privacy_keep_optout_name": "Trace d’un refus\u00a0:",
   "privacy_keep_optout": "tant que le refus est maintenu. Elle contient une empreinte à sens unique du compte, protégée par une clé, et non son identifiant.",
+  "privacy_keep_ended_name": "Liens supprimés\u00a0:",
+  "privacy_keep_ended": "si vous déliez un compte ou refusez tout traitement, nous conservons un identifiant de lien aléatoire, la date et l’heure pendant 90\u00a0jours au plus, pour que MyTuums puisse retirer les cartes de partie que vous avez publiées.",
   "privacy_keep_account_name": "Si vous supprimez votre compte MyTuums\u00a0:",
   "privacy_keep_account": "vos données de jeu sont aussitôt masquées, puis effacées avec le compte 30 jours plus tard.",
   "privacy_keep_backup": "Les copies restant dans les sauvegardes techniques sont purgées sous 90 jours.",

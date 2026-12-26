@@ -96,6 +96,8 @@
   "privacy_keep_nonce": "24 hours, so that it cannot be used twice.",
   "privacy_keep_optout_name": "Opt-out record:",
   "privacy_keep_optout": "for as long as the opt-out stands. It holds a keyed one-way fingerprint of the account, not its identifier.",
+  "privacy_keep_ended_name": "Ended links:",
+  "privacy_keep_ended": "after you unlink an account or opt out, we keep a random link identifier and the date and time for up to 90 days, so that MyTuums can remove any match cards you posted.",
   "privacy_keep_account_name": "If you delete your MyTuums account:",
   "privacy_keep_account": "your gaming data is hidden at once and erased with the account 30 days later.",
   "privacy_keep_backup": "Copies left in technical backups are purged within 90 days.",

@@ -142,6 +142,9 @@ export function PrivacyPage(context: PageContext) {
               <Term name={m.privacy_keep_optout_name(undefined, o)}>
                 {m.privacy_keep_optout(undefined, o)}
               </Term>,
+              <Term name={m.privacy_keep_ended_name(undefined, o)}>
+                {m.privacy_keep_ended(undefined, o)}
+              </Term>,
               <Term name={m.privacy_keep_account_name(undefined, o)}>
                 {m.privacy_keep_account(undefined, o)}
               </Term>,
