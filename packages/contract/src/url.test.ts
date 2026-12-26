@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { canonicalStatsPath, localizePath, parseRiotIdSlug, stripLocale } from "./url.js";
+import {
+  canonicalMatchPath,
+  canonicalStatsPath,
+  localizePath,
+  optOutPath,
+  parseRiotIdSlug,
+  stripLocale,
+} from "./url.js";
 
 describe("parseRiotIdSlug", () => {
   it.each([
@@ -40,6 +47,31 @@ it("builds one canonical path that parses back to the same Riot ID", () => {
   expect(parseRiotIdSlug(decodeURIComponent(path.split("/").at(-1) ?? ""))).toEqual(riotId);
   const decomposed = { ...riotId, gameName: riotId.gameName.normalize("NFD") };
   expect(canonicalStatsPath({ game: "lol", region: "euw", ...decomposed }, "fr")).toBe(path);
+});
+
+it("puts a match under the profile it is seen from, and lets no ID add a path", () => {
+  const profile = { game: "tft", region: "na", gameName: "Two Words", tagLine: "NA1" } as const;
+  expect(canonicalMatchPath(profile, "NA1_5012345678")).toBe(
+    "/tft/na/Two%20Words-NA1/match/NA1_5012345678",
+  );
+  expect(canonicalMatchPath(profile, "../x?y#z", "fr")).toBe(
+    "/fr/tft/na/Two%20Words-NA1/match/..%2Fx%3Fy%23z",
+  );
+});
+
+it("gives each step of an opt-out one address per language", () => {
+  const paths = (["info", "start", "callback"] as const).flatMap((step) => [
+    optOutPath(step),
+    optOutPath(step, "fr"),
+  ]);
+  expect(paths).toEqual([
+    "/opt-out",
+    "/fr/opt-out",
+    "/opt-out/start",
+    "/fr/opt-out/start",
+    "/opt-out/callback",
+    "/fr/opt-out/callback",
+  ]);
 });
 
 describe("locale prefix", () => {

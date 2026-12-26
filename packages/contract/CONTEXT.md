@@ -8,10 +8,10 @@ stats URL codec. MyTuums holds a copy of `src`. The design is in
 | -------------------------- | ------------------------------------------------------------------------- |
 | `src/rpc.ts`               | what methods share: `Call`, binding props, `RpcResult`, pages and cursors |
 | `src/gaming-internal.ts`   | the methods MyTuums calls: each one's input, result and errors            |
-| `src/stats-public.ts`      | the methods `stats-web` calls                                             |
+| `src/stats-public.ts`      | the methods `stats-web` calls, and what a public page may hold            |
 | `src/dto.ts`               | the values that cross a binding                                           |
 | `src/publication.ts`       | `publicationDecision()`: which pages are public, and which are indexed    |
-| `src/url.ts`               | locales, regions, Riot ID slugs, canonical paths                          |
+| `src/url.ts`               | locales, regions, Riot ID slugs, paths of profiles, matches and opt-out   |
 | `scripts/contract-hash.ts` | the hash of `src`, tests excluded                                         |
 | `contract-hash.json`       | the recorded version and hash                                             |
 
@@ -26,6 +26,9 @@ stats URL codec. MyTuums holds a copy of `src`. The design is in
   change needs a second service, `GamingInternalServiceV2`.
 - **An expected failure is a returned code**, listed with its method. A throw always
   means that the infrastructure failed.
+- **`gamingInternalPhase1bContract` and `statsPublicPhase1bContract` are apart** from the methods
+  that are served today, and optional in the service types. Join them once every caller has them.
+- **No `linkId` reaches `stats-web`.** A match card there has none, and parsing strips one.
 - **The `reason` of `publicationDecision()` stays inside Gaming**: showing it would
   reveal an opt-out.
 

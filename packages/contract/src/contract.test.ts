@@ -3,11 +3,23 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
 import { hashContract } from "../scripts/contract-hash.js";
-import { CONTRACT_VERSION, callSchema, gamingInternalContract } from "./index.js";
+import {
+  CONTRACT_VERSION,
+  callSchema,
+  gamingInternalContract,
+  gamingInternalPhase1bContract,
+  statsPublicPhase1bContract,
+} from "./index.js";
 
 const LINK_ID = "aB3-dE5fG7hI9jK_";
-const { linkAccount, updateLinkPreferences, getSteamLibrary, getUserGamingSummary } =
-  gamingInternalContract;
+const {
+  beginLink,
+  linkAccount,
+  updateLinkPreferences,
+  getSteamLibrary,
+  getUserGamingSummary,
+  reconcileLinks,
+} = gamingInternalContract;
 
 const steamProof = {
   kind: "steam_openid",
@@ -108,4 +120,226 @@ it("caps a library page at 100 games", () => {
   expect(getSteamLibrary.input.safeParse({ ...input, limit: 100 }).success).toBe(true);
   expect(getSteamLibrary.input.safeParse({ ...input, limit: 101 }).success).toBe(false);
   expect(getSteamLibrary.input.safeParse({ ...input, limit: 0 }).success).toBe(false);
+});
+
+const ACCOUNT_ID = "Zz9-yX8wV7uT6sR_";
+const MATCH_ID = "EUW1_7012345678";
+const AT = "2026-12-24T10:00:00.000Z";
+const PROFILE = { game: "lol", region: "euw", gameName: "Player", tagLine: "EUW" };
+const CACHE_KEY = { rev: 1, privacyEpoch: 0 };
+const sync = { status: "ok", lastSyncedAt: AT, nextRefreshAt: null };
+const card = {
+  v: 1,
+  matchId: MATCH_ID,
+  game: "lol",
+  queue: "RANKED_SOLO_5x5",
+  patch: "26.24",
+  startedAt: AT,
+  durationSeconds: 1812,
+  result: "win",
+  placement: null,
+  unit: { id: "61", name: "Orianna", iconKey: null },
+  stats: { kills: 6, deaths: 2, assists: 14, cs: 251 },
+  traits: [],
+};
+const ok = <T>(data: T) => ({ ok: true, data });
+
+describe("since 1.1.0", () => {
+  // Gaming deploys first, and either side can be rolled back alone.
+  it("still accepts what a 1.0.0 service answers", () => {
+    const account = {
+      linkId: LINK_ID,
+      provider: "steam",
+      displayName: "Player",
+      publicPath: null,
+      steam: null,
+      topRanks: [],
+      sync,
+    };
+    const summary = ok({ accounts: [account] });
+    expect(getUserGamingSummary.result.parse(summary)).toEqual(summary);
+    const listing = ok({ linkIds: [LINK_ID], nextCursor: null });
+    expect(reconcileLinks.result.parse(listing)).toEqual(listing);
+  });
+
+  it("gives each game of a Riot account its own page and sync", () => {
+    const account = {
+      linkId: LINK_ID,
+      provider: "riot",
+      displayName: "Player#EUW",
+      publicPath: "/lol/euw/Player-EUW",
+      steam: null,
+      topRanks: [],
+      sync,
+      games: [
+        { game: "lol", region: "euw", publicPath: "/lol/euw/Player-EUW", sync },
+        { game: "tft", region: null, publicPath: null, sync: { ...sync, status: "queued" } },
+      ],
+    };
+    const summary = ok({ accounts: [account] });
+    expect(getUserGamingSummary.result.parse(summary)).toEqual(summary);
+  });
+
+  it("tells a link that an opt-out ended from one that is lost", () => {
+    const listing = ok({ linkIds: [], endedLinkIds: [LINK_ID], nextCursor: null });
+    expect(reconcileLinks.result.parse(listing)).toEqual(listing);
+  });
+});
+
+describe("a Riot link", () => {
+  const redirectUri = "https://mytuums.com/settings/gaming/callback/riot";
+  const proof = {
+    kind: "riot_rso",
+    code: "riot.code/with+any=characters",
+    codeVerifier: "v".repeat(43),
+    nonce: "n".repeat(32),
+    redirectUri,
+  };
+  const link = { linkId: LINK_ID, provider: "riot", existingUserLinkIds: [], proof };
+
+  it("starts and ends with PKCE, a state and a nonce", () => {
+    const start = {
+      provider: "riot",
+      state: "s".repeat(32),
+      nonce: proof.nonce,
+      codeChallenge: "c".repeat(43),
+      returnTo: redirectUri,
+    };
+    expect(beginLink.input.parse(start)).toEqual(start);
+    expect(beginLink.input.safeParse({ ...start, codeChallenge: "short" }).success).toBe(false);
+    expect(linkAccount.input.parse(link)).toEqual(link);
+  });
+
+  it("refuses a proof that is incomplete or Steam's", () => {
+    for (const bad of [
+      steamProof,
+      { ...proof, code: "" },
+      { ...proof, code: "x".repeat(4097) },
+      { ...proof, codeVerifier: "v".repeat(42) },
+      { ...proof, nonce: undefined },
+      { ...proof, redirectUri: "javascript:alert(1)" },
+    ]) {
+      expect(linkAccount.input.safeParse({ ...link, proof: bad }).success).toBe(false);
+    }
+  });
+});
+
+describe("matches for MyTuums", () => {
+  const { listRecentMatches, getMatchCard, getSharedMatches } = gamingInternalPhase1bContract;
+
+  it("says whose match it is in a list, when Gaming knows", () => {
+    const page = ok({ items: [{ ...card, linkId: LINK_ID }, card], nextCursor: null });
+    expect(listRecentMatches.result.parse(page)).toEqual(page);
+  });
+
+  it("refuses a card to post that lacks the date its retention counts from", () => {
+    const answer = ok({ ...card, matchStartedAt: AT });
+    expect(getMatchCard.result.parse(answer)).toEqual(answer);
+    expect(getMatchCard.result.safeParse(ok(card)).success).toBe(false);
+  });
+
+  it("keeps the two sides of a shared match apart, with a total that may be capped", () => {
+    const match = {
+      matchId: MATCH_ID,
+      game: "lol",
+      startedAt: AT,
+      sameTeam: false,
+      viewerCard: card,
+      targetCard: { ...card, result: "loss" },
+    };
+    const page = ok({ items: [match], nextCursor: "next", total: 100, totalIsCapped: true });
+    expect(getSharedMatches.result.parse(page)).toEqual(page);
+  });
+});
+
+describe("StatsPublicService", () => {
+  const {
+    resolveProfile,
+    loadProfilePage,
+    loadMatchPage,
+    requestPublicRefresh,
+    beginOptOut,
+    completeOptOut,
+  } = statsPublicPhase1bContract;
+  const lookup = { accountId: ACCOUNT_ID, game: "lol" };
+  const rank = { queue: "RANKED_SOLO_5x5", tier: "MASTER", division: null, leaguePoints: 120 };
+  const profilePage = { ...PROFILE, ranks: [], recentMatches: [card], nextCursor: "next", sync };
+
+  it("never says why a profile is not there", () => {
+    for (const [method, field] of [
+      [resolveProfile, "decision"],
+      [loadProfilePage, "status"],
+      [loadMatchPage, "status"],
+      [requestPublicRefresh, "status"],
+    ] as const) {
+      const answer = ok({ [field]: "not_found" });
+      const leaked = ok({ [field]: "not_found", reason: "opted_out", accountId: ACCOUNT_ID });
+      expect(method.result.parse(leaked)).toEqual(answer);
+      expect(method.result.safeParse(ok({ [field]: "opted_out" })).success).toBe(false);
+    }
+  });
+
+  it("pages through a profile, with the rank history on the first page only", () => {
+    expect(loadProfilePage.input.parse(lookup)).toEqual(lookup);
+    expect(loadProfilePage.input.parse({ ...lookup, cursor: "next" }).cursor).toBe("next");
+    const rankHistory = [{ ...rank, capturedAt: AT }];
+    const first = ok({ status: "ok", ...CACHE_KEY, data: { ...profilePage, rankHistory } });
+    const second = ok({ status: "ok", ...CACHE_KEY, data: { ...profilePage, nextCursor: null } });
+    expect(loadProfilePage.result.parse(first)).toEqual(first);
+    expect(loadProfilePage.result.parse(second)).toEqual(second);
+  });
+
+  it("requires the cache key fields with every page", () => {
+    const page = { status: "ok", ...CACHE_KEY, data: { ...PROFILE, match: card } };
+    expect(loadMatchPage.result.parse(ok(page))).toEqual(ok(page));
+    for (const missing of ["rev", "privacyEpoch"]) {
+      const partial = Object.fromEntries(Object.entries(page).filter(([key]) => key !== missing));
+      expect(loadMatchPage.result.safeParse(ok(partial)).success).toBe(false);
+    }
+  });
+
+  it("strips a link ID and the other players from a public page", () => {
+    const page = (match: typeof card, extra = {}) =>
+      ok({ status: "ok", ...CACHE_KEY, data: { ...PROFILE, match, ...extra } });
+    const leaked = { ...card, linkId: LINK_ID, participants: ["Someone#EUW"] };
+    expect(loadMatchPage.result.parse(page(leaked, { linkId: LINK_ID }))).toEqual(page(card));
+  });
+
+  it("bounds the match ID that comes from the address", () => {
+    const accepts = (matchId: string) =>
+      loadMatchPage.input.safeParse({ ...lookup, matchId }).success;
+    expect([MATCH_ID, "", "x".repeat(129)].map(accepts)).toEqual([true, false, false]);
+  });
+
+  it("dates a cooldown", () => {
+    const cooldown = ok({ status: "cooldown", retryAt: AT });
+    expect(requestPublicRefresh.result.parse(cooldown)).toEqual(cooldown);
+    expect(requestPublicRefresh.result.safeParse(ok({ status: "cooldown" })).success).toBe(false);
+    expect(requestPublicRefresh.result.safeParse(ok({ status: "queued" })).success).toBe(true);
+  });
+
+  it("starts an opt-out at a web address only, or says that Riot's sign-in is off", () => {
+    const state = `${"p".repeat(60)}.${"s".repeat(43)}`;
+    const begun = (authorizeUrl: string) => ok({ authorizeUrl, state });
+    expect(beginOptOut.input.safeParse({ locale: "de" }).success).toBe(false);
+    expect(
+      beginOptOut.result.safeParse(begun(`https://auth.riotgames.com/authorize?state=${state}`))
+        .success,
+    ).toBe(true);
+    expect(beginOptOut.result.safeParse(begun("javascript:alert(1)")).success).toBe(false);
+    const disabled = { ok: false, error: { code: "PROVIDER_DISABLED" } };
+    expect(beginOptOut.result.parse(disabled)).toEqual(disabled);
+  });
+
+  it("answers an opt-out alike for a known and an unknown account", () => {
+    const input = { code: "riot-code", state: "s".repeat(32) };
+    expect(completeOptOut.input.parse(input)).toEqual(input);
+    expect(completeOptOut.input.safeParse({ ...input, state: "short" }).success).toBe(false);
+    expect(completeOptOut.result.parse(ok({ status: "done", known: false }))).toEqual(
+      ok({ status: "done" }),
+    );
+    for (const status of ["expired", "unavailable"])
+      expect(completeOptOut.result.safeParse(ok({ status })).success).toBe(true);
+    expect(completeOptOut.result.safeParse(ok({ status: "unknown_account" })).success).toBe(false);
+  });
 });

@@ -1,18 +1,16 @@
 # Before Phase 1B
 
 What Riot accounts need first. It was found on 2026-12-24, by testing Phase 1A under load and
-comparing it with the design in [TRD.md](../TRD.md). None of it is built. Remove a point once it
-is done, and this file with the last one.
+comparing it with the design in [TRD.md](../TRD.md). Only the contract is built. Remove a point
+once it is done, and this file with the last one.
 
 ## Settle first
 
-1. **Can one Riot key serve both League of Legends and TFT?** Riot gives
-   [each project a key of its own](https://developer.riotgames.com/docs/portal), and
-   [each key holder another ID for the same player](https://www.riotgames.com/en/DevRel/player-universally-unique-identifiers-and-a-new-security-layer).
-   Two keys could give one person two IDs, and a link holds one. Ask Riot before the first
-   migration.
-2. **Does signing in with Riot end an earlier opt-out?** If not, `linkAccount` needs an error
-   code for it.
+- **Can one Riot key serve both League of Legends and TFT?** Riot gives
+  [each project a key of its own](https://developer.riotgames.com/docs/portal), and
+  [each key holder another ID for the same player](https://www.riotgames.com/en/DevRel/player-universally-unique-identifiers-and-a-new-security-layer).
+  Two keys could give one person two IDs, and a link holds one. Ask Riot before the first
+  migration.
 
 ## Database
 
@@ -26,8 +24,9 @@ is done, and this file with the last one.
   JavaScript and Postgres do not lower-case every letter alike, `İ` for one.
 - **Two accounts can have the same `search_key`**, when a player takes a name that another has
   just given up. The lookup must choose.
-- **An unlink removes only what a foreign key cascades to.** Decide what happens to the rows of
-  `match_participant`.
+- **An unlink removes only what a foreign key cascades to.** It must also detach the rows of
+  `match_participant` and delete the matches with no linked player left
+  ([TRD.md](../TRD.md#data-model)).
 
 ## gaming-api
 
@@ -41,14 +40,18 @@ is done, and this file with the last one.
 
 - **A new error code or sync status goes live in MyTuums first**, the reverse of the usual order:
   MyTuums answers `UNAVAILABLE` to one it does not know. A new optional field is safe.
-- **A match card has no `linkId`**, and `getMatchCard` asks for one.
-- **An account has one `publicPath` and one `sync`**, for two games.
-- **`StatsPublicService` has no method yet** for a match page, a refresh or an opt-out.
+- **An opt-out must reach MyTuums.** `reconcileLinks` lists it in `endedLinkIds`, from
+  `ended_link`. MyTuums only counts a link that Gaming does not have, so it must read that list to
+  delete the link and its posted cards. It asks once a day.
 
 ## stats-web
 
 - **An opt-out cannot start from a form.** The Worker answers `405` to a `POST`, and in Chrome
-  `form-action 'self'` also stops the redirect to Riot. Start from a link, or allow Riot's origin.
+  `form-action 'self'` also stops the redirect to Riot. Start from a link
+  to `/opt-out/start`.
+- **The page that confirms an opt-out has Riot's code in its address.** Give it
+  `referrer-policy: same-origin`. Under `no-referrer`, a browser sends `Origin: null` with the
+  form, which the check of the origin refuses.
 
 ## The third Worker
 
