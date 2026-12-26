@@ -7,7 +7,7 @@ import { createHandler } from "../src/handler.js";
 import { RankChart } from "../src/components/rank-chart.js";
 import { SAMPLES } from "../src/sample-data.js";
 import { PATHS, RIOT_DISCLAIMER, SITE_NAME } from "../src/site.js";
-import { PRODUCTION } from "./support.js";
+import { filledButtons, joinedWords, PRODUCTION } from "./support.js";
 
 const ORIGIN = PRODUCTION.STATS_ORIGIN;
 const handle = createHandler(PRODUCTION);
@@ -208,18 +208,8 @@ it.each(pages)(
   "$url joins no words with a separator, and has one filled button at most",
   async ({ url }) => {
     const page = await (await get(url)).text();
-    // The text and the attributes a person or a search engine reads.
-    const texts = [
-      ...page
-        .replace(/<script.*?<\/script>/g, "")
-        .matchAll(/>([^<]+)<|(?:content|aria-label)="([^"]+)"/g),
-    ].map(([, text, attribute]) => text ?? attribute);
-    expect(texts.filter((text) => /[\p{L}] ?[|·•–—] ?[\p{L}]| [|·•] /u.test(text ?? ""))).toEqual(
-      [],
-    );
-    // "Skip to content" is filled too, and only keyboard focus shows it.
-    const filled = [...page.matchAll(/<a href="([^"]+)" class="[^"]*bg-primary/g)].slice(1);
-    expect(filled.length).toBeLessThanOrEqual(1);
+    expect(joinedWords(page)).toEqual([]);
+    expect(filledButtons(page)).toBeLessThanOrEqual(1);
   },
 );
 

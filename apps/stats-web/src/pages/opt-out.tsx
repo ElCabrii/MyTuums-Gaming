@@ -1,10 +1,17 @@
+import { optOutPath } from "@mytuums-gaming/contract";
 import { Document, Section } from "../components/document.js";
 import { Layout } from "../components/layout.js";
-import { ContactLink, PrimaryLink } from "../components/ui.js";
+import { BUTTON, ContactLink, PrimaryLink, SECONDARY } from "../components/ui.js";
 import { m } from "../paraglide/messages.js";
 import { MYTUUMS_SETTINGS, PATHS, type PageContext } from "../site.js";
 
-export function OptOutPage(context: PageContext) {
+export function OptOutPage({
+  isRiotLive = false,
+  ...context
+}: PageContext & {
+  /** Whether Riot's sign-in works. Until then the page says that we hold nothing from Riot. */
+  isRiotLive?: boolean;
+}) {
   const o = { locale: context.locale };
   const { isSteamLive } = context;
   return (
@@ -40,7 +47,21 @@ export function OptOutPage(context: PageContext) {
           </p>
         </Section>
         <Section title={m.optout_riot_title(undefined, o)}>
-          <p>{m.optout_riot_text(undefined, o)}</p>
+          {isRiotLive ? (
+            <>
+              <p>{m.optout_riot_live_text(undefined, o)}</p>
+              {/* A link, because "form-action 'self'" stops a form that ends up at Riot. */}
+              <a
+                href={optOutPath("start", context.locale)}
+                rel="nofollow"
+                class={`${BUTTON} ${SECONDARY}`}
+              >
+                {m.optout_riot_start(undefined, o)}
+              </a>
+            </>
+          ) : (
+            <p>{m.optout_riot_text(undefined, o)}</p>
+          )}
         </Section>
       </Document>
     </Layout>

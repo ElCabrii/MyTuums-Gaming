@@ -11,15 +11,24 @@ export const CARD = "bg-card text-card-foreground ring-foreground/10 rounded-2xl
 const FOCUS =
   "border border-transparent bg-clip-padding outline-none transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
 export const BUTTON = `${FOCUS} inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-4xl px-3 text-sm font-medium whitespace-nowrap select-none active:translate-y-px`;
+const PRIMARY = "bg-primary text-primary-foreground hover:bg-primary/80";
+export const SECONDARY =
+  "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)]";
 export const GHOST = "hover:bg-muted hover:text-foreground dark:hover:bg-muted/50";
 /** 24 px high, where the preset has 20, because ours opens a tooltip: WCAG 2.5.8. */
 const BADGE = `${FOCUS} bg-secondary text-secondary-foreground inline-flex h-6 w-fit shrink-0 items-center justify-center rounded-4xl px-2 text-xs font-medium whitespace-nowrap`;
 
 /** The one filled button of a page. */
 export const PrimaryLink = ({ href, children }: { href: string; children: Child }) => (
-  <a href={href} class={`${BUTTON} bg-primary text-primary-foreground hover:bg-primary/80`}>
+  <a href={href} class={`${BUTTON} ${PRIMARY}`}>
     {children}
   </a>
+);
+/** The same, in a form. */
+export const SubmitButton = ({ children }: { children: Child }) => (
+  <button type="submit" class={`${BUTTON} ${PRIMARY}`}>
+    {children}
+  </button>
 );
 
 /** The padding makes it easier to tap and moves nothing: an inline box adds no height. */
@@ -44,6 +53,7 @@ const ICONS = {
   moon: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401",
   info: "M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M12 16v-4M12 8h.01",
   chevron: "m9 18 6-6-6-6",
+  back: "m15 18-6-6 6-6",
 };
 export const Icon = ({
   name,

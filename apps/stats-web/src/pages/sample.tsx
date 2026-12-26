@@ -4,7 +4,7 @@ import { Logo, LOGOS } from "../components/logo.js";
 import { MatchRow } from "../components/match-row.js";
 import { RankChart } from "../components/rank-chart.js";
 import { Badge, BUTTON, CARD, CONTAINER, GHOST, PrimaryLink } from "../components/ui.js";
-import { formatPercent, formatTier } from "../format.js";
+import { formatRecord, formatTier } from "../format.js";
 import { m } from "../paraglide/messages.js";
 import { SAMPLES } from "../sample-data.js";
 import { MYTUUMS_REGISTER, PATHS, type PageContext } from "../site.js";
@@ -75,14 +75,7 @@ export function SamplePage({
                   {m.league_points({ count: rank.leaguePoints }, o)}
                 </span>
               </h2>
-              <p class="text-sm">
-                {game === "lol"
-                  ? m.sample_win_rate(
-                      { rate: formatPercent(rank.wins / (rank.wins + rank.losses), locale) },
-                      o,
-                    )
-                  : m.sample_first_places({ count: rank.wins }, o)}
-              </p>
+              <p class="text-sm">{formatRecord(rank, game, locale)}</p>
             </div>
             <RankChart history={history} locale={locale} />
           </section>

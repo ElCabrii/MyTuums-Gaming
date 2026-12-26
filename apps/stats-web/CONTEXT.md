@@ -11,7 +11,7 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 | `src/search.ts`                        | the language links of a page, and the sitemap                     |
 | `src/pages/`, `src/components/`        | the pages; `layout.tsx` has the `<head>`, the header, the footer  |
 | `src/sample-data.ts`                   | the invented player of the sample pages                           |
-| `src/format.ts`                        | dates, numbers and ranks in both languages                        |
+| `src/format.ts`                        | dates, ranks, queues, champions and traits in both languages      |
 | `messages/en.json`, `messages/fr.json` | every text a visitor reads                                        |
 | `client/`                              | the styles, the font and one optional script (theme, Show more)   |
 | `public/`                              | files served as they are, and `_headers` and `.assetsignore`      |
@@ -23,6 +23,13 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 - **The sample player can never be a real one.** A Riot tag line has three to five
   characters and `#SAMPLE` has six. A sample is `noindex`, stays out of the sitemap and
   has no structured data. No text offers to claim a profile: profiles are opt-in.
+- **The pages of real players are built and not served yet**: `src/pages/profile.tsx`, `match.tsx`
+  and `opt-out-callback.tsx`. They draw what `StatsPublicService` answers, and
+  `tests/riot-fixtures.ts` has invented answers. [What serving them needs](../../docs/phase-1b.md#stats-web).
+- **A match page shows the profile's own side and nobody else**, not even without a name. The
+  contract carries no other player.
+- **A page never says how long ago something was**, because it can wait in a cache: write the date.
+- **"Unranked" needs a finished sync.** Before the first one, the profile says that nothing was read.
 - **Every address without a page gets the same 404**, a hidden player included. It never
   says why, and a redirect there would tell them apart.
 - **Production serves files without the Worker**, with the headers of `public/_headers`.
@@ -47,6 +54,8 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 - **Every footer says that we are not affiliated with Riot Games or Valve**, before Riot's own
   notice, which stays word for word.
 - **A rank chart has straight lines and square marks**, and a single week shows as one mark.
+  It has twelve weeks at most, which is what a phone can hold. From Master up, its lines are points,
+  100 apart, because Riot has no divisions there.
   Its tooltips open above the plot: over it, they would cover the weeks beside them.
 - **The logos of Riot Games are in one file**, `src/components/logo.tsx`. Its
   [developer policy](https://developer.riotgames.com/policies/general) allows them only where

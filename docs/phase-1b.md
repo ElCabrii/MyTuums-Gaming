@@ -2,7 +2,8 @@
 
 What Riot accounts need first. It was found on 2026-12-24, by testing Phase 1A under load and
 comparing it with the design in [TRD.md](../TRD.md). Only the contract, the
-tables and the Riot clients with their mock are built. Remove a point once it is done, and this
+tables, the Riot clients with their mock and the pages of `stats-web` are built, and nothing
+calls the clients or serves the pages. Remove a point once it is done, and this
 file with the last one.
 
 ## Settle first
@@ -51,6 +52,12 @@ file with the last one.
 
 ## stats-web
 
+- **The refresh button closes at `nextRefreshAt`**, by the `now` that the page was drawn with. A
+  cached profile must expire by then, or the button stays closed.
+- **The refresh posts to the address of the profile.** Answer with a redirect to the same address,
+  so that a reload does not send it again.
+- **The home, privacy and terms pages still say that Riot accounts cannot be linked.** Change them
+  together with `isRiotLive` of the opt-out page.
 - **An opt-out cannot start from a form.** The Worker answers `405` to a `POST`, and in Chrome
   `form-action 'self'` also stops the redirect to Riot. Start from a link
   to `/opt-out/start`.

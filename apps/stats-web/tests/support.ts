@@ -33,3 +33,17 @@ export const PREVIEW: StatsEnv = {
   PUBLIC_PROFILE_SCOPE: "opted-in",
   STEAM_LINKING_STATUS: "live",
 };
+
+/** The texts, and the attributes a person or a search engine reads, that join words with a sign. */
+export const joinedWords = (page: string) =>
+  [
+    ...page
+      .replace(/<script.*?<\/script>/g, "")
+      .matchAll(/>([^<]+)<|(?:content|aria-label)="([^"]+)"/g),
+  ]
+    .map(([, text, attribute]) => text ?? attribute ?? "")
+    .filter((text) => /[\p{L}] ?[|·•–—] ?[\p{L}]| [|·•] /u.test(text));
+
+/** "Skip to content" is filled too, and only keyboard focus shows it. */
+export const filledButtons = (page: string) =>
+  [...page.matchAll(/<(?:a|button) [^>]*class="[^"]*bg-primary/g)].length - 1;

@@ -1,7 +1,6 @@
-import type { Locale } from "@mytuums-gaming/contract";
+import type { Locale, RankPointDto } from "@mytuums-gaming/contract";
 import { DIVISIONS, formatDate, formatTier, TIERS } from "../format.js";
 import { m } from "../paraglide/messages.js";
-import type { RankPoint } from "../sample-data.js";
 
 /** The same for every player, so that nothing moves from one game to the other. */
 const HEIGHT = 200;
@@ -12,12 +11,53 @@ const TIP_GAP = 4;
 /** How far the first tooltip reaches over the names of the divisions, which are 88 px wide. */
 const TIP_LEFT = 64;
 
-/** Divisions counted from the lowest tier shown: where a point sits, never a score we display. */
-const rungOf = (point: RankPoint) =>
-  TIERS.indexOf(point.tier) * DIVISIONS.length + DIVISIONS.indexOf(point.division);
+/** What the name of a division needs. Where the ranks span more, only some rungs have theirs. */
+const LABEL_HEIGHT = 16;
+const DAY_MS = 86_400_000;
+/** What fits a phone. The history can have a point for each day of 13 months. */
+const MAX_WEEKS = 12;
+
+type RankPoint = Omit<RankPointDto, "queue">;
+
+/** Weeks start on Monday, and 1970 on a Thursday. */
+const weekOf = ({ capturedAt }: RankPoint) => Math.floor((Date.parse(capturedAt) / DAY_MS + 3) / 7);
+
+/** The last rank of each week in one queue, for the last weeks. `points` is oldest first. */
+export function weeklyHistory(points: RankPointDto[], queue: string): RankPoint[] {
+  const weeks = new Map(
+    points
+      .filter((point) => point.queue === queue && rungOf(point) !== null)
+      .map((point) => [weekOf(point), point]),
+  );
+  const last = Math.max(...weeks.keys());
+  return [...weeks].filter(([week]) => week > last - MAX_WEEKS).map(([, point]) => point);
+}
+
+/** Master, Grandmaster and Challenger share one ladder of points, with a rung for each 100. */
+const APEX = TIERS.indexOf("MASTER") * DIVISIONS.length;
 
 /**
- * The rank week by week, one line per division. Widths are percentages and heights pixels, so
+ * Divisions counted from Iron IV: where a point sits, never a score we display. Null for a rank
+ * that Riot has added since.
+ */
+function rungOf({ tier, division, leaguePoints }: RankPoint): number | null {
+  const tierIndex = TIERS.findIndex((name) => name === tier);
+  if (tierIndex === -1) return null;
+  if (tierIndex >= TIERS.indexOf("MASTER")) return APEX + Math.floor(leaguePoints / 100);
+  const divisionIndex = DIVISIONS.findIndex((name) => name === division);
+  return divisionIndex === -1 ? null : tierIndex * DIVISIONS.length + divisionIndex;
+}
+
+/** What the axis says next to a rung. */
+function rungLabel(rung: number, locale: Locale): string {
+  if (rung > APEX) return m.league_points({ count: (rung - APEX) * 100 }, { locale });
+  const tier = TIERS[Math.floor(rung / DIVISIONS.length)] ?? "MASTER";
+  return formatTier(tier, DIVISIONS[rung % DIVISIONS.length] ?? null, locale);
+}
+
+/**
+ * The rank week by week, one line per division. A week without a rank leaves its
+ * place empty. Widths are percentages and heights pixels, so
  * its text keeps its size on a phone. A single week shows as a single mark.
  */
 export function RankChart({
@@ -34,19 +74,32 @@ export function RankChart({
   isImage?: boolean;
 }) {
   const o = { locale };
-  const rungs = history.map(rungOf);
+  const known = history.flatMap((point) => {
+    const rung = rungOf(point);
+    return rung === null ? [] : [{ ...point, rung, week: weekOf(point) }];
+  });
+  const rungs = known.map(({ rung }) => rung);
+  const weeks = known.map(({ week }) => week);
+  if (!known.length) return null;
   const top = Math.max(...rungs);
   const shown = Array.from({ length: top - Math.min(...rungs) + 1 }, (_, index) => top - index);
   const rungHeight = HEIGHT / shown.length;
+  const labelEvery = Math.ceil(LABEL_HEIGHT / rungHeight);
 
   /** From one week to the next, in percent, and never the whole chart for a lone week. */
-  const step = 94 / Math.max(5, history.length - 1);
-  const points = history.map((point, index) => ({
-    x: 3 + (index / Math.max(1, history.length - 1)) * 94,
-    y: Math.round((top + 1 - rungOf(point) - point.leaguePoints / 100) * rungHeight),
-    date: formatDate(point.capturedAt, locale),
-    rank: `${formatTier(point.tier, point.division, locale)}, ${m.league_points({ count: point.leaguePoints }, o)}`,
-  }));
+  const firstWeek = Math.min(...weeks);
+  const span = Math.max(...weeks) - firstWeek;
+  const step = 94 / Math.max(5, span);
+  const points = known.map((point) => {
+    // The rungs of Master and above are its points already.
+    const above = (point.rung >= APEX ? point.leaguePoints % 100 : point.leaguePoints) / 100;
+    return {
+      x: 3 + ((point.week - firstWeek) / Math.max(1, span)) * 94,
+      y: Math.round((top + 1 - point.rung - above) * rungHeight),
+      date: formatDate(point.capturedAt, locale),
+      rank: `${formatTier(point.tier, point.division, locale)}, ${m.league_points({ count: point.leaguePoints }, o)}`,
+    };
+  });
   const first = points[0];
   const last = points.at(-1);
   if (!first || !last) return null;
@@ -55,19 +108,18 @@ export function RankChart({
     <figure>
       <div class="flex">
         <svg width="88" height={HEIGHT} class="shrink-0" aria-hidden="true">
-          {shown.map((rung, index) => (
-            <text
-              x="0"
-              y={(index + 0.5) * rungHeight + 4}
-              class="fill-muted-foreground text-xs tabular-nums"
-            >
-              {formatTier(
-                TIERS[Math.floor(rung / DIVISIONS.length)] ?? "PLATINUM",
-                DIVISIONS[rung % DIVISIONS.length] ?? "IV",
-                locale,
-              )}
-            </text>
-          ))}
+          {shown.map(
+            (rung, index) =>
+              index % labelEvery === 0 && (
+                <text
+                  x="0"
+                  y={(index + 0.5) * rungHeight + 4}
+                  class="fill-muted-foreground text-xs tabular-nums"
+                >
+                  {rungLabel(rung, locale)}
+                </text>
+              ),
+          )}
         </svg>
         <svg
           height={HEIGHT}
@@ -82,14 +134,17 @@ export function RankChart({
               : m.chart_label(undefined, o)
           }
         >
-          {[...shown, null].map((_, index) => (
-            <line
-              x2="100%"
-              y1={index * rungHeight}
-              y2={index * rungHeight}
-              class="stroke-foreground/10"
-            />
-          ))}
+          {[...shown, null].map(
+            (_, index) =>
+              index % labelEvery === 0 && (
+                <line
+                  x2="100%"
+                  y1={index * rungHeight}
+                  y2={index * rungHeight}
+                  class="stroke-foreground/10"
+                />
+              ),
+          )}
           {points.slice(1).map((point, index) => {
             const previous = points[index] ?? point;
             return (
