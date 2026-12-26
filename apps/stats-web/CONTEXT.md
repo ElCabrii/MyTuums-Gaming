@@ -81,6 +81,7 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
   come from Wikimedia Commons (`League of Legends 2019 vector.svg`,
   `Teamfight Tactics logo.svg`), and so does Steam's (`Steam logo.svg`).
 - **`public/og.png` is `public/og.svg`** drawn by a browser with the site's own font.
+- **`public/mytuums-60.png` is `public/icon.svg`** at 60 by 60, the logo that Riot shows on its sign-in.
 - **`/live` names the version that answers**, by its tag or else its ID, so that a deploy
   can wait for its own.
 

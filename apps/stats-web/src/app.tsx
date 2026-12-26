@@ -115,7 +115,14 @@ export function createApp(site: Site) {
     return new Response(response.body, { status: response.status, headers });
   };
   app.get("/assets/*", asset("public, max-age=31536000, immutable"));
-  for (const file of ["/favicon.ico", "/icon.svg", "/apple-touch-icon.png", "/og.svg", "/og.png"])
+  for (const file of [
+    "/favicon.ico",
+    "/icon.svg",
+    "/apple-touch-icon.png",
+    "/og.svg",
+    "/og.png",
+    "/mytuums-60.png",
+  ])
     app.get(file, asset("public, max-age=86400"));
 
   // Crawlers must be able to open a "noindex" page to obey it, so production blocks nothing.

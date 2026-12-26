@@ -337,6 +337,29 @@ it("caches hashed assets for good and serves the social image", async () => {
   expect((await get("/manifest.json")).status).toBe(404);
 });
 
+it("hosts the logo for Riot's sign-in as a PNG of 60 by 60", async () => {
+  // Cloudflare's asset binding names the type of a file; the one in support.ts does not.
+  const ASSETS: typeof PRODUCTION.ASSETS = {
+    async fetch(input) {
+      const file = await PRODUCTION.ASSETS.fetch(input);
+      return new Response(file.body, {
+        status: file.status,
+        headers: { "content-type": "image/png" },
+      });
+    },
+  };
+  const site = createHandler({ ...PRODUCTION, ASSETS });
+  const response = await site(new Request(`${ORIGIN}/mytuums-60.png`));
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("image/png");
+  expect(response.headers.get("cache-control")).toBe("public, max-age=86400");
+  expect(response.headers.get("set-cookie")).toBeNull();
+  const png = new DataView(await response.arrayBuffer());
+  // The eight bytes that open every PNG, then its width and height.
+  expect([png.getUint32(0), png.getUint32(4)]).toEqual([0x89504e47, 0x0d0a1a0a]);
+  expect([png.getUint32(16), png.getUint32(20)]).toEqual([60, 60]);
+});
+
 it("gives every file the same headers when Cloudflare serves it without the Worker", async () => {
   const dist = join(import.meta.dirname, "../dist");
   const read = async (name: string) =>
