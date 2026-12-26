@@ -1,8 +1,8 @@
 /**
- * Stands in for Steam, Twitch and IGDB on this machine, so no test or local run
+ * Stands in for Steam, Riot, Twitch and IGDB on this machine, so no test or local run
  * reaches a live provider. `pnpm --filter @mytuums-gaming/providers mock` starts it.
  */
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { STEAM_OPENID_ENDPOINT } from "./steam-openid.js";
 
@@ -28,6 +28,55 @@ export const MOCK_STEAM_APPS = {
   matched: "570",
   alsoMatched: "730",
   ambiguous: "1000001",
+} as const;
+
+const mockPuuid = (name: string) => `mock-${name}-`.padEnd(78, "0");
+
+/**
+ * The scenario is chosen by PUUID. Any other one is unknown to the mock. All of them can sign in;
+ * the last six then fail every call that uses the API key.
+ */
+export const MOCK_RIOT_ACCOUNTS = {
+  lolOnly: mockPuuid("lol-only"),
+  /** Plays in Oceania, whose matches and accounts are on different hosts. */
+  tftOnly: mockPuuid("tft-only"),
+  both: mockPuuid("both"),
+  /** Shares a match of each game with `both`. */
+  friend: mockPuuid("friend"),
+  neither: mockPuuid("neither"),
+  unranked: mockPuuid("unranked"),
+  /** Master in League of Legends and Challenger in TFT. */
+  master: mockPuuid("master"),
+  /** Took another Riot ID after signing in: `accounts/me` still gives the old one. */
+  renamed: mockPuuid("renamed"),
+  rateLimitedApplication: mockPuuid("limited-application"),
+  rateLimitedMethod: mockPuuid("limited-method"),
+  rateLimitedService: mockPuuid("limited-service"),
+  forbidden: mockPuuid("forbidden"),
+  serverError: mockPuuid("server-error"),
+  oversized: mockPuuid("oversized"),
+} as const;
+
+/** Every other match is missing. */
+export const MOCK_RIOT_MATCHES = {
+  /** `both` and `friend`, on opposite teams. */
+  lolShared: "EUW1_7000000001",
+  lolRemake: "EUW1_7000000002",
+  lolCustom: "EUW1_7000000003",
+  lolTournament: "EUW1_7000000004",
+  /** `both` and `friend`, as a pair in Double Up. */
+  tftShared: "EUW1_8000000001",
+  tftCustom: "EUW1_8000000002",
+  tftOceania: "OC1_8000000003",
+} as const;
+
+/** These fail, whoever signs in. `buildMockRiotCallback` makes the codes that work. */
+export const MOCK_RIOT_CODES = {
+  expired: "mock-expired-code",
+  serverError: "mock-server-error-code",
+  redirect: "mock-redirect-code",
+  /** Gives a token that `accounts/me` refuses. */
+  refusedToken: "mock-refused-token-code",
 } as const;
 
 const EXTERNAL_GAMES = [
@@ -175,6 +224,390 @@ function externalGames(request: IncomingMessage, body: string): MockReply {
   return text(200, JSON.stringify(EXTERNAL_GAMES.filter((row) => uids.includes(row.uid))));
 }
 
+const riotAccounts: ReadonlySet<string> = new Set(Object.values(MOCK_RIOT_ACCOUNTS));
+/** Codes and assertions already used: Riot takes each of them once. */
+const spent = new Set<string>();
+const toBase64Url = (value: string) => Buffer.from(value).toString("base64url");
+const fromBase64Url = (value: string) => Buffer.from(value, "base64url").toString();
+
+/** What Riot adds to the return address after a sign-in that began at `authorizeUrl`. */
+export function buildMockRiotCallback({
+  authorizeUrl,
+  puuid = MOCK_RIOT_ACCOUNTS.both,
+}: {
+  authorizeUrl: string;
+  puuid?: string;
+}): URLSearchParams {
+  const query = new URL(authorizeUrl).searchParams;
+  const code = new URLSearchParams({ puuid, id: crypto.randomUUID() });
+  for (const name of ["client_id", "redirect_uri", "code_challenge", "nonce"]) {
+    code.set(name, query.get(name) ?? "");
+  }
+  return new URLSearchParams({
+    code: toBase64Url(code.toString()),
+    state: query.get("state") ?? "",
+  });
+}
+
+function riotAuthorize(url: URL): MockReply {
+  const query = url.searchParams;
+  const redirectUri = query.get("redirect_uri") ?? "";
+  if (
+    query.get("response_type") !== "code" ||
+    query.get("scope") !== "openid" ||
+    !URL.canParse(redirectUri)
+  ) {
+    return refuse(400, "invalid_request");
+  }
+  const target = new URL(redirectUri);
+  for (const [name, value] of buildMockRiotCallback({ authorizeUrl: url.href })) {
+    target.searchParams.set(name, value);
+  }
+  return { status: 302, body: "", headers: { Location: target.href } };
+}
+
+/** The client that this request proves to be, or null. The signature itself is not checked. */
+function riotClient(request: IncomingMessage, form: URLSearchParams): string | null {
+  const basic = /^Basic (.+)$/.exec(request.headers.authorization ?? "")?.[1];
+  if (basic !== undefined) {
+    const [id, secret] = Buffer.from(basic, "base64").toString().split(":");
+    return secret ? id : null;
+  }
+  const assertion = form.get("client_assertion") ?? "";
+  const [, payload, signature] = assertion.split(".");
+  if (
+    form.get("client_assertion_type") !==
+      "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" ||
+    !signature ||
+    spent.has(assertion)
+  ) {
+    return null;
+  }
+  spent.add(assertion);
+  // SAFETY: only `signClientAssertion` writes these; a wrong claim fails the check below.
+  const claims = JSON.parse(fromBase64Url(payload)) as Record<
+    "iss" | "sub" | "aud" | "jti",
+    string
+  > & { exp: number };
+  const lifetime = claims.exp - Date.now() / 1000;
+  const isGood =
+    claims.aud === "https://auth.riotgames.com" &&
+    claims.iss === claims.sub &&
+    claims.jti !== "" &&
+    lifetime > 0 &&
+    lifetime <= 300;
+  return isGood ? claims.iss : null;
+}
+
+function riotToken(request: IncomingMessage, form: URLSearchParams): MockReply {
+  const clientId = riotClient(request, form);
+  if (clientId === null) return refuse(401, "invalid_client");
+  if (form.get("grant_type") !== "authorization_code") return refuse(400, "unsupported_grant_type");
+  const code = form.get("code") ?? "";
+  if (code === MOCK_RIOT_CODES.serverError) return text(500, "mock failure");
+  if (code === MOCK_RIOT_CODES.redirect) {
+    return { status: 302, body: "", headers: { Location: "/token" } };
+  }
+  const issued = new URLSearchParams(fromBase64Url(code));
+  const challenge = issued.get("code_challenge");
+  const verifier = form.get("code_verifier") ?? "";
+  if (code !== MOCK_RIOT_CODES.refusedToken) {
+    if (
+      spent.has(code) ||
+      !riotAccounts.has(issued.get("puuid") ?? "") ||
+      issued.get("client_id") !== clientId ||
+      issued.get("redirect_uri") !== form.get("redirect_uri") ||
+      (challenge && createHash("sha256").update(verifier).digest("base64url") !== challenge)
+    ) {
+      return refuse(400, "invalid_grant");
+    }
+    spent.add(code);
+  }
+  const claims = {
+    iss: "https://auth.riotgames.com",
+    aud: clientId,
+    sub: "mock-subject",
+    nonce: issued.get("nonce") ?? "",
+  };
+  return text(
+    200,
+    JSON.stringify({
+      scope: "openid",
+      expires_in: 600,
+      token_type: "Bearer",
+      // Riot documents one even for `scope=openid`.
+      refresh_token: "mock-riot-refresh-token",
+      id_token: `${toBase64Url('{"alg":"RS256"}')}.${toBase64Url(JSON.stringify(claims))}.mock`,
+      sub_sid: "mock-session",
+      access_token: `mock-riot-access-token.${issued.get("puuid") ?? ""}`,
+    }),
+  );
+}
+
+type Json = string | number | boolean | Json[] | { [key: string]: Json };
+/** As Riot writes JSON: without zeros, empty texts and empty lists. */
+const riotJson = (value: Json) =>
+  JSON.stringify(value, (key, field: Json) =>
+    key !== "" && (field === 0 || field === "" || (Array.isArray(field) && field.length === 0))
+      ? undefined
+      : field,
+  );
+
+const riotName = (puuid: string) =>
+  `Mock\0 ${puuid.slice("mock-".length).replace(/-0*$/, "").slice(0, 11)}`;
+
+function riotAccount(puuid: string, gameName = riotName(puuid)): MockReply {
+  return text(200, riotJson({ puuid, gameName, tagLine: "MOCK" }));
+}
+
+function riotAccountMe(request: IncomingMessage): MockReply {
+  const puuid = /^Bearer mock-riot-access-token\.(.+)$/.exec(
+    request.headers.authorization ?? "",
+  )?.[1];
+  return puuid === undefined ? refuse(403, "Forbidden") : riotAccount(puuid);
+}
+
+/** The limits of a Personal key. */
+const RIOT_LIMITS = {
+  "X-App-Rate-Limit": "20:1,100:120",
+  "X-App-Rate-Limit-Count": "1:1,7:120",
+  "X-Method-Rate-Limit": "2000:10",
+  "X-Method-Rate-Limit-Count": "1:10",
+};
+const riotLimited = (headers: Record<string, string>): MockReply => ({
+  ...refuse(429, "Rate limit exceeded"),
+  headers,
+});
+
+function riotFailure(puuid: string): MockReply | null {
+  switch (puuid) {
+    case MOCK_RIOT_ACCOUNTS.rateLimitedApplication:
+      return riotLimited({
+        "Retry-After": "97",
+        "X-Rate-Limit-Type": "application",
+        "X-App-Rate-Limit-Count": "1:1,101:120",
+      });
+    case MOCK_RIOT_ACCOUNTS.rateLimitedMethod:
+      return riotLimited({
+        "Retry-After": "8",
+        "X-Rate-Limit-Type": "method",
+        "X-Method-Rate-Limit-Count": "2001:10",
+      });
+    // The service behind the API refuses, and Riot's edge does not say so.
+    case MOCK_RIOT_ACCOUNTS.rateLimitedService:
+      return riotLimited({});
+    case MOCK_RIOT_ACCOUNTS.forbidden:
+      return refuse(403, "Forbidden");
+    case MOCK_RIOT_ACCOUNTS.serverError:
+      return text(503, "mock failure");
+    case MOCK_RIOT_ACCOUNTS.oversized:
+      return text(200, " ".repeat(3 * 1024 * 1024));
+    default:
+      return null;
+  }
+}
+
+const PLAYERS = {
+  lol: ["lolOnly", "both", "friend", "unranked", "master", "renamed"],
+  tft: ["tftOnly", "both", "friend", "unranked", "master"],
+} as const;
+const plays = (game: "lol" | "tft", puuid: string) =>
+  PLAYERS[game].some((name) => MOCK_RIOT_ACCOUNTS[name] === puuid);
+
+function riotLeague(game: "lol" | "tft", puuid: string): MockReply {
+  if (!plays(game, puuid) || puuid === MOCK_RIOT_ACCOUNTS.unranked) return text(200, "[]");
+  const isMaster = puuid === MOCK_RIOT_ACCOUNTS.master;
+  if (game === "tft") {
+    return text(
+      200,
+      riotJson([
+        {
+          queueType: "RANKED_TFT",
+          tier: isMaster ? "CHALLENGER" : "PLATINUM",
+          rank: isMaster ? "I" : "III",
+          leaguePoints: isMaster ? 1204 : 41,
+          wins: 12,
+          losses: 80,
+        },
+        // Hyper Roll has points of its own, and no tier.
+        { queueType: "RANKED_TFT_TURBO", ratedTier: "BLUE", ratedRating: 3100, wins: 4, losses: 9 },
+      ]),
+    );
+  }
+  return text(
+    200,
+    riotJson([
+      {
+        queueType: "RANKED_SOLO_5x5",
+        tier: isMaster ? "MASTER" : "GOLD",
+        rank: isMaster ? "I" : "II",
+        leaguePoints: isMaster ? 312 : 0,
+        wins: 51,
+        losses: 47,
+      },
+      { queueType: "CHERRY", leaguePoints: 0, wins: 3, losses: 5 },
+    ]),
+  );
+}
+
+const RIOT_VERSION = "16.24.735.1420";
+/** Each match with who played it, newest first. `at` is when it was created. */
+const RIOT_MATCHES = {
+  lol: [
+    { id: MOCK_RIOT_MATCHES.lolShared, at: Date.UTC(2026, 11, 20, 20), linked: ["both", "friend"] },
+    {
+      id: MOCK_RIOT_MATCHES.lolRemake,
+      at: Date.UTC(2026, 11, 19, 20),
+      linked: ["both", "lolOnly"],
+    },
+    {
+      id: MOCK_RIOT_MATCHES.lolCustom,
+      at: Date.UTC(2026, 11, 18, 20),
+      linked: ["both", "lolOnly"],
+    },
+    { id: MOCK_RIOT_MATCHES.lolTournament, at: Date.UTC(2026, 11, 17, 20), linked: ["both"] },
+  ],
+  tft: [
+    { id: MOCK_RIOT_MATCHES.tftShared, at: Date.UTC(2026, 11, 20, 21), linked: ["both", "friend"] },
+    { id: MOCK_RIOT_MATCHES.tftCustom, at: Date.UTC(2026, 11, 19, 21), linked: ["both"] },
+    { id: MOCK_RIOT_MATCHES.tftOceania, at: Date.UTC(2026, 11, 18, 21), linked: ["tftOnly"] },
+  ],
+} as const;
+
+function riotMatchIds(game: "lol" | "tft", puuid: string, query: URLSearchParams): MockReply {
+  const since = Number(query.get("startTime") ?? 0) * 1000;
+  const start = Number(query.get("start") ?? 0);
+  const count = Number(query.get("count") ?? 20);
+  if (count > 100) return refuse(400, "At most 100 matches.");
+  const ids = RIOT_MATCHES[game]
+    .filter(
+      ({ at, linked }) => at >= since && linked.some((it) => MOCK_RIOT_ACCOUNTS[it] === puuid),
+    )
+    .map(({ id }) => id);
+  return text(200, JSON.stringify(ids.slice(start, start + count)));
+}
+
+/** The linked players first, then strangers, who must never be stored. */
+function riotPlayers(linked: readonly (keyof typeof MOCK_RIOT_ACCOUNTS)[], size: number) {
+  return Array.from({ length: size }, (_, index) => {
+    const known = linked[index];
+    const puuid = known === undefined ? mockPuuid(`stranger-${index}`) : MOCK_RIOT_ACCOUNTS[known];
+    return { puuid, riotIdGameName: riotName(puuid), riotIdTagline: "MOCK" };
+  });
+}
+
+function riotLolMatch(matchId: string): MockReply {
+  const match = RIOT_MATCHES.lol.find(({ id }) => id === matchId);
+  if (match === undefined) return refuse(404, "Data not found");
+  const isRemake = matchId === MOCK_RIOT_MATCHES.lolRemake;
+  const isCustom = matchId === MOCK_RIOT_MATCHES.lolCustom;
+  const participants = riotPlayers(match.linked, 10).map((player, index) => ({
+    ...player,
+    championId: 266,
+    championName: "Aatrox",
+    teamId: index % 2 === 0 ? 100 : 200,
+    // The first player has a full line, and everyone else only zeros, which Riot leaves out.
+    kills: index === 0 ? 7 : 0,
+    deaths: index === 0 ? 2 : 0,
+    assists: index === 0 ? 9 : 0,
+    totalMinionsKilled: index === 0 ? 180 : 0,
+    neutralMinionsKilled: index === 0 ? 12 : 0,
+    win: index % 2 === 0,
+    gameEndedInEarlySurrender: isRemake,
+  }));
+  const info = {
+    gameCreation: match.at,
+    gameStartTimestamp: match.at + 90_000,
+    gameEndTimestamp: match.at + 90_000 + (isRemake ? 195_000 : 1_894_000),
+    gameDuration: isRemake ? 195 : 1894,
+    gameMode: "CLASSIC",
+    gameType: isCustom ? "CUSTOM_GAME" : "MATCHED_GAME",
+    gameVersion: RIOT_VERSION,
+    mapId: 11,
+    platformId: "EUW1",
+    queueId: isCustom ? 0 : 420,
+    tournamentCode: matchId === MOCK_RIOT_MATCHES.lolTournament ? "EUW1-MOCK-CODE" : "",
+    participants,
+  };
+  const metadata = { dataVersion: "2", matchId, participants: participants.map((it) => it.puuid) };
+  return text(200, riotJson({ metadata, info }));
+}
+
+function riotTftMatch(matchId: string): MockReply {
+  const match = RIOT_MATCHES.tft.find(({ id }) => id === matchId);
+  if (match === undefined) return refuse(404, "Data not found");
+  const isDoubleUp = matchId === MOCK_RIOT_MATCHES.tftShared;
+  const participants = riotPlayers(match.linked, 8).map((player, index) => ({
+    ...player,
+    placement: index + 1,
+    level: 9,
+    partner_group_id: isDoubleUp ? Math.floor(index / 2) + 1 : 0,
+    traits: [
+      { name: "DA_Mosher19", num_units: 4, style: 2, tier_current: 2, tier_total: 4 },
+      { name: "DA_Jazz19", num_units: 1, style: 0, tier_current: 0, tier_total: 3 },
+    ],
+    units: [{ character_id: "DA_Gnar19", tier: 2 }],
+    win: index === 0,
+  }));
+  const queueId = matchId === MOCK_RIOT_MATCHES.tftCustom ? 0 : isDoubleUp ? 1160 : 1100;
+  const info = {
+    gameCreation: match.at,
+    game_datetime: match.at + 2_160_000,
+    game_length: 2103.5,
+    game_version: `Linux Version ${RIOT_VERSION} (Dec 09 2026/12:00:00) [PUBLIC] <Releases/16.24>`,
+    queue_id: queueId,
+    queueId,
+    tft_set_core_name: "TFTSet19",
+    tft_set_number: 19,
+    participants,
+  };
+  const metadata = {
+    data_version: "6",
+    match_id: matchId,
+    participants: participants.map((it) => it.puuid),
+  };
+  return text(200, riotJson({ metadata, info }));
+}
+
+function riotRegion(game: "lol" | "tft", puuid: string): MockReply {
+  if (!plays(game, puuid)) return refuse(404, "Data not found");
+  const region = puuid === MOCK_RIOT_ACCOUNTS.tftOnly ? "oc1" : "euw1";
+  return text(200, riotJson({ puuid, game, region }));
+}
+
+/** Every call that needs the API key. Null when the path is none of them. */
+function riotApi(request: IncomingMessage, url: URL): MockReply | null {
+  const id = /\/(?:by-puuid|matches)\/([\w-]{10,})(?:\/ids)?$/.exec(url.pathname)?.[1];
+  if (id === undefined || request.method !== "GET") return null;
+  if (!request.headers["x-riot-token"]) return refuse(401, "Unauthorized");
+  const failure = riotFailure(id);
+  if (failure !== null) return failure;
+
+  switch (url.pathname.replace(id, "*")) {
+    case "/riot/account/v1/accounts/by-puuid/*":
+      if (!riotAccounts.has(id)) return refuse(404, "Data not found");
+      return riotAccount(id, id === MOCK_RIOT_ACCOUNTS.renamed ? "Mock new name" : undefined);
+    case "/riot/account/v1/region/by-game/lol/by-puuid/*":
+      return riotRegion("lol", id);
+    case "/riot/account/v1/region/by-game/tft/by-puuid/*":
+      return riotRegion("tft", id);
+    case "/lol/league/v4/entries/by-puuid/*":
+      return riotLeague("lol", id);
+    case "/tft/league/v1/by-puuid/*":
+      return riotLeague("tft", id);
+    case "/lol/match/v5/matches/by-puuid/*/ids":
+      return riotMatchIds("lol", id, url.searchParams);
+    case "/tft/match/v1/matches/by-puuid/*/ids":
+      return riotMatchIds("tft", id, url.searchParams);
+    case "/lol/match/v5/matches/*":
+      return riotLolMatch(id);
+    case "/tft/match/v1/matches/*":
+      return riotTftMatch(id);
+    default:
+      return null;
+  }
+}
+
 async function route(request: IncomingMessage): Promise<MockReply> {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   request.setEncoding("utf8");
@@ -184,7 +617,16 @@ async function route(request: IncomingMessage): Promise<MockReply> {
   const isSteamApi = /^\/(?:ISteamUser|IPlayerService)\//.test(url.pathname);
   if (isSteamApi && !url.searchParams.get("key")) return refuse(401, "A key is required.");
 
+  const riot = riotApi(request, url);
+  if (riot !== null) return { ...riot, headers: { ...RIOT_LIMITS, ...riot.headers } };
+
   switch (`${request.method} ${url.pathname}`) {
+    case "GET /authorize":
+      return riotAuthorize(url);
+    case "POST /token":
+      return riotToken(request, new URLSearchParams(body));
+    case "GET /riot/account/v1/accounts/me":
+      return riotAccountMe(request);
     case "POST /openid/login":
       return checkAuthentication(new URLSearchParams(body));
     // Only a client that follows redirects gets here, and it would believe this answer.
@@ -221,10 +663,12 @@ async function route(request: IncomingMessage): Promise<MockReply> {
 }
 
 export interface MockProviderServer {
-  /** `http://127.0.0.1:<port>`: the `baseUrl` and `apiBaseUrl` of the clients. */
+  /** `http://127.0.0.1:<port>`: the `baseUrl`, `apiBaseUrl` and `accountOriginOverride`. */
   origin: string;
   openIdEndpoint: string;
   tokenUrl: string;
+  riotAuthorizeUrl: string;
+  riotTokenUrl: string;
   close(): Promise<void>;
 }
 
@@ -249,6 +693,8 @@ export async function startMockProviderServer({
     origin,
     openIdEndpoint: `${origin}/openid/login`,
     tokenUrl: `${origin}/oauth2/token`,
+    riotAuthorizeUrl: `${origin}/authorize`,
+    riotTokenUrl: `${origin}/token`,
     close: () =>
       new Promise((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));

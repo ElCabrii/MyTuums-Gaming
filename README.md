@@ -32,7 +32,7 @@ Then, with one terminal for each of the last three:
 
 ```bash
 pnpm dev:db:reset                                   # deletes the development data
-pnpm --filter @mytuums-gaming/providers mock        # Steam and IGDB, on 3019
+pnpm --filter @mytuums-gaming/providers mock        # Steam, Riot and IGDB, on 3019
 pnpm --filter @mytuums-gaming/gaming-api exec wrangler dev
 pnpm --filter @mytuums-gaming/stats-web dev         # http://localhost:3011
 ```

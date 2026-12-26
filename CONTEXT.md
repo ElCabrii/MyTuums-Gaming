@@ -11,14 +11,15 @@ workspace you change: it has the invariants.
 | `apps/gaming-api` ([context](apps/gaming-api/CONTEXT.md))               | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, proof verification       |
 | `apps/stats-web` ([context](apps/stats-web/CONTEXT.md))                 | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                             |
 | `packages/db` ([context](packages/db/CONTEXT.md))                       | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI |
-| `packages/providers` ([context](packages/providers/CONTEXT.md))         | `@mytuums-gaming/providers`     | Steam and IGDB clients, the loopback mock                               |
+| `packages/providers` ([context](packages/providers/CONTEXT.md))         | `@mytuums-gaming/providers`     | Steam, Riot and IGDB clients, the loopback mock                         |
 | `packages/contract` ([context](packages/contract/CONTEXT.md))           | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec     |
 | `packages/observability` ([context](packages/observability/CONTEXT.md)) | `@mytuums-gaming/observability` | what may be logged                                                      |
 | `packages/tsconfig`                                                     | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                          |
 | `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of both built Workers together                                 |
 
-Phase 1A is implemented and not deployed. Phase 1B adds `apps/gaming-ingest` and the
-Riot client ([what it needs first](docs/phase-1b.md)). Only the owner deploys
+Phase 1A is implemented and not deployed. Phase 1B adds `apps/gaming-ingest`; its
+Riot clients exist and nothing calls them yet
+([what it needs first](docs/phase-1b.md)). Only the owner deploys
 ([how](docs/operations.md#deploy)). CI runs the same checks as `pnpm verify` and deploys
 nothing ([context](.github/CONTEXT.md)).
 

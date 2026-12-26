@@ -5,6 +5,7 @@ import {
   assertLoopbackOrigin,
   fetchCappedJson,
   fetchCappedText,
+  parseRiotRateLimitHeaders,
   ProviderError,
   stripNul,
   type FetchImpl,
@@ -67,6 +68,74 @@ describe("a failed provider call", () => {
     const everything = inspect(error, { depth: null, showHidden: true });
     expect(everything).not.toContain(API_KEY);
     expect(everything).not.toContain(STEAM_ID);
+  });
+});
+
+describe("Riot's rate limits", () => {
+  const limits = {
+    "X-App-Rate-Limit": "20:1,100:120",
+    "X-App-Rate-Limit-Count": "1:1, 101:120",
+    "X-Method-Rate-Limit": "2000:10",
+    "X-Method-Rate-Limit-Count": "3:10",
+  };
+  const parsed = {
+    appRateLimit: [
+      { count: 20, windowSeconds: 1 },
+      { count: 100, windowSeconds: 120 },
+    ],
+    appRateLimitCount: [
+      { count: 1, windowSeconds: 1 },
+      { count: 101, windowSeconds: 120 },
+    ],
+    methodRateLimit: [{ count: 2000, windowSeconds: 10 }],
+    methodRateLimitCount: [{ count: 3, windowSeconds: 10 }],
+  };
+  const failWith = (provider: "riot" | "steam", body: string, init?: ResponseInit) =>
+    fetchCappedJson({
+      ...request(answers(body, init)),
+      provider,
+      schema: z.object({ a: z.number() }),
+    }).catch((cause: unknown) => cause);
+
+  it("reads the four headers, and leaves out one that is absent or malformed", () => {
+    expect(parseRiotRateLimitHeaders(new Headers(limits))).toEqual(parsed);
+    for (const bad of ["", "20", "20:", "20:1,", "20:1;100:120", "-1:1", "a:b"]) {
+      const headers = new Headers({ "X-App-Rate-Limit": bad });
+      expect(parseRiotRateLimitHeaders(headers).appRateLimit).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["application", "application"],
+    ["method", "method"],
+    ["service", "service"],
+    // The service behind the API refused: only this method must wait.
+    [null, "service"],
+  ])("a 429 with the type %s is about the %s", async (type, rateLimitType) => {
+    const headers = new Headers({ ...limits, "Retry-After": "7" });
+    if (type !== null) headers.set("X-Rate-Limit-Type", type);
+    expect(await failWith("riot", "", { status: 429, headers })).toMatchObject({
+      code: "RATE_LIMITED",
+      retryAfterSeconds: 7,
+      rateLimitType,
+      ...parsed,
+    });
+  });
+
+  it("are on every other failure that has an answer too, because Riot counted the call", async () => {
+    for (const [body, status, code] of [
+      ["", 503, "SERVER_ERROR"],
+      ["{}", 200, "BAD_RESPONSE"],
+      ["x".repeat(65), 200, "TOO_LARGE"],
+    ] as const) {
+      const error = await failWith("riot", body, { status, headers: limits });
+      expect(error).toMatchObject({ code, rateLimitType: undefined, ...parsed });
+    }
+  });
+
+  it("are not read from another provider", async () => {
+    const error = await failWith("steam", "", { status: 429, headers: limits });
+    expect(error).toMatchObject({ rateLimitType: undefined, appRateLimit: undefined });
   });
 });
 

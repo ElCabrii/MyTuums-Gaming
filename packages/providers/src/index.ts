@@ -5,10 +5,14 @@
 export type { Lookup, ProviderName } from "./types.js";
 export {
   assertLoopbackOrigin,
+  parseRiotRateLimitHeaders,
   ProviderError,
   stripNul,
   type FetchImpl,
   type ProviderErrorCode,
+  type RateLimitBucket,
+  type RateLimitType,
+  type RiotRateLimits,
 } from "./http.js";
 export {
   buildSteamAuthorizeUrl,
@@ -29,3 +33,21 @@ export {
   type IgdbExternalClient,
   type IgdbSteamMatch,
 } from "./igdb-external.js";
+export type { RiotAccount } from "./riot-account.js";
+export { buildRiotAuthorizeUrl, exchangeRiotCode, type RiotSignInResult } from "./riot-rso.js";
+export {
+  createRiotApiClient,
+  RIOT_PLATFORMS,
+  type RiotAccountRouting,
+  type RiotActiveRegion,
+  type RiotAnswer,
+  type RiotApiClient,
+  type RiotGameName,
+  type RiotLeagueEntry,
+  type RiotMatch,
+  type RiotMatchIdsQuery,
+  type RiotMatchParticipant,
+  type RiotMatchResult,
+  type RiotMatchRouting,
+  type RiotPlatform,
+} from "./riot-api.js";

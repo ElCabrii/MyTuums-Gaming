@@ -1,8 +1,9 @@
 # Before Phase 1B
 
 What Riot accounts need first. It was found on 2026-12-24, by testing Phase 1A under load and
-comparing it with the design in [TRD.md](../TRD.md). Only the contract and the tables are built. Remove a point
-once it is done, and this file with the last one.
+comparing it with the design in [TRD.md](../TRD.md). Only the contract, the
+tables and the Riot clients with their mock are built. Remove a point once it is done, and this
+file with the last one.
 
 ## Settle first
 
@@ -11,6 +12,11 @@ once it is done, and this file with the last one.
   [each key holder another ID for the same player](https://www.riotgames.com/en/DevRel/player-universally-unique-identifiers-and-a-new-security-layer).
   Two keys could give one person two IDs, and a link holds one. The tables assume one key. Ask
   Riot before the first account is linked.
+
+- **What does Riot's token endpoint expect in `aud`?** Its guide does not say. We send the issuer,
+  `https://auth.riotgames.com`, as OAuth now advises. If Riot refuses it, every sign-in fails with
+  `rso_token` and the status 400 or 401. The guide does not show a `nonce` in the ID token either,
+  and we refuse a sign-in without it. Try both with the first real client.
 
 ## Database
 
@@ -34,7 +40,6 @@ once it is done, and this file with the last one.
 - **The leases are in `apps/gaming-api/src`.** `apps/gaming-ingest` needs them too, so they move to
   a package, as `withGamingDb` did. Give that one `service: "gaming-ingest"`, or its failed queries
   are logged under `gaming-api`.
-- **`fetchCappedJson` drops the headers of a good answer.** The rate limiter needs Riot's.
 
 ## Contract
 

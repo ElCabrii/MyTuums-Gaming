@@ -1,17 +1,20 @@
 # `packages/providers`
 
-The clients for Steam and IGDB, and a mock that stands in for both. The clients run in
+The clients for Steam, Riot and IGDB, and a mock that stands in for all of them. The clients run in
 a Worker; only the mock needs Node. The design is in [TRD.md](../../TRD.md), "Auth &
 security".
 
-| File                   | Owns                                                                    |
-| ---------------------- | ----------------------------------------------------------------------- |
-| `src/http.ts`          | every request: time and size limits, no redirects, `ProviderError`      |
-| `src/steam-openid.ts`  | the Steam sign-in URL, and the check of the proof that comes back       |
-| `src/steam-web-api.ts` | names, libraries, and the signs of a private or hidden one              |
-| `src/igdb-external.ts` | which IGDB game a Steam app is, and the Twitch token for asking         |
-| `src/types.ts`         | `Lookup`: found, private or missing                                     |
-| `src/mock-server.ts`   | the mock Steam, Twitch and IGDB; the SteamID or App ID picks the answer |
+| File                   | Owns                                                                      |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `src/http.ts`          | every request: time and size limits, no redirects, `ProviderError`        |
+| `src/steam-openid.ts`  | the Steam sign-in URL, and the check of the proof that comes back         |
+| `src/steam-web-api.ts` | names, libraries, and the signs of a private or hidden one                |
+| `src/igdb-external.ts` | which IGDB game a Steam app is, and the Twitch token for asking           |
+| `src/riot-rso.ts`      | the Riot sign-in URL, and the exchange of its code for an account         |
+| `src/riot-api.ts`      | Riot's hosts, and its accounts, ranks and matches                         |
+| `src/riot-account.ts`  | the shape of a Riot account, for both files above                         |
+| `src/types.ts`         | `Lookup`: found, private or missing                                       |
+| `src/mock-server.ts`   | the mock of every provider; the SteamID, App ID or PUUID picks the answer |
 
 ## Invariants
 
@@ -26,6 +29,18 @@ security".
   other, so no setting can send a key or a proof elsewhere.
 - **IGDB is asked for 250 apps at a time**, half of the 500 rows that an answer can
   hold, because an app can have several. A full answer is asked again in halves.
+- **Riot leaves out a zero, an empty text and an empty list.** So a number that is absent is 0,
+  and a match without a `queueId` is a custom game.
+- **Nothing of a custom or tournament game is returned**, only `skipped_custom`: Riot forbids
+  showing one that the player did not agree to.
+- **`match` holds no PUUID and no name; `participantPuuids` next to it does.** Use that list to
+  find the linked players, then drop it. Never store, log or queue it.
+- **No Riot token leaves `exchangeRiotCode`.** It returns the account alone, and never asks for
+  `offline_access`.
+- **A Riot answer and a Riot error both carry the limits** that its headers reported, because
+  Riot counts a call that failed too. A 429 that does not say its type is `service`: only
+  that method waits.
+- **An account and its matches can be on different hosts.** `RIOT_PLATFORMS` says which.
 - **Keep the IGDB client between uses.** It holds the Twitch token, and drops one that
   IGDB refuses.
 - **Teach the mock every new request**, in the same change. No test calls a live

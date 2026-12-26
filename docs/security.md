@@ -10,7 +10,8 @@ What protects the service, and where each check lives. To report a problem, see
 | a visitor of the public site        | the address, the method and, in preview, Access                        | `apps/stats-web/src/handler.ts`                                              |
 | another Worker, over its binding    | who it is, its environment, the method it may use, and its input       | `apps/gaming-api/src/rpc.ts`                                                 |
 | Steam, through the person's browser | the sign-in proof, below                                               | `packages/providers/src/steam-openid.ts`                                     |
-| Steam or IGDB, answering a request  | time, size, no redirect, and the shape of the answer                   | `packages/providers/src/http.ts`                                             |
+| Riot, through the person's browser  | the sign-in code, below                                                | `packages/providers/src/riot-rso.ts`                                         |
+| Steam, Riot or IGDB, answering      | time, size, no redirect, and the shape of the answer                   | `packages/providers/src/http.ts`                                             |
 | the database URL and what it opens  | host, port, branch, login, TLS, name, and whose database it says it is | `packages/db/src/database-url.ts`, `packages/db/src/environment-identity.ts` |
 
 `gaming-api` has no address on the internet: no route, no `workers.dev` and no preview URL.
@@ -35,6 +36,23 @@ A proof that arrives with the browser can be forged, so all of this must hold:
 
 MyTuums ties the sign-in to the person's session with a `state` of its own, before it calls
 Gaming. Apart from that hash, Gaming keeps only the account's ID and name.
+
+## Riot sign-in
+
+The client is built, and no Worker uses it yet. The code that comes back with the browser is worth
+nothing alone:
+
+1. Gaming exchanges it directly at `https://auth.riotgames.com/token`, with the exact return address
+   and the PKCE verifier of this sign-in. Riot takes a code once.
+2. Gaming proves who it is with a JWT that it signs for each exchange, valid for 60 seconds. Riot's
+   ready-made one lasts 100 years, so it is never used. A client secret works too, if Riot gives
+   that instead.
+3. The ID token must name Riot, our client and the `nonce` of this sign-in. It comes straight from
+   Riot over TLS, so its signature is not checked again (OpenID Connect Core, 3.1.3.7).
+4. The access token is used once, to ask Riot whose account it is.
+
+Only the account's ID and name leave that function. The three tokens are dropped, and the scope is
+`openid` alone. No error holds the code, a token, the assertion or the key.
 
 ## The public site
 
@@ -88,7 +106,7 @@ every 30 seconds. Anything else is a `403` that does not say why, and a missing 
 - An error about a database URL says what is wrong with it, never what it is.
 - To change one, set the new value, which takes effect at once, and then end the old one at its
   source. A later [rollback](operations.md#roll-back) can bring the old value back.
-- No setting can send a key elsewhere: another address for Steam or IGDB is accepted only
+- No setting can send a key elsewhere: another address for Steam, Riot or IGDB is accepted only
   outside preview and production, and only on the same machine.
 
 ## Logs

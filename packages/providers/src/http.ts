@@ -13,7 +13,26 @@ export type ProviderErrorCode =
   | "TOO_LARGE"
   | "BAD_RESPONSE";
 
-interface ProviderFailure {
+/** `count` calls within `windowSeconds`: at most (a limit), or so far (its count). */
+export interface RateLimitBucket {
+  count: number;
+  windowSeconds: number;
+}
+
+/** What Riot says of its limits with each answer. A header that is absent or malformed is left out. */
+export interface RiotRateLimits {
+  /** For every method of this key together, on this host. */
+  appRateLimit?: RateLimitBucket[];
+  appRateLimitCount?: RateLimitBucket[];
+  /** For this method alone, on this host. */
+  methodRateLimit?: RateLimitBucket[];
+  methodRateLimitCount?: RateLimitBucket[];
+}
+
+/** Which limit a Riot 429 is about. Only "application" stops the other methods too. */
+export type RateLimitType = "application" | "method" | "service";
+
+interface ProviderFailure extends RiotRateLimits {
   provider: ProviderName;
   /** A fixed name such as "GetOwnedGames", never a URL or an ID. */
   operation: string;
@@ -21,27 +40,40 @@ interface ProviderFailure {
   status?: number;
   /** At most a day, whatever the provider asks for. */
   retryAfterSeconds?: number;
+  /** Riot only, and always set on its 429. */
+  rateLimitType?: RateLimitType;
 }
 
 /**
  * Carries only the fixed fields above. It has no `cause`: the text of a fetch,
  * JSON or Zod error can quote the URL, and Steam's holds the API key.
  */
-export class ProviderError extends Error {
+export class ProviderError extends Error implements ProviderFailure {
   readonly provider: ProviderName;
   readonly operation: string;
   readonly code: ProviderErrorCode;
   readonly status?: number;
   readonly retryAfterSeconds?: number;
+  readonly rateLimitType?: RateLimitType;
+  readonly appRateLimit?: RateLimitBucket[];
+  readonly appRateLimitCount?: RateLimitBucket[];
+  readonly methodRateLimit?: RateLimitBucket[];
+  readonly methodRateLimitCount?: RateLimitBucket[];
 
-  constructor({ provider, operation, code, status, retryAfterSeconds }: ProviderFailure) {
+  constructor(failure: ProviderFailure) {
+    const { provider, operation, code, status } = failure;
     super(`${provider} ${operation} failed: ${code}${status === undefined ? "" : ` (${status})`}`);
     this.name = "ProviderError";
     this.provider = provider;
     this.operation = operation;
     this.code = code;
     this.status = status;
-    this.retryAfterSeconds = retryAfterSeconds;
+    this.retryAfterSeconds = failure.retryAfterSeconds;
+    this.rateLimitType = failure.rateLimitType;
+    this.appRateLimit = failure.appRateLimit;
+    this.appRateLimitCount = failure.appRateLimitCount;
+    this.methodRateLimit = failure.methodRateLimit;
+    this.methodRateLimitCount = failure.methodRateLimitCount;
   }
 }
 
@@ -57,6 +89,8 @@ export interface ProviderRequest {
   timeoutMs: number;
   /** Counted on the decompressed bytes as they arrive. */
   maxBytes: number;
+  /** One more status whose body is an answer, such as the 400 of an OAuth token endpoint. */
+  acceptStatus?: number;
   fetchImpl?: FetchImpl;
 }
 
@@ -69,6 +103,37 @@ function codeForStatus(status: number): ProviderErrorCode {
   return status >= 500 ? "SERVER_ERROR" : "BAD_RESPONSE";
 }
 
+const BUCKETS = /^\d{1,9}:\d{1,9}(?:,\d{1,9}:\d{1,9})*$/;
+
+/** Reads "20:1,100:120": 20 calls in 1 second, and 100 in 120. */
+function parseBuckets(header: string | null): RateLimitBucket[] | undefined {
+  const value = header?.replaceAll(" ", "") ?? "";
+  if (!BUCKETS.test(value)) return undefined;
+  return value.split(",").map((bucket) => {
+    const [count, windowSeconds] = bucket.split(":").map(Number);
+    return { count, windowSeconds };
+  });
+}
+
+export function parseRiotRateLimitHeaders(headers: Headers): RiotRateLimits {
+  return {
+    appRateLimit: parseBuckets(headers.get("x-app-rate-limit")),
+    appRateLimitCount: parseBuckets(headers.get("x-app-rate-limit-count")),
+    methodRateLimit: parseBuckets(headers.get("x-method-rate-limit")),
+    methodRateLimitCount: parseBuckets(headers.get("x-method-rate-limit-count")),
+  };
+}
+
+/** Riot counts a call whatever came of it, so an error carries the limits too. */
+const rateLimitsOf = (provider: ProviderName, headers: Headers) =>
+  provider === "riot" ? parseRiotRateLimitHeaders(headers) : undefined;
+
+/** Riot leaves the header out when the service behind the API refused, not its edge. */
+function rateLimitTypeOf(headers: Headers): RateLimitType {
+  const type = headers.get("x-rate-limit-type")?.toLowerCase();
+  return type === "application" || type === "method" ? type : "service";
+}
+
 /** Returns the body and headers of a 2xx answer, or throws a `ProviderError`. Never follows a redirect. */
 export async function fetchCappedResponse({
   provider,
@@ -79,6 +144,7 @@ export async function fetchCappedResponse({
   body,
   timeoutMs,
   maxBytes,
+  acceptStatus,
   fetchImpl = fetch,
 }: ProviderRequest): Promise<{ text: string; headers: Headers }> {
   const signal = AbortSignal.timeout(timeoutMs);
@@ -93,7 +159,7 @@ export async function fetchCappedResponse({
   }
 
   const { status } = response;
-  if (!response.ok) {
+  if (!response.ok && status !== acceptStatus) {
     response.body?.cancel().catch(() => {});
     const retryAfter = response.headers.get("retry-after") ?? "";
     throw new ProviderError({
@@ -104,6 +170,9 @@ export async function fetchCappedResponse({
       retryAfterSeconds: /^\d+$/.test(retryAfter)
         ? Math.min(Number(retryAfter), MAX_RETRY_AFTER_SECONDS)
         : undefined,
+      rateLimitType:
+        provider === "riot" && status === 429 ? rateLimitTypeOf(response.headers) : undefined,
+      ...rateLimitsOf(provider, response.headers),
     });
   }
   if (response.body === null) return { text: "", headers: response.headers };
@@ -127,7 +196,13 @@ export async function fetchCappedResponse({
   } finally {
     reader.cancel().catch(() => {});
   }
-  throw new ProviderError({ provider, operation, code: "TOO_LARGE", status });
+  throw new ProviderError({
+    provider,
+    operation,
+    code: "TOO_LARGE",
+    status,
+    ...rateLimitsOf(provider, response.headers),
+  });
 }
 
 /** Returns the body of a 2xx answer, or throws a `ProviderError`. Never follows a redirect. */
@@ -145,7 +220,12 @@ export async function fetchCappedJsonResponse<T>({
     return { data: schema.parse(JSON.parse(text)), headers };
   } catch {
     const { provider, operation } = request;
-    throw new ProviderError({ provider, operation, code: "BAD_RESPONSE" });
+    throw new ProviderError({
+      provider,
+      operation,
+      code: "BAD_RESPONSE",
+      ...rateLimitsOf(provider, headers),
+    });
   }
 }
 
