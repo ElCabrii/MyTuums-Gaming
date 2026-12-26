@@ -1,50 +1,40 @@
 import { localizePath } from "@mytuums-gaming/contract";
 import { Layout } from "../components/layout.js";
-import { PrimaryLink, SecondaryLink, TextLink } from "../components/link.js";
-import { RankLadder } from "../components/rank-ladder.js";
+import { Logo, LOGOS } from "../components/logo.js";
+import { RankChart } from "../components/rank-chart.js";
+import { Badge, CARD, CONTAINER, Icon, InfoTooltip, PrimaryLink } from "../components/ui.js";
 import { m } from "../paraglide/messages.js";
 import { SAMPLES } from "../sample-data.js";
-import { MYTUUMS_ORIGIN, PATHS, SITE_NAME, type PageContext } from "../site.js";
+import {
+  MYTUUMS_ORIGIN,
+  MYTUUMS_REGISTER,
+  MYTUUMS_SETTINGS,
+  PATHS,
+  SITE_NAME,
+  type PageContext,
+} from "../site.js";
 
 export function HomePage(context: PageContext) {
   const { locale, origin, isSteamLive } = context;
   const o = { locale };
-  const sampleLol = localizePath(PATHS.sampleLol, locale);
-  const sampleTft = localizePath(PATHS.sampleTft, locale);
-
+  const sample = m.home_see_sample(undefined, o);
+  const riotSoon = m.home_riot_soon(undefined, o);
+  /** `soon` is why the account cannot be linked yet, or null when it can. */
   const games = [
     {
-      name: "Steam",
-      isLive: isSteamLive,
-      status: isSteamLive ? m.home_status_live(undefined, o) : m.home_status_soon(undefined, o),
-      text: isSteamLive ? m.home_steam_text(undefined, o) : m.home_steam_soon_text(undefined, o),
-      sample: null,
+      logo: "steam",
+      href: isSteamLive ? MYTUUMS_SETTINGS : null,
+      action: isSteamLive ? m.home_link_account(undefined, o) : null,
+      soon: isSteamLive ? null : m.home_steam_soon(undefined, o),
     },
-    {
-      name: "League of Legends",
-      isLive: false,
-      status: m.home_status_pending(undefined, o),
-      text: m.home_lol_text(undefined, o),
-      sample: { href: sampleLol, label: m.home_lol_sample(undefined, o) },
-    },
-    {
-      name: "Teamfight Tactics",
-      isLive: false,
-      status: m.home_status_pending(undefined, o),
-      text: m.home_tft_text(undefined, o),
-      sample: { href: sampleTft, label: m.home_tft_sample(undefined, o) },
-    },
-  ];
-  const steps = [
-    [m.home_step1_title(undefined, o), m.home_step1_text(undefined, o)],
-    [m.home_step2_title(undefined, o), m.home_step2_text(undefined, o)],
-    [m.home_step3_title(undefined, o), m.home_step3_text(undefined, o)],
-  ];
+    { logo: "lol", href: localizePath(PATHS.sampleLol, locale), action: sample, soon: riotSoon },
+    { logo: "tft", href: localizePath(PATHS.sampleTft, locale), action: sample, soon: riotSoon },
+  ] as const;
 
   return (
     <Layout
       {...context}
-      title={`${SITE_NAME} | ${m.home_title(undefined, o)}`}
+      title={SITE_NAME}
       description={m.home_description(undefined, o)}
       path={PATHS.home}
       // Google reads the name of a site from its root address, on the French page too.
@@ -60,65 +50,60 @@ export function HomePage(context: PageContext) {
         },
       }}
     >
-      <div class="mx-auto max-w-6xl px-4 sm:px-6">
-        <section class="grid items-center gap-12 pt-14 lg:grid-cols-[5fr_6fr] lg:pt-24">
+      <div class={`${CONTAINER} space-y-6 py-8 lg:py-12`}>
+        <section class="grid items-center gap-x-12 gap-y-8 lg:grid-cols-[5fr_6fr]">
           <div>
-            <h1 class="text-4xl leading-[1.05] font-bold tracking-tight text-balance sm:text-6xl">
+            <h1 class="text-4xl font-bold tracking-tight text-balance lg:text-5xl">
               {m.home_title(undefined, o)}
             </h1>
-            <p class="text-muted-foreground mt-6 max-w-[55ch] text-lg leading-relaxed text-pretty">
-              {m.home_description(undefined, o)}
+            <p class="text-muted-foreground mt-4 text-lg text-pretty">
+              {m.home_description(undefined, o)}{" "}
+              <InfoTooltip id="tip-linking" label={m.home_linking_label(undefined, o)}>
+                {m.home_linking_text(undefined, o)}
+              </InfoTooltip>
             </p>
-            <div class="mt-8 flex flex-wrap gap-3">
-              <PrimaryLink href={MYTUUMS_ORIGIN}>{m.open_mytuums(undefined, o)}</PrimaryLink>
-              <SecondaryLink href={sampleLol}>{m.home_see_sample(undefined, o)}</SecondaryLink>
+            <p class="mt-6">
+              <PrimaryLink href={MYTUUMS_REGISTER}>{m.create_account(undefined, o)}</PrimaryLink>
+            </p>
+          </div>
+          <div class={`${CARD} p-4 sm:p-5`}>
+            <div class="mb-4 flex items-center justify-between gap-3">
+              <h2 class="font-medium">{m.chart_label(undefined, o)}</h2>
+              <Badge id="tip-sample" tooltip={m.sample_note(undefined, o)}>
+                {m.sample_badge(undefined, o)}
+              </Badge>
             </div>
-          </div>
-          <div>
-            <h2 class="font-semibold">{m.home_ladder_title(undefined, o)}</h2>
-            <p class="text-muted-foreground mt-1 mb-5 text-sm">
-              {m.home_ladder_note(undefined, o)}
-            </p>
-            <RankLadder history={SAMPLES.lol.history} locale={locale} />
+            <RankChart history={SAMPLES.lol.history} locale={locale} />
           </div>
         </section>
 
-        <section class="mt-24">
-          <h2 class="text-2xl font-bold tracking-tight">
-            {isSteamLive ? m.home_games_title(undefined, o) : m.home_games_soon_title(undefined, o)}
-          </h2>
-          <ul class="mt-6 border-b">
-            {games.map((game) => (
-              <li class="grid gap-x-8 gap-y-2 border-t py-6 md:grid-cols-[1fr_1fr_2fr]">
-                <h3 class="text-lg font-semibold">{game.name}</h3>
-                <p class={game.isLive ? "font-medium" : "text-muted-foreground"}>{game.status}</p>
-                <div class="max-w-[60ch] space-y-2 leading-relaxed">
-                  <p>{game.text}</p>
-                  {game.sample && (
-                    <p>
-                      <TextLink href={game.sample.href}>{game.sample.label}</TextLink>
-                    </p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section class="mt-24">
-          <h2 class="text-2xl font-bold tracking-tight">{m.home_steps_title(undefined, o)}</h2>
-          <ol class="mt-6 grid gap-8 md:grid-cols-3">
-            {steps.map(([title, text], index) => (
-              <li>
-                <span class="text-link text-3xl font-bold tabular-nums" aria-hidden="true">
-                  {index + 1}
-                </span>
-                <h3 class="mt-2 text-lg font-semibold">{title}</h3>
-                <p class="text-muted-foreground mt-2 max-w-[50ch] leading-relaxed">{text}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
+        <ul class="grid gap-3 lg:grid-cols-3">
+          {games.map(({ logo, href, action, soon }) => (
+            <li class={`${CARD} relative flex min-h-24 flex-col justify-between gap-3 p-4`}>
+              <div class="flex items-center justify-between gap-3">
+                <Logo of={logo} class="h-8" />
+                {soon && (
+                  <span class="relative z-10">
+                    <Badge id={`tip-${logo}`} tooltip={soon}>
+                      {m.home_soon(undefined, o)}
+                    </Badge>
+                  </span>
+                )}
+              </div>
+              {href && (
+                // The link covers the whole card, and the badge stays above it.
+                <a
+                  href={href}
+                  aria-label={`${LOGOS[logo].name}, ${action}`}
+                  class="text-muted-foreground hover:text-foreground focus-visible:after:ring-ring/50 flex min-h-6 items-center justify-between text-sm outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-[3px]"
+                >
+                  {action}
+                  <Icon name="chevron" />
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
       </div>
     </Layout>
   );

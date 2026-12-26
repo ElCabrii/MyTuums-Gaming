@@ -1,147 +1,115 @@
 import { localizePath, type RiotGame } from "@mytuums-gaming/contract";
 import { Layout } from "../components/layout.js";
-import { PrimaryLink } from "../components/link.js";
-import { isGoodResult, MatchRow } from "../components/match-row.js";
-import { RankLadder } from "../components/rank-ladder.js";
-import { formatPercent, formatQueue, formatTier } from "../format.js";
+import { Logo, LOGOS } from "../components/logo.js";
+import { MatchRow } from "../components/match-row.js";
+import { RankChart } from "../components/rank-chart.js";
+import { Badge, BUTTON, CARD, CONTAINER, GHOST, PrimaryLink } from "../components/ui.js";
+import { formatPercent, formatTier } from "../format.js";
 import { m } from "../paraglide/messages.js";
 import { SAMPLES } from "../sample-data.js";
-import { MYTUUMS_ORIGIN, PATHS, type PageContext } from "../site.js";
+import { MYTUUMS_REGISTER, PATHS, type PageContext } from "../site.js";
 
-const GAMES = [
-  { game: "lol", name: "League of Legends", path: PATHS.sampleLol },
-  { game: "tft", name: "Teamfight Tactics", path: PATHS.sampleTft },
-] as const;
-const TIER_DOT = {
-  PLATINUM: "bg-tier-platinum",
-  EMERALD: "bg-tier-emerald",
-  DIAMOND: "bg-tier-diamond",
-};
+const PATH_OF = { lol: PATHS.sampleLol, tft: PATHS.sampleTft };
+const FIRST_MATCHES = 5;
+/** Lists every match, so that the longer list can be shared and survives a refresh. */
+export const ALL_MATCHES = { name: "matches", value: "all" };
 
-export function SamplePage({ game, ...context }: PageContext & { game: RiotGame }) {
+export function SamplePage({
+  game,
+  showsAll,
+  ...context
+}: PageContext & { game: RiotGame; showsAll: boolean }) {
   const { locale } = context;
   const o = { locale };
   const { gameName, tagLine, rank, history, matches } = SAMPLES[game];
-  const { name, path } = game === "lol" ? GAMES[0] : GAMES[1];
-  const total = rank.wins + rank.losses;
-  const winRate = rank.wins / total;
-  const good = matches.filter(isGoodResult).length;
-  const register = (
-    <PrimaryLink href={`${MYTUUMS_ORIGIN}/register`}>{m.sample_register(undefined, o)}</PrimaryLink>
-  );
+  const { name } = LOGOS[game];
 
   return (
     <Layout
       {...context}
       title={m.sample_title({ name: gameName, tag: tagLine, game: name }, o)}
       description={m.sample_description({ game: name }, o)}
-      path={path}
+      path={PATH_OF[game]}
       isIndexable={false}
     >
-      <div class="bg-notice text-notice-foreground">
-        <p class="mx-auto max-w-6xl px-4 py-3 text-pretty sm:px-6">
-          <strong class="font-bold">{m.sample_banner(undefined, o)}.</strong>{" "}
-          {m.sample_banner_text(undefined, o)}
-        </p>
-      </div>
-
-      <div class="mx-auto max-w-6xl px-4 pt-10 sm:px-6">
-        <div class="flex flex-wrap items-end justify-between gap-6">
-          <div>
-            <h1 class="text-3xl font-bold tracking-tight wrap-anywhere sm:text-5xl">
+      <div class={`${CONTAINER} space-y-4 py-6`}>
+        <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 class="text-3xl font-bold tracking-tight wrap-anywhere">
               {gameName} <span class="text-muted-foreground font-normal">#{tagLine}</span>
             </h1>
-            <p class="text-muted-foreground mt-2">{m.sample_region(undefined, o)}</p>
+            <Badge
+              id="tip-sample"
+              tooltip={`${m.sample_note(undefined, o)} ${m.home_riot_soon(undefined, o)}`}
+            >
+              {m.sample_badge(undefined, o)}
+            </Badge>
           </div>
-          {register}
+          <PrimaryLink href={MYTUUMS_REGISTER}>{m.create_account(undefined, o)}</PrimaryLink>
         </div>
 
-        <nav aria-label={m.sample_games_label(undefined, o)} class="mt-8 flex gap-6 border-b">
-          {GAMES.map((item) => (
+        <nav
+          aria-label={m.sample_games_label(undefined, o)}
+          class="bg-muted inline-flex rounded-4xl p-[3px]"
+        >
+          {(["lol", "tft"] as const).map((item) => (
             <a
-              href={localizePath(item.path, locale)}
-              aria-current={item.game === game ? "page" : undefined}
-              class="text-muted-foreground hover:text-foreground aria-[current=page]:border-link aria-[current=page]:text-foreground -mb-px inline-flex min-h-11 items-center border-b-2 border-transparent font-medium"
+              href={localizePath(PATH_OF[item], locale)}
+              aria-current={item === game ? "page" : undefined}
+              class="text-muted-foreground hover:text-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-[current=page]:bg-background aria-[current=page]:text-foreground dark:aria-[current=page]:border-input dark:aria-[current=page]:bg-input/30 inline-flex h-10 items-center rounded-4xl border border-transparent px-4 transition-all outline-none focus-visible:ring-[3px]"
             >
-              {item.name}
+              <Logo of={item} class="h-6" />
             </a>
           ))}
         </nav>
 
-        <div class="mt-10 grid gap-10 lg:grid-cols-[1fr_2fr]">
-          <section>
-            <h2 class="text-lg font-semibold">{m.sample_rank_title(undefined, o)}</h2>
-            <p class="text-muted-foreground mt-1 text-sm">{formatQueue(game, locale)}</p>
-            <p class="mt-5 inline-flex items-center gap-2.5 rounded-full border py-1.5 pr-4 pl-3 text-xl font-semibold">
-              <span class={`size-3 rotate-45 ${TIER_DOT[rank.tier]}`} aria-hidden="true" />
-              {formatTier(rank.tier, rank.division, locale)}
-            </p>
-            <p class="mt-4 text-4xl font-bold tracking-tight">
-              {m.league_points({ count: rank.leaguePoints }, o)}
-            </p>
-            {game === "lol" ? (
-              <div class="mt-6 max-w-sm">
-                <p class="font-medium">
-                  {m.sample_win_rate({ rate: formatPercent(winRate, locale) }, o)}
-                </p>
-                <svg width="100%" height="10" class="mt-2 rounded-full" aria-hidden="true">
-                  <rect width="100%" height="10" class="fill-loss" />
-                  <rect width={`${winRate * 100}%`} height="10" class="fill-win" />
-                  <line
-                    x1={`${winRate * 100}%`}
-                    x2={`${winRate * 100}%`}
-                    y1="0"
-                    y2="10"
-                    class="stroke-background"
-                    stroke-width="3"
-                  />
-                </svg>
-                <p class="text-muted-foreground mt-2 flex justify-between text-sm">
-                  <span>{m.sample_wins({ count: rank.wins }, o)}</span>
-                  <span>{m.sample_losses({ count: rank.losses }, o)}</span>
-                </p>
-              </div>
-            ) : (
-              <p class="mt-6 font-medium">
-                {m.sample_first_places({ count: rank.wins, total }, o)}
+        <div class="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
+          <section class={`${CARD} p-4 sm:p-5`}>
+            <div class="mb-5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <h2 class="flex flex-wrap items-baseline gap-x-3 text-3xl font-bold tracking-tight">
+                {formatTier(rank.tier, rank.division, locale)}
+                <span class="text-muted-foreground text-xl font-medium tracking-normal tabular-nums">
+                  {m.league_points({ count: rank.leaguePoints }, o)}
+                </span>
+              </h2>
+              <p class="text-sm">
+                {game === "lol"
+                  ? m.sample_win_rate(
+                      { rate: formatPercent(rank.wins / (rank.wins + rank.losses), locale) },
+                      o,
+                    )
+                  : m.sample_first_places({ count: rank.wins }, o)}
               </p>
+            </div>
+            <RankChart history={history} locale={locale} />
+          </section>
+
+          <section class={`${CARD} p-4 sm:p-5`}>
+            <h2 class="mb-2 font-medium">{m.sample_matches_title(undefined, o)}</h2>
+            <ul>
+              {matches.map((match, index) => (
+                <MatchRow
+                  match={match}
+                  locale={locale}
+                  more={
+                    index < FIRST_MATCHES
+                      ? undefined
+                      : { isFirst: index === FIRST_MATCHES, isHidden: !showsAll }
+                  }
+                />
+              ))}
+            </ul>
+            {!showsAll && matches.length > FIRST_MATCHES && (
+              <a
+                href={`?${ALL_MATCHES.name}=${ALL_MATCHES.value}#more`}
+                data-show-more
+                class={`${BUTTON} ${GHOST} mt-2 -ml-3`}
+              >
+                {m.show_more(undefined, o)}
+              </a>
             )}
           </section>
-
-          <section>
-            <h2 class="mb-5 text-lg font-semibold">{m.sample_ladder_title(undefined, o)}</h2>
-            <RankLadder history={history} locale={locale} />
-          </section>
         </div>
-
-        <section class="mt-16">
-          <h2 class="text-lg font-semibold">{m.sample_matches_title(undefined, o)}</h2>
-          <p class="text-muted-foreground mt-1 text-sm">
-            {game === "lol"
-              ? m.sample_record_lol(
-                  { wins: good, losses: matches.length - good, total: matches.length },
-                  o,
-                )
-              : m.sample_top_four({ count: good, total: matches.length }, o)}
-          </p>
-          <ul class="mt-5 space-y-1.5">
-            {matches.map((match) => (
-              <MatchRow match={match} locale={locale} />
-            ))}
-          </ul>
-        </section>
-
-        <section class="bg-card mt-16 flex flex-wrap items-center justify-between gap-6 rounded-sm px-6 py-8">
-          <div class="max-w-[60ch]">
-            <h2 class="text-xl font-bold tracking-tight">
-              {m.sample_register_title(undefined, o)}
-            </h2>
-            <p class="text-muted-foreground mt-2 leading-relaxed">
-              {m.sample_register_text(undefined, o)}
-            </p>
-          </div>
-          {register}
-        </section>
       </div>
     </Layout>
   );

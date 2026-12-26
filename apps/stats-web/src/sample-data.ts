@@ -118,6 +118,10 @@ export const SAMPLES = {
       lolMatch(18, "win", "Viktor", [11, 4, 8, 267], 2190),
       lolMatch(17, "loss", "Syndra", [5, 6, 3, 203], 1620),
       lolMatch(16, "win", "Orianna", [3, 1, 17, 239], 1958),
+      lolMatch(15, "loss", "Azir", [2, 5, 7, 231], 1884),
+      lolMatch(13, "win", "Ahri", [9, 3, 11, 226], 1902),
+      lolMatch(12, "loss", "Viktor", [6, 8, 5, 219], 2011),
+      lolMatch(11, "win", "Syndra", [8, 2, 9, 244], 1693),
     ],
   ),
   tft: sample(
@@ -187,6 +191,42 @@ export const SAMPLES = {
           ["Bruiser", 1],
         ],
         1584,
+      ),
+      tftMatch(
+        15,
+        3,
+        [
+          ["Sorcerer", 2],
+          ["Sniper", 2],
+        ],
+        2087,
+      ),
+      tftMatch(
+        13,
+        5,
+        [
+          ["Bastion", 2],
+          ["Bruiser", 1],
+        ],
+        1842,
+      ),
+      tftMatch(
+        12,
+        2,
+        [
+          ["Sorcerer", 3],
+          ["Bruiser", 2],
+        ],
+        2176,
+      ),
+      tftMatch(
+        11,
+        4,
+        [
+          ["Sniper", 3],
+          ["Bastion", 1],
+        ],
+        1995,
       ),
     ],
   ),

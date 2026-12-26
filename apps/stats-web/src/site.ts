@@ -2,6 +2,9 @@ import type { Environment, Locale } from "@mytuums-gaming/contract";
 
 export const SITE_NAME = "MyTuums Gaming Stats";
 export const MYTUUMS_ORIGIN = "https://mytuums.com";
+export const MYTUUMS_REGISTER = `${MYTUUMS_ORIGIN}/register`;
+/** Its first tab has the gaming accounts. */
+export const MYTUUMS_SETTINGS = `${MYTUUMS_ORIGIN}/settings/account`;
 export const CONTACT_EMAIL = "contact@mytuums.com";
 export const LEGAL_UPDATED = "2026-12-26T00:00:00.000Z";
 

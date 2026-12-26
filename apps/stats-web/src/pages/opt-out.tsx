@@ -1,30 +1,23 @@
-import { localizePath } from "@mytuums-gaming/contract";
 import { Document, Section } from "../components/document.js";
 import { Layout } from "../components/layout.js";
-import { ContactLink, PrimaryLink, TextLink } from "../components/link.js";
+import { ContactLink, PrimaryLink } from "../components/ui.js";
 import { m } from "../paraglide/messages.js";
-import { MYTUUMS_ORIGIN, PATHS, SITE_NAME, type PageContext } from "../site.js";
+import { MYTUUMS_SETTINGS, PATHS, type PageContext } from "../site.js";
 
 export function OptOutPage(context: PageContext) {
   const o = { locale: context.locale };
-  const title = m.optout_title(undefined, o);
   return (
     <Layout
       {...context}
-      title={`${title} | ${SITE_NAME}`}
+      title={m.optout_page_title(undefined, o)}
       description={m.optout_description(undefined, o)}
       path={PATHS.optOut}
     >
-      <Document title={title} lead={m.optout_lead(undefined, o)}>
+      <Document title={m.optout_title(undefined, o)} lead={m.optout_lead(undefined, o)}>
         <Section title={m.optout_unlink_title(undefined, o)}>
           {!context.isSteamLive && <p>{m.optout_unlink_soon(undefined, o)}</p>}
-          <ol class="marker:text-link list-decimal space-y-2 pl-5 marker:font-semibold">
-            <li>{m.optout_unlink_step1(undefined, o)}</li>
-            <li>{m.optout_unlink_step2(undefined, o)}</li>
-            <li>{m.optout_unlink_step3(undefined, o)}</li>
-          </ol>
-          <p>{m.optout_unlink_after(undefined, o)}</p>
-          <PrimaryLink href={MYTUUMS_ORIGIN}>{m.open_mytuums(undefined, o)}</PrimaryLink>
+          <p>{m.optout_unlink_text(undefined, o)}</p>
+          <PrimaryLink href={MYTUUMS_SETTINGS}>{m.optout_open_settings(undefined, o)}</PrimaryLink>
         </Section>
         <Section title={m.optout_hide_title(undefined, o)}>
           <p>{m.optout_hide_text(undefined, o)}</p>
@@ -37,11 +30,6 @@ export function OptOutPage(context: PageContext) {
         </Section>
         <Section title={m.optout_riot_title(undefined, o)}>
           <p>{m.optout_riot_text(undefined, o)}</p>
-          <p>
-            <TextLink href={localizePath(PATHS.privacy, context.locale)}>
-              {m.optout_privacy_link(undefined, o)}
-            </TextLink>
-          </p>
         </Section>
       </Document>
     </Layout>

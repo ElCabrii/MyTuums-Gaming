@@ -1,14 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="'Inter Variable', Inter, system-ui, sans-serif">
   <rect width="1200" height="630" fill="#09090b"/>
-  <g>
-    <rect y="330" width="1200" height="100" fill="#3ec481" fill-opacity=".14"/>
-    <rect y="430" width="1200" height="100" fill="#3ec481" fill-opacity=".09"/>
-    <rect y="530" width="1200" height="100" fill="#58b9ba" fill-opacity=".12"/>
-    <path d="M0 430H1200M0 530H1200M0 330H1200" stroke="#fff" stroke-opacity=".14" stroke-width="2"/>
-    <path d="M0 602H150V566H290V584H410V548H540V478H670V505H790V452H910V410H1030V372H1140" fill="none" stroke="#f0588f" stroke-width="8" stroke-linejoin="round"/>
-    <circle cx="1140" cy="372" r="16" fill="#f0588f" stroke="#09090b" stroke-width="6"/>
-  </g>
-  <text x="72" y="130" fill="#fafafa" font-size="40" font-weight="600">MyTuums <tspan fill="#a1a1aa" font-weight="400">Gaming Stats</tspan></text>
-  <text x="72" y="222" fill="#fafafa" font-size="66" font-weight="750" letter-spacing="-2">Your ranks and matches,</text>
-  <text x="72" y="298" fill="#fafafa" font-size="66" font-weight="750" letter-spacing="-2">public only when you choose.</text>
+  <path d="M640 560H1148M640 490H1148M640 420H1148M640 350H1148M640 280H1148M640 210H1148M640 140H1148" stroke="#fff" stroke-opacity=".14" stroke-width="2"/>
+  <path d="M660 545L703 510L745 463L788 482L830 388L873 358L915 337L958 306L1000 252L1043 286L1085 240L1128 165" fill="none" stroke="#fafafa" stroke-width="5"/>
+  <g fill="#fafafa"><rect x="652" y="537" width="16" height="16"/><rect x="695" y="502" width="16" height="16"/><rect x="737" y="455" width="16" height="16"/><rect x="780" y="474" width="16" height="16"/><rect x="822" y="380" width="16" height="16"/><rect x="865" y="350" width="16" height="16"/><rect x="907" y="329" width="16" height="16"/><rect x="950" y="298" width="16" height="16"/><rect x="992" y="244" width="16" height="16"/><rect x="1035" y="278" width="16" height="16"/><rect x="1077" y="232" width="16" height="16"/><rect x="1120" y="157" width="16" height="16"/></g>
+  <text x="72" y="130" fill="#fafafa" font-size="40" font-weight="600">MyTuums Gaming Stats</text>
+  <text x="72" y="300" fill="#fafafa" font-size="76" font-weight="700" letter-spacing="-2">Share your</text>
+  <text x="72" y="388" fill="#fafafa" font-size="76" font-weight="700" letter-spacing="-2">ranks and</text>
+  <text x="72" y="476" fill="#fafafa" font-size="76" font-weight="700" letter-spacing="-2">matches</text>
 </svg>

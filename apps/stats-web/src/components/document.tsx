@@ -1,6 +1,7 @@
 import type { Child } from "hono/jsx";
+import { CONTAINER } from "./ui.js";
 
-/** A text page: one readable column. */
+/** A text page. */
 export const Document = ({
   title,
   lead,
@@ -8,27 +9,30 @@ export const Document = ({
   children,
 }: {
   title: string;
-  lead: string;
+  lead: Child;
   updated?: string;
   children: Child;
 }) => (
-  <article class="mx-auto max-w-6xl px-4 pt-14 sm:px-6">
-    <h1 class="text-4xl font-bold tracking-tight text-balance sm:text-5xl">{title}</h1>
-    {updated && <p class="text-muted-foreground mt-3 text-sm">{updated}</p>}
-    <p class="mt-6 max-w-[65ch] text-lg leading-relaxed text-pretty">{lead}</p>
+  <article class={`${CONTAINER} space-y-8 py-10`}>
+    <header class="space-y-3">
+      <h1 class="text-3xl font-bold tracking-tight">{title}</h1>
+      <p class="text-muted-foreground leading-relaxed">{lead}</p>
+      {updated && <p class="text-muted-foreground text-sm">{updated}</p>}
+    </header>
     {children}
   </article>
 );
 
+/** On a wide screen the title stands beside its text, which keeps the lines readable. */
 export const Section = ({ title, children }: { title: string; children: Child }) => (
-  <section class="mt-10 max-w-[70ch] space-y-4 leading-relaxed">
-    <h2 class="text-xl font-semibold tracking-tight text-balance">{title}</h2>
-    {children}
+  <section class="grid gap-x-10 gap-y-2 lg:grid-cols-[1fr_2fr]">
+    <h2 class="text-lg font-semibold tracking-tight">{title}</h2>
+    <div class="text-muted-foreground space-y-3 leading-relaxed">{children}</div>
   </section>
 );
 
 export const Bullets = ({ items }: { items: Child[] }) => (
-  <ul class="marker:text-muted-foreground list-disc space-y-2 pl-5">
+  <ul class="list-disc space-y-2 pl-5">
     {items.map((item) => (
       <li>{item}</li>
     ))}
@@ -38,6 +42,6 @@ export const Bullets = ({ items }: { items: Child[] }) => (
 /** A bullet that opens with its subject. */
 export const Term = ({ name, children }: { name: string; children: Child }) => (
   <>
-    <strong class="font-semibold">{name}</strong> {children}
+    <strong class="text-foreground font-semibold">{name}</strong> {children}
   </>
 );

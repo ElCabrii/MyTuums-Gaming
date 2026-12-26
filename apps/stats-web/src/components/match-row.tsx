@@ -1,52 +1,59 @@
 import type { Locale, MatchCardDto } from "@mytuums-gaming/contract";
-import { formatDate, formatDuration, formatRatio } from "../format.js";
+import { formatDay } from "../format.js";
 import { m } from "../paraglide/messages.js";
 
 /** A League win. In TFT, the first four of eight gain points. */
-export const isGoodResult = ({ placement, result }: MatchCardDto) =>
+const isGoodResult = ({ placement, result }: MatchCardDto) =>
   placement === null ? result === "win" : placement <= 4;
 
-/** The player's own side of one match, never another player's. */
-export function MatchRow({ match, locale }: { match: MatchCardDto; locale: Locale }) {
+/** The player's own side of one match, never another player's. It leads to no page. */
+export function MatchRow({
+  match,
+  locale,
+  more,
+}: {
+  match: MatchCardDto;
+  locale: Locale;
+  /** Set on the matches after the first ones: which it is, and whether it waits for "Show more". */
+  more?: { isFirst: boolean; isHidden: boolean };
+}) {
   const o = { locale };
   const { stats, placement } = match;
   const isGood = isGoodResult(match);
-  const outcome =
-    placement === null
-      ? isGood
-        ? m.match_win(undefined, o)
-        : m.match_loss(undefined, o)
-      : m.match_placement({ place: placement }, o);
-  const takedowns = stats ? stats.kills + stats.assists : 0;
 
   return (
     <li
-      class={`bg-card grid grid-cols-[4.5rem_1fr_auto] items-center gap-x-3 gap-y-1 rounded-sm border-l-4 px-4 py-3 max-[24rem]:grid-cols-[3.5rem_1fr_auto] max-[24rem]:gap-x-2 max-[24rem]:px-3 max-[24rem]:text-sm md:grid-cols-[4.5rem_1fr_9rem_8rem_8rem] ${isGood ? "border-l-win" : "border-l-loss"}`}
+      class="hidden:hidden grid min-h-11 grid-cols-[3.5rem_1fr_auto] items-center gap-x-2 text-sm tabular-nums outline-none sm:grid-cols-[4.5rem_1fr_auto_3.5rem] sm:gap-x-3"
+      id={more?.isFirst ? "more" : undefined}
+      tabindex={more?.isFirst ? -1 : undefined}
+      data-more={more ? "" : undefined}
+      hidden={more?.isHidden}
     >
-      <p class="font-semibold">{outcome}</p>
-      <p class={`min-w-0 font-semibold wrap-break-word ${stats ? "" : "max-md:col-span-2"}`}>
-        {match.unit?.name ?? match.traits.map((trait) => `${trait.name} ${trait.tier}`).join(", ")}
-      </p>
+      <span class={`font-medium ${isGood ? "text-win" : "text-loss"}`}>
+        {placement === null
+          ? isGood
+            ? m.match_win(undefined, o)
+            : m.match_loss(undefined, o)
+          : m.match_placement({ place: placement }, o)}
+      </span>
+      <span class="flex flex-wrap gap-x-3">
+        {match.unit?.name ?? match.traits.map(({ name, tier }) => <span>{`${name} ${tier}`}</span>)}
+      </span>
       {stats ? (
-        <p class="text-right tabular-nums md:text-left">
-          <span class="font-semibold">{`${stats.kills} / ${stats.deaths} / ${stats.assists}`}</span>
-          <span class="text-muted-foreground block text-sm">
-            {m.match_kda({ ratio: formatRatio(takedowns / Math.max(1, stats.deaths), locale) }, o)}
-          </span>
-        </p>
+        <span
+          role="img"
+          class="whitespace-nowrap"
+          aria-label={m.match_kda(
+            { kills: stats.kills, deaths: stats.deaths, assists: stats.assists },
+            o,
+          )}
+        >{`${stats.kills} / ${stats.deaths} / ${stats.assists}`}</span>
       ) : (
-        <p class="max-md:hidden" />
+        <span />
       )}
-      <p class="text-muted-foreground text-sm tabular-nums max-md:col-span-2">
-        {stats && <span class="block">{m.match_cs({ count: stats.cs }, o)}</span>}
-        <span class="block">{m.match_patch({ patch: match.patch }, o)}</span>
-      </p>
-      <p class="text-muted-foreground text-right text-sm tabular-nums">
-        <span class="block">{formatDuration(match.durationSeconds)}</span>
-        <time class="block" dateTime={match.startedAt}>
-          {formatDate(match.startedAt, locale)}
-        </time>
-      </p>
+      <time class="text-muted-foreground text-right max-sm:hidden" dateTime={match.startedAt}>
+        {formatDay(match.startedAt, locale)}
+      </time>
     </li>
   );
 }

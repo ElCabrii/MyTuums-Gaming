@@ -1,10 +1,10 @@
 import { localizePath } from "@mytuums-gaming/contract";
 import { Bullets, Document, Section, Term } from "../components/document.js";
 import { Layout } from "../components/layout.js";
-import { ContactLink, TextLink } from "../components/link.js";
+import { ContactLink, TextLink } from "../components/ui.js";
 import { formatDate } from "../format.js";
 import { m } from "../paraglide/messages.js";
-import { LEGAL_UPDATED, MYTUUMS_ORIGIN, PATHS, SITE_NAME, type PageContext } from "../site.js";
+import { LEGAL_UPDATED, MYTUUMS_ORIGIN, PATHS, type PageContext } from "../site.js";
 
 /** The Article 14 GDPR notice. Keep it in step with TRD.md: retention, sources, scope. */
 export function PrivacyPage(context: PageContext) {
@@ -14,22 +14,23 @@ export function PrivacyPage(context: PageContext) {
   return (
     <Layout
       {...context}
-      title={`${title} | ${SITE_NAME}`}
+      title={m.privacy_page_title(undefined, o)}
       description={m.privacy_description(undefined, o)}
       path={PATHS.privacy}
     >
       <Document
         title={title}
         updated={m.legal_updated({ date: formatDate(LEGAL_UPDATED, locale, "long") }, o)}
-        lead={m.privacy_lead(undefined, o)}
+        lead={
+          <>
+            {m.privacy_lead(undefined, o)} {m.privacy_core_before(undefined, o)}{" "}
+            <TextLink href={`${MYTUUMS_ORIGIN}/privacy`}>
+              {m.privacy_core_link(undefined, o)}
+            </TextLink>
+            .
+          </>
+        }
       >
-        <p class="mt-4 max-w-[70ch] leading-relaxed">
-          {m.privacy_core_before(undefined, o)}{" "}
-          <TextLink href={`${MYTUUMS_ORIGIN}/privacy`}>
-            {m.privacy_core_link(undefined, o)}
-          </TextLink>
-          .
-        </p>
         <Section title={m.privacy_today_title(undefined, o)}>
           <p>
             {isSteamLive

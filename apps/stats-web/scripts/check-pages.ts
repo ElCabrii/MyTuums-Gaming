@@ -60,7 +60,7 @@ async function browser(session: string, commands: string[][]): Promise<Reply[]> 
 
 /** Runs in the page, as text: it can use nothing from outside itself. */
 function chooseTheme(isLight: boolean) {
-  if (document.documentElement.classList.contains("light") !== isLight)
+  if (document.documentElement.classList.contains("dark") === isLight)
     document.querySelector<HTMLElement>("[data-theme-toggle]")?.click();
 }
 
@@ -69,15 +69,20 @@ async function inspect({ isLight, minTarget }: { isLight: boolean; minTarget: nu
   await document.fonts.ready;
   const problems: string[] = [];
   const root = document.documentElement;
+  const isBordered = (element: Element) => {
+    const { borderTopWidth, borderTopColor } = getComputedStyle(element);
+    return borderTopWidth !== "0px" && !/^rgba\(0, 0, 0, 0\)$/.test(borderTopColor);
+  };
   const name = (element: Element) =>
     `<${element.localName}> "${element.textContent.trim().slice(0, 40)}"`;
 
   const color = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.content;
-  if (root.classList.contains("light") !== isLight || color !== (isLight ? "#ffffff" : "#09090b"))
+  if (root.classList.contains("dark") === isLight || color !== (isLight ? "#f7f7f8" : "#09090b"))
     problems.push("does not show the chosen theme");
 
-  // The menu and the table count too.
-  for (const details of document.querySelectorAll("details")) details.open = true;
+  // The matches behind "Show more" count too.
+  document.querySelector<HTMLElement>("[data-show-more]")?.click();
+  if (document.querySelector("[data-more][hidden]")) problems.push("Show more shows nothing");
 
   if (root.scrollWidth > innerWidth)
     problems.push(`scrolls sideways by ${root.scrollWidth - innerWidth} px`);
@@ -94,13 +99,29 @@ async function inspect({ isLight, minTarget }: { isLight: boolean; minTarget: nu
       if (word.getClientRects().length > 1) problems.push(`"${letters}" is cut in two`);
     }
 
-  const row = [...(document.querySelector("header > div")?.children ?? [])]
+  const row = [...(document.querySelector("header")?.children ?? [])]
     .filter((element) => element.checkVisibility())
     .map((element) => element.getBoundingClientRect());
   if (new Set(row.map(({ top, height }) => Math.round(top + height / 2))).size !== 1)
     problems.push("the header is not on one row");
-  if (![...document.querySelectorAll("header nav a")].some((link) => link.checkVisibility()))
-    problems.push("the header leads nowhere");
+
+  for (const box of document.querySelectorAll('[class*="ring-1"], [class*="border-"]'))
+    if (box.parentElement?.closest('[class*="ring-1"]') && isBordered(box))
+      problems.push(`${name(box)} is a bordered box inside another`);
+
+  // On keyboard focus, each tooltip opens inside the window.
+  for (const tip of document.querySelectorAll<HTMLElement>(".tip")) {
+    const trigger = tip.matches("[tabindex]") ? tip : tip.querySelector("button");
+    const box = tip.querySelector(".tip-content");
+    if (!trigger?.checkVisibility() || !box) continue;
+    trigger.focus({ focusVisible: true });
+    await Promise.all(box.getAnimations().map(({ finished }) => finished));
+    const { left, right, top } = box.getBoundingClientRect();
+    if (getComputedStyle(box).visibility !== "visible")
+      problems.push(`the tooltip of ${name(trigger)} stays closed`);
+    if (left < 0 || right > innerWidth || top + scrollY < 0)
+      problems.push(`the tooltip of ${name(trigger)} leaves the page`);
+  }
 
   for (const target of document.querySelectorAll<HTMLElement>("a, button, summary")) {
     // Focus shows the "Skip to content" link.
@@ -109,6 +130,9 @@ async function inspect({ isLight, minTarget }: { isLight: boolean; minTarget: nu
     if (target.checkVisibility() && Math.min(width, height) < minTarget)
       problems.push(`${name(target)} is only ${width} x ${height} px`);
   }
+  // The accessibility check that follows must not see a tooltip half open.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  await Promise.all(document.getAnimations().map(({ finished }) => finished));
   return problems;
 }
 
@@ -132,7 +156,7 @@ async function check(
   }
   commands.push(
     ["eval", `(${inspect.toString()})(${JSON.stringify({ isLight, minTarget: MIN_TARGET_PX })})`],
-    // Again, now that the menu and the table are open.
+    // Again, now that every match shows.
     ["a11y"],
     ["console"],
     ["errors"],

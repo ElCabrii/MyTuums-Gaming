@@ -1,16 +1,9 @@
 import { Bullets, Document, Section } from "../components/document.js";
 import { Layout } from "../components/layout.js";
-import { ContactLink, TextLink } from "../components/link.js";
+import { ContactLink, TextLink } from "../components/ui.js";
 import { formatDate } from "../format.js";
 import { m } from "../paraglide/messages.js";
-import {
-  LEGAL_UPDATED,
-  MYTUUMS_ORIGIN,
-  PATHS,
-  RIOT_DISCLAIMER,
-  SITE_NAME,
-  type PageContext,
-} from "../site.js";
+import { LEGAL_UPDATED, MYTUUMS_ORIGIN, PATHS, type PageContext } from "../site.js";
 
 export function TermsPage(context: PageContext) {
   const { locale } = context;
@@ -19,25 +12,25 @@ export function TermsPage(context: PageContext) {
   return (
     <Layout
       {...context}
-      title={`${title} | ${SITE_NAME}`}
+      title={m.terms_page_title(undefined, o)}
       description={m.terms_description(undefined, o)}
       path={PATHS.terms}
     >
       <Document
         title={title}
         updated={m.legal_updated({ date: formatDate(LEGAL_UPDATED, locale, "long") }, o)}
-        lead={m.terms_lead(undefined, o)}
+        lead={
+          <>
+            {m.terms_lead(undefined, o)}{" "}
+            <TextLink href={`${MYTUUMS_ORIGIN}/terms`}>{m.terms_core_link(undefined, o)}</TextLink>
+          </>
+        }
       >
-        <p class="mt-4">
-          <TextLink href={`${MYTUUMS_ORIGIN}/terms`}>{m.terms_core_link(undefined, o)}</TextLink>
-        </p>
         <Section title={m.terms_service_title(undefined, o)}>
           <p>{m.terms_service_text(undefined, o)}</p>
         </Section>
         <Section title={m.terms_riot_title(undefined, o)}>
           <p>{m.terms_riot_text(undefined, o)}</p>
-          <p lang="en">{RIOT_DISCLAIMER}</p>
-          <p>{m.valve_disclaimer(undefined, o)}</p>
         </Section>
         <Section title={m.terms_profiles_title(undefined, o)}>
           <p>{m.terms_profiles_text(undefined, o)}</p>

@@ -1,8 +1,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { localizePath, parseRiotIdSlug } from "@mytuums-gaming/contract";
+import { html } from "hono/html";
 import { describe, expect, it, vi } from "vitest";
 import { createHandler } from "../src/handler.js";
+import { RankChart } from "../src/components/rank-chart.js";
 import { SAMPLES } from "../src/sample-data.js";
 import { PATHS, RIOT_DISCLAIMER, SITE_NAME } from "../src/site.js";
 import { PRODUCTION } from "./support.js";
@@ -81,8 +83,8 @@ it("keeps languages apart when both are rendered at once", async () => {
   );
   const rendered = await Promise.all(responses.map((response) => response.text()));
   rendered.forEach((page, index) => {
-    expect(page.includes("Ce que vous pourrez lier")).toBe(index % 2 === 1);
-    expect(page.includes("What you will be able to link")).toBe(index % 2 === 0);
+    expect(page.includes("Partagez vos rangs")).toBe(index % 2 === 1);
+    expect(page.includes("Share your ranks")).toBe(index % 2 === 0);
   });
 });
 
@@ -92,12 +94,12 @@ describe.each([
     status: "coming-soon",
     says: {
       en: [
-        "Coming soon to MyTuums",
+        "Steam accounts cannot be linked yet",
         "nothing to unlink today",
         "No gaming account can be linked yet",
       ],
       fr: [
-        "Bientôt sur MyTuums",
+        "Les comptes Steam ne peuvent pas encore être liés",
         "rien à délier aujourd’hui",
         "Aucun compte de jeu ne peut encore",
       ],
@@ -106,8 +108,8 @@ describe.each([
   {
     status: "live",
     says: {
-      en: ["Live on MyTuums", "Choose Unlink", "Steam is the only source in use"],
-      fr: ["Disponible sur MyTuums", "Choisissez Délier", "Steam est la seule source en service"],
+      en: ["Link your account", "choose Unlink", "Steam is the only source in use"],
+      fr: ["Lier votre compte", "choisissez Délier", "Steam est la seule source en service"],
     },
   },
 ])("while Steam linking is $status", ({ status, says }) => {
@@ -121,7 +123,7 @@ describe.each([
       ),
     );
     texts.forEach((text, index) => expect(text).toContain(says[locale][index]));
-    expect(/Live on MyTuums|Disponible sur MyTuums/.test(texts.join())).toBe(isLive);
+    expect(/Link your account|Lier votre compte/.test(texts.join())).toBe(isLive);
     expect(/only source in use|seule source en service/.test(texts.join())).toBe(isLive);
     expect(/nothing to unlink today|rien à délier/.test(texts.join())).toBe(!isLive);
   });
@@ -144,7 +146,9 @@ it.each(pages.filter(({ url }) => url !== "/"))(
 it("says a sample is a sample, of a player who cannot exist", async () => {
   const english = await (await get(PATHS.sampleLol)).text();
   expect(english).toContain("It describes no real player");
-  expect(await (await get(`/fr${PATHS.sampleTft}`)).text()).toContain("Elle ne décrit aucun vrai");
+  expect(await (await get(`/fr${PATHS.sampleTft}`)).text()).toContain(
+    "ne décrit aucun vrai joueur",
+  );
   for (const { gameName, tagLine } of Object.values(SAMPLES)) {
     expect(english).toContain(`${gameName} #${tagLine}`);
     const slug = `${gameName}-${tagLine}`;
@@ -154,6 +158,47 @@ it("says a sample is a sample, of a player who cannot exist", async () => {
   // Structured data would tell search engines that this person exists.
   expect(structuredData(english)).toBeUndefined();
 });
+
+it("lists five matches, and all of them at the address that Show more leads to", async () => {
+  for (const path of SAMPLE_PATHS) {
+    const short = await (await get(path)).text();
+    const link = /<a href="(\?[^"#]+)#more" data-show-more/.exec(short)?.[1];
+    expect(short.match(/<li [^>]*data-more="" hidden=""/g)).toHaveLength(5);
+    const long = await (await get(`${path}${link}`)).text();
+    expect(long).toContain('id="more"');
+    expect(long).not.toMatch(/hidden=""|data-show-more/);
+  }
+});
+
+it("draws a rank chart with straight lines and square marks, even for a single week", async () => {
+  const { history } = SAMPLES.lol;
+  for (const weeks of [history, history.slice(-1)]) {
+    const chart = (await html`${RankChart({ history: weeks, locale: "en" })}`).toString();
+    expect(chart).not.toMatch(/<(path|polyline|circle|linearGradient)/);
+    expect(chart.match(/<rect x="[\d.]+%"/g)).toHaveLength(weeks.length);
+    expect(chart.match(/stroke-width="2"/g) ?? []).toHaveLength(weeks.length - 1);
+    expect(chart).toContain("21 Dec 2026: Emerald II, 64 LP");
+  }
+});
+
+it.each(pages)(
+  "$url joins no words with a separator, and has one filled button at most",
+  async ({ url }) => {
+    const page = await (await get(url)).text();
+    // The text and the attributes a person or a search engine reads.
+    const texts = [
+      ...page
+        .replace(/<script.*?<\/script>/g, "")
+        .matchAll(/>([^<]+)<|(?:content|aria-label)="([^"]+)"/g),
+    ].map(([, text, attribute]) => text ?? attribute);
+    expect(texts.filter((text) => /[\p{L}] ?[|·•–—] ?[\p{L}]| [|·•] /u.test(text ?? ""))).toEqual(
+      [],
+    );
+    // "Skip to content" is filled too, and only keyboard focus shows it.
+    const filled = [...page.matchAll(/<a href="([^"]+)" class="[^"]*bg-primary/g)].slice(1);
+    expect(filled.length).toBeLessThanOrEqual(1);
+  },
+);
 
 it("gives search engines the name of the site, from the home page in either language", async () => {
   for (const url of ["/", "/fr"])
@@ -246,7 +291,7 @@ it("caches hashed assets for good and serves the social image", async () => {
     const response = await get(path);
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
-    // The theme script loads as a classic script; the font must not be inlined.
+    // The script loads as a classic script; the font must not be inlined.
     if (!path.endsWith(".woff2"))
       expect(await response.text()).not.toMatch(/\bimport\b|\bexport\b|url\(["']?data:/);
   }

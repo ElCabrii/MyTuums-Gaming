@@ -1,6 +1,5 @@
 @import "tailwindcss" source("../src");
 
-/* MyTuums' own font and palette, copied from its apps/branding. */
 @font-face {
   font-family: "Inter Variable";
   font-style: normal;
@@ -9,75 +8,89 @@
   src: url("./fonts/inter-latin-wght-normal.woff2") format("woff2-variations");
 }
 
-/* Set by client/theme.ts, so a control that needs it stays hidden without it. */
+/* Set by client/site.ts, so a control that needs it stays hidden without it. */
 @custom-variant js (&:is(.js *));
-@custom-variant light (&:is(.light *));
+@custom-variant dark (&:is(.dark *));
 
+/* The shadcn preset of MyTuums (base-maia, zinc), copied from its apps/web/src/index.css.
+   Change it there first. Only --win and --loss are ours. */
 @theme inline {
-  --font-sans: "Inter Variable", system-ui, sans-serif;
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-border: var(--border);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-link: var(--link);
+  --font-sans: "Inter Variable", sans-serif;
   --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-link: var(--link);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
   --color-win: var(--win);
   --color-loss: var(--loss);
-  --color-notice: var(--notice);
-  --color-notice-foreground: var(--notice-foreground);
-  --color-tier-platinum: var(--tier-platinum);
-  --color-tier-emerald: var(--tier-emerald);
-  --color-tier-diamond: var(--tier-diamond);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
 :root {
+  color-scheme: light;
+  --background: oklch(0.975 0.002 286.375);
+  --foreground: oklch(0.141 0.005 285.823);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.141 0.005 285.823);
+  --primary: oklch(0.5 0.21 3.958);
+  --primary-foreground: oklch(0.971 0.014 343.198);
+  --link: oklch(0.525 0.223 3.958);
+  --secondary: oklch(0.94 0.003 286.375);
+  --secondary-foreground: oklch(0.21 0.006 285.885);
+  --muted: oklch(0.955 0.003 286.375);
+  --muted-foreground: oklch(0.45 0.016 285.938);
+  --border: oklch(0.6 0.012 286.32);
+  --input: oklch(0.58 0.012 286.32);
+  --ring: oklch(0.442 0.017 285.786);
+  --radius: 0.625rem;
+  --win: oklch(0.5 0.13 240);
+  --loss: oklch(0.53 0.17 38);
+}
+
+.dark {
   color-scheme: dark;
   --background: oklch(0.141 0.005 285.823);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.21 0.006 285.885);
+  --card-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.459 0.187 3.815);
+  --primary-foreground: oklch(0.971 0.014 343.198);
+  --link: oklch(0.64 0.2 4);
+  --secondary: oklch(0.274 0.006 286.033);
+  --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.274 0.006 286.033);
   --muted-foreground: oklch(0.705 0.015 286.067);
-  --border: oklch(1 0 0 / 12%);
-  --primary: oklch(0.525 0.223 3.958);
-  --primary-foreground: oklch(0.985 0 0);
-  --link: oklch(0.7 0.18 4);
-  --ring: oklch(0.7 0.18 4);
-  --win: oklch(0.67 0.13 235);
-  --loss: oklch(0.66 0.17 40);
-  --notice: oklch(0.86 0.14 88);
-  --notice-foreground: oklch(0.2 0.03 88);
-  --tier-platinum: oklch(0.74 0.09 195);
-  --tier-emerald: oklch(0.72 0.15 155);
-  --tier-diamond: oklch(0.72 0.12 275);
-}
-
-.light {
-  color-scheme: light;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.141 0.005 285.823);
-  --card: oklch(0.975 0.001 286.375);
-  --muted: oklch(0.94 0.002 286.375);
-  --muted-foreground: oklch(0.5 0.016 285.938);
-  --border: oklch(0.88 0.004 286.32);
-  --link: oklch(0.525 0.223 3.958);
-  --ring: oklch(0.525 0.223 3.958);
-  --win: oklch(0.55 0.13 240);
-  --loss: oklch(0.58 0.18 38);
-  --tier-platinum: oklch(0.55 0.09 195);
-  --tier-emerald: oklch(0.55 0.13 155);
-  --tier-diamond: oklch(0.52 0.16 275);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 36%);
+  --ring: oklch(0.78 0.015 286.067);
+  --win: oklch(0.72 0.13 235);
+  --loss: oklch(0.72 0.16 45);
 }
 
 @layer base {
   * {
-    @apply border-border;
+    @apply border-border outline-ring/50;
+    scrollbar-color: color-mix(in oklch, var(--muted-foreground) 85%, transparent) transparent;
+    scrollbar-width: thin;
   }
   html {
     @apply font-sans;
+    scrollbar-gutter: stable;
   }
   body {
     @apply bg-background text-foreground;
@@ -87,5 +100,43 @@
   }
   button {
     cursor: pointer;
+  }
+}
+
+/* A tooltip opens on hover, a tap or keyboard focus, without JavaScript. Escape closes it
+   (client/site.ts). Not Tailwind's `hover:`, which ignores touch screens. */
+@layer components {
+  .tip {
+    anchor-scope: --tip;
+  }
+  .tip-trigger {
+    anchor-name: --tip;
+  }
+  .tip-content {
+    visibility: hidden;
+    opacity: 0;
+    transition:
+      opacity 100ms,
+      visibility 100ms;
+  }
+  :root:not(.tips-closed) .tip:is(:hover, :focus-visible, :has(:focus-visible)) .tip-content {
+    visibility: visible;
+    opacity: 1;
+  }
+  .tip-anchored {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    z-index: 50;
+  }
+  /* The browser keeps the box on the screen, and below its trigger when there is no room above. */
+  @supports (position-area: top) {
+    .tip-anchored {
+      inset: auto;
+      position: fixed;
+      position-anchor: --tip;
+      position-area: top span-all;
+      position-try-fallbacks: flip-block;
+    }
   }
 }

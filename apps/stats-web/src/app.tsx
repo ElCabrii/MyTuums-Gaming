@@ -14,7 +14,7 @@ import { HomePage } from "./pages/home.js";
 import { NotFoundPage } from "./pages/not-found.js";
 import { OptOutPage } from "./pages/opt-out.js";
 import { PrivacyPage } from "./pages/privacy.js";
-import { SamplePage } from "./pages/sample.js";
+import { ALL_MATCHES, SamplePage } from "./pages/sample.js";
 import { TermsPage } from "./pages/terms.js";
 import { sitemap } from "./search.js";
 import { CONTACT_EMAIL, PATHS } from "./site.js";
@@ -94,7 +94,8 @@ export function createApp(site: Site) {
     ] as const)
       pages.get(path, (c) => {
         c.header("x-robots-tag", sample.robots);
-        return send(c, <SamplePage {...context} game={game} />);
+        const showsAll = c.req.query(ALL_MATCHES.name) === ALL_MATCHES.value;
+        return send(c, <SamplePage {...context} game={game} showsAll={showsAll} />);
       });
 
     const profile = (c: Context<AppEnv>) => {

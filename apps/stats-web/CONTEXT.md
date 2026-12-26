@@ -13,7 +13,7 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 | `src/sample-data.ts`                   | the invented player of the sample pages                           |
 | `src/format.ts`                        | dates, numbers and ranks in both languages                        |
 | `messages/en.json`, `messages/fr.json` | every text a visitor reads                                        |
-| `client/`                              | the styles, the font and the optional theme script                |
+| `client/`                              | the styles, the font and one optional script (theme, Show more)   |
 | `public/`                              | files served as they are, and `_headers` and `.assetsignore`      |
 | `wrangler*.jsonc`                      | one configuration per environment; `wrangler.jsonc` is local only |
 | `tests/`, `scripts/check-pages.ts`     | the unit tests, and the check in a real browser                   |
@@ -34,6 +34,18 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 - **French punctuation has its own spaces:** `\u00a0` before `:`, and `\u202f` before `;`,
   `!` and `?`, written as escapes in `fr.json` so that they stay visible. Text that code
   joins with `": "` breaks this: use a message.
+- **The look is that of MyTuums.** `client/styles.css` copies the tokens of its shadcn preset,
+  and `src/components/ui.tsx` the classes of its buttons, badges, cards and tooltip. Change
+  them there first. Only `--win` and `--loss` are ours.
+- **Secondary explanations go in a tooltip**, which CSS alone opens on hover, tap or focus.
+- **What a visitor opens stays in the address:** the game is in the path, and "Show more" is
+  `?matches=all`. The script only saves the page load.
+- **A rank chart has straight lines and square marks**, and a single week shows as one mark.
+- **The logos of Riot Games are in one file**, `src/components/logo.tsx`. Its
+  [developer policy](https://developer.riotgames.com/policies/general) allows them only where
+  their use is "inevitable to serve the core value of the product". If Riot objects, show the
+  `name` of each instead.
+- **`public/og.png` is `public/og.svg`** drawn by a browser with the site's own font.
 - **`/live` names the version that answers**, by its tag or else its ID, so that a deploy
   can wait for its own.
 
@@ -50,8 +62,9 @@ writes, so build first.
 
 `check:pages` needs `agent-browser`. Run it after a visual change. In both languages, both
 themes and seven widths, it looks for sideways scrolling, text wider than its box, a word
-cut in two, a header on two rows, targets under 24 px, console errors, failed or foreign
-requests, cookies and axe violations.
+cut in two, a header on two rows, a box with a border inside another, a tooltip that stays
+closed or leaves the page, targets under 24 px, console errors, failed or foreign requests,
+cookies and axe violations.
 
 The steps for Riot's domain check, `RIOT_VERIFY_TOKEN`, are in
 [docs/operations.md](../../docs/operations.md#prove-the-domain-to-riot).
