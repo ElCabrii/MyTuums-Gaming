@@ -8,7 +8,7 @@ workspace you change: it has the invariants.
 
 | Workspace                                                               | Package                         | Owns                                                                       |
 | ----------------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------- |
-| `apps/gaming-api` ([context](apps/gaming-api/CONTEXT.md))               | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, proof verification          |
+| `apps/gaming-api` ([context](apps/gaming-api/CONTEXT.md))               | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, sign-in proofs, opt-outs    |
 | `apps/gaming-ingest` ([context](apps/gaming-ingest/CONTEXT.md))         | `@mytuums-gaming/gaming-ingest` | private Worker: Riot syncs, their queues, Cron and backfill, Riot's limits |
 | `apps/stats-web` ([context](apps/stats-web/CONTEXT.md))                 | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                                |
 | `packages/db` ([context](packages/db/CONTEXT.md))                       | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI    |
@@ -18,8 +18,9 @@ workspace you change: it has the invariants.
 | `packages/tsconfig`                                                     | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                             |
 | `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of both built Workers together                                    |
 
-Phase 1A is implemented and not deployed. Of Phase 1B, `apps/gaming-ingest` reads Riot, and
-nobody can link a Riot account yet ([what it still needs](docs/phase-1b.md)). Only the owner deploys
+Phase 1A is implemented. Of Phase 1B, `apps/gaming-ingest` reads Riot and `apps/gaming-api` links,
+serves and opts out Riot accounts, but `RIOT_LINKING_STATUS` keeps both closed and `stats-web` does
+not show them yet ([what is left](docs/phase-1b.md)). Only the owner deploys
 ([how](docs/operations.md#deploy)). CI runs the same checks as `pnpm verify` and deploys
 nothing ([context](.github/CONTEXT.md)).
 
@@ -35,6 +36,8 @@ nothing ([context](.github/CONTEXT.md)).
 | Who may call, and what each call logs     | `apps/gaming-api/src/rpc.ts`                                                                                                                  |
 | How a library is sorted                   | `librarySorts` in `apps/gaming-api/src/internal-service.ts`, with an index for it                                                             |
 | Steam sync, IGDB matching, cleanup        | `apps/gaming-api/src/cron.ts`                                                                                                                 |
+| Opting out of Riot, and its journal       | `apps/gaming-api/src/opt-out.ts`                                                                                                              |
+| What a match card or a profile shows      | `apps/gaming-api/src/matches.ts` and `riot-profile.ts`                                                                                        |
 | Riot syncs, their queues and the backfill | `apps/gaming-ingest/src`, by [its context](apps/gaming-ingest/CONTEXT.md)                                                                     |
 | A message that asks for a Riot sync       | `apps/gaming-ingest/src/messages.ts`                                                                                                          |
 | A table, an index or a constraint         | `packages/db/src/schema/gaming.ts`, then `pnpm db:generate`                                                                                   |
@@ -77,10 +80,12 @@ nothing ([context](.github/CONTEXT.md)).
 - **A migration leaves the version before it working.** It runs before the Workers are
   replaced, and a rollback does not undo it.
 - **`MAINTENANCE_MODE=writes-blocked` stops every write, the Cron included.**
-  `INGEST_MODE=paused` stops only the providers: expired nonces, ended links and private
-  libraries are still deleted on time.
+  `INGEST_MODE=paused` stops only the providers: expired nonces, ended links, private
+  libraries and matches older than 13 months are still deleted on time, and opt-outs still finish.
 - **While the Cron runs, no private library outlives its eighth day.** Only a public reading or the
   deletion clears `private_since`; pausing, resuming or a failing Steam does not.
+- **`RIOT_LINKING_STATUS` of `gaming-api` opens Riot's sign-in**, for links and opt-outs. While it is
+  `coming-soon`, `beginLink` and `beginOptOut` answer `PROVIDER_DISABLED`.
 - **`STEAM_LINKING_STATUS` tells the public what is true.** It stays `coming-soon` in
   production until MyTuums lets people link Steam.
 - **Placement belongs on `stats-web`.** Cloudflare ignores it on an RPC callee.

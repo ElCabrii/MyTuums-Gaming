@@ -26,6 +26,14 @@ DATABASE_URL=postgres://gaming_app:gaming_local_only@127.0.0.1:55444/mytuums_gam
 STEAM_WEB_API_KEY=mock
 IGDB_CLIENT_ID=mock
 IGDB_CLIENT_SECRET=mock
+RSO_CLIENT_ID=mock
+PRIVACY_HMAC_KEY=only-for-this-machine-0123456789abcdef
+```
+
+Riot's sign-in also needs a key of its own there, which the mock does not check:
+
+```bash
+printf 'RSO_PRIVATE_KEY="%s"\n' "$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | awk '{printf "%s\\n", $0}')" >> apps/gaming-api/.dev.vars
 ```
 
 Then, with one terminal for each of the last three:

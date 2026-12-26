@@ -1,4 +1,5 @@
 import {
+  deleteExpiredHistory,
   EnvironmentMismatchError,
   newId,
   schema,
@@ -25,7 +26,8 @@ import {
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import * as z from "zod";
-import { readConfig, type GamingConfig, type GamingEnv } from "./config.js";
+import { readConfig, type GamingBindings, type GamingConfig, type GamingEnv } from "./config.js";
+import { replayOptOuts } from "./opt-out.js";
 import { reportMismatch, reportProviderFailure } from "./rpc.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
@@ -180,6 +182,7 @@ function recordFailure(db: Database, claim: Claim, code: string, retryAfterSecon
 /** One run of the Cron: its configuration, its Steam client and its totals. */
 interface Run {
   config: GamingConfig;
+  bindings: GamingBindings;
   steam: SteamWebApiClient;
   requestId: string;
   handled: number;
@@ -713,6 +716,14 @@ function deleteExpired(run: Run): Promise<void> {
 }
 
 /**
+ * Riot's matches and rank points end after 13 months. One batch a minute is far more than a day
+ * brings, so nothing has to run twice.
+ */
+async function deleteHistory(run: Run): Promise<void> {
+  await withGamingDb(run, (db) => deleteExpiredHistory(db));
+}
+
+/**
  * A private library is deleted when a reading confirms its seventh day, but a paused
  * or opted-out account is never read again, so the last reading decides. While
  * ingestion is paused that is every account. The others get one more day for that
@@ -777,9 +788,9 @@ export async function runCron(env: GamingEnv): Promise<void> {
       apiKey: config.STEAM_WEB_API_KEY,
       baseUrl: config.STEAM_API_BASE_URL,
     });
-    const run: Run = { config, steam, requestId, handled: 0, failures: 0 };
-    const steps =
-      config.INGEST_MODE === "paused" ? [deleteExpired] : [syncSteam, matchGames, deleteExpired];
+    const run: Run = { config, bindings: env, steam, requestId, handled: 0, failures: 0 };
+    const promised = [replayOptOuts, deleteExpired, deleteHistory];
+    const steps = config.INGEST_MODE === "paused" ? promised : [syncSteam, matchGames, ...promised];
     for (const step of steps) {
       await isolate(run, step.name, () => step(run));
     }

@@ -263,6 +263,9 @@ importers:
       '@mytuums-gaming/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@mytuums-gaming/gaming-ingest':
+        specifier: workspace:*
+        version: link:../gaming-ingest
       '@mytuums-gaming/observability':
         specifier: workspace:*
         version: link:../../packages/observability

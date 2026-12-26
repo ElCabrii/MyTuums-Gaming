@@ -5,12 +5,12 @@ this, and a paid resource needs their approval first.
 
 ## Resources
 
-|              | Preview                                                                               | Production                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Site         | `preview-stats.mytuums.com`, behind Access                                            | `stats.mytuums.com`                                                                                |
-| Workers      | `mytuums-gaming-preview-api`, `mytuums-gaming-preview-stats`                          | `mytuums-gaming-production-api`, `mytuums-gaming-production-stats`                                 |
-| Postgres 18  | the database `mytuums_gaming` on MyTuums's own preview branch, `5cvdpl88im3b`: **$0** | its own PlanetScale cluster `mytuums-gaming`, one PS-5 node, branch `8turrfs1kds0`: **$5 a month** |
-| EU R2 bucket | `mytuums-gaming-preview-public`                                                       | `mytuums-gaming-production-public`                                                                 |
+|               | Preview                                                                               | Production                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Site          | `preview-stats.mytuums.com`, behind Access                                            | `stats.mytuums.com`                                                                                |
+| Workers       | `mytuums-gaming-preview-api`, `mytuums-gaming-preview-stats`                          | `mytuums-gaming-production-api`, `mytuums-gaming-production-stats`                                 |
+| Postgres 18   | the database `mytuums_gaming` on MyTuums's own preview branch, `5cvdpl88im3b`: **$0** | its own PlanetScale cluster `mytuums-gaming`, one PS-5 node, branch `8turrfs1kds0`: **$5 a month** |
+| EU R2 buckets | `mytuums-gaming-preview-public`, `mytuums-gaming-preview-state`                       | `mytuums-gaming-production-public`, `mytuums-gaming-production-state`                              |
 
 One node has no standby: while PlanetScale repairs or resizes it, the database is away.
 
@@ -23,23 +23,27 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 
 <!-- docs:check=worker-variables -->
 
-| Name                   | Worker                        | What it does                                                                |
-| ---------------------- | ----------------------------- | --------------------------------------------------------------------------- |
-| `ENVIRONMENT`          | all                           | `development`, `test`, `preview` or `production`                            |
-| `MAINTENANCE_MODE`     | `gaming-api`, `gaming-ingest` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers)) |
-| `INGEST_MODE`          | `gaming-api`, `gaming-ingest` | `on` or `paused`                                                            |
-| `DATABASE_URL`         | `gaming-api`, `gaming-ingest` | secret: the app login on the pooled port `6432`, with `sslmode=require`     |
-| `STEAM_WEB_API_KEY`    | `gaming-api`                  | secret                                                                      |
-| `IGDB_CLIENT_ID`       | `gaming-api`                  | secret, from a Twitch application of its own, not the one MyTuums uses      |
-| `IGDB_CLIENT_SECRET`   | `gaming-api`                  | secret, from the same application                                           |
-| `RIOT_API_KEY`         | `gaming-ingest`               | secret: Riot's Personal key in preview, the Production key in production    |
-| `STATS_ORIGIN`         | `stats-web`                   | the only address the site answers on                                        |
-| `ACCESS_MODE`          | `stats-web`                   | `access` in preview, `public` in production                                 |
-| `ACCESS_TEAM_DOMAIN`   | `stats-web`                   | preview only: the Access team                                               |
-| `ACCESS_AUDIENCE`      | `stats-web`                   | preview only: the audience tag of the Access application                    |
-| `PUBLIC_PROFILE_SCOPE` | `stats-web`                   | which profiles can be public at most: `sample` or `opted-in`                |
-| `STEAM_LINKING_STATUS` | `stats-web`                   | `coming-soon` or `live` ([when to change it](#open-steam-linking))          |
-| `RIOT_VERIFY_TOKEN`    | `stats-web`                   | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))       |
+| Name                   | Worker                        | What it does                                                                            |
+| ---------------------- | ----------------------------- | --------------------------------------------------------------------------------------- |
+| `ENVIRONMENT`          | all                           | `development`, `test`, `preview` or `production`                                        |
+| `MAINTENANCE_MODE`     | `gaming-api`, `gaming-ingest` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers))             |
+| `INGEST_MODE`          | `gaming-api`, `gaming-ingest` | `on` or `paused`                                                                        |
+| `DATABASE_URL`         | `gaming-api`, `gaming-ingest` | secret: the app login on the pooled port `6432`, with `sslmode=require`                 |
+| `STEAM_WEB_API_KEY`    | `gaming-api`                  | secret                                                                                  |
+| `IGDB_CLIENT_ID`       | `gaming-api`                  | secret, from a Twitch application of its own, not the one MyTuums uses                  |
+| `IGDB_CLIENT_SECRET`   | `gaming-api`                  | secret, from the same application                                                       |
+| `RIOT_API_KEY`         | `gaming-ingest`               | secret: Riot's Personal key in preview, the Production key in production                |
+| `RIOT_LINKING_STATUS`  | `gaming-api`                  | `coming-soon` or `live` ([when to change it](#open-riot-linking))                       |
+| `STATS_ORIGIN`         | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot sends people back after an opt-out |
+| `ACCESS_MODE`          | `stats-web`                   | `access` in preview, `public` in production                                             |
+| `ACCESS_TEAM_DOMAIN`   | `stats-web`                   | preview only: the Access team                                                           |
+| `ACCESS_AUDIENCE`      | `stats-web`                   | preview only: the audience tag of the Access application                                |
+| `PUBLIC_PROFILE_SCOPE` | `stats-web`                   | which profiles can be public at most: `sample` or `opted-in`                            |
+| `STEAM_LINKING_STATUS` | `stats-web`                   | `coming-soon` or `live` ([when to change it](#open-steam-linking))                      |
+| `RIOT_VERIFY_TOKEN`    | `stats-web`                   | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))                   |
+
+`gaming-api` takes three more secrets once Riot linking is open: `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY`
+and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)).
 
 `stats-web` takes no secret. A value typed in the Cloudflare dashboard is lost at the next
 deploy, except for a secret.
@@ -102,15 +106,22 @@ and only to port `6432`, so a long migration is safe.
 Preview shares its PgBouncer with MyTuums, which reports both as set since 2026-12-05. Check
 them there, and change nothing without looking at MyTuums too.
 
-### 3. The bucket
+### 3. The buckets
 
 ```bash
 pnpm --filter @mytuums-gaming/gaming-api exec wrangler r2 bucket create \
   mytuums-gaming-preview-public --jurisdiction eu
+pnpm --filter @mytuums-gaming/gaming-api exec wrangler r2 bucket create \
+  mytuums-gaming-preview-state --jurisdiction eu
+pnpm --filter @mytuums-gaming/gaming-api exec wrangler r2 bucket lifecycle add \
+  mytuums-gaming-preview-state opt-outs opt-out/ --expire-days 90 --jurisdiction eu
 ```
 
-The jurisdiction can never be changed later. A deploy never creates a bucket: it stops when
-this one is missing.
+The jurisdiction can never be changed later. A deploy never creates a bucket. It stops when the
+first one is missing, and does not check the second one yet.
+
+`state` holds the journal of [opt-outs](architecture.md#opting-out). Keep it private. The rule is
+what deletes an entry after 90 days, as long as a backup could bring the account back: no code does.
 
 ### 4. The secrets
 
@@ -253,6 +264,22 @@ Once MyTuums lets people link Steam, set `STEAM_LINKING_STATUS` to `live` in
 `apps/stats-web/wrangler.production.jsonc`, move `LEGAL_UPDATED` in
 `apps/stats-web/src/site.ts` with it, and deploy. Until then the site says that it is coming.
 
+## Open Riot linking
+
+Riot gives its sign-in to Production keys only. Once it has approved ours, for each environment:
+
+1. Register both addresses that Riot may send people back to after an opt-out:
+   `/opt-out/callback` and `/fr/opt-out/callback` on `STATS_ORIGIN`. MyTuums has its own.
+2. Set `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY` (the private key as PKCS#8 PEM or as a JWK) and
+   `PRIVACY_HMAC_KEY` (at least 32 random characters, another one in each environment), as
+   [the other secrets](#4-the-secrets). Keep a copy of the last one:
+   [it cannot simply be changed](security.md#opting-out).
+3. In the wrangler file of `gaming-api`, set `RIOT_LINKING_STATUS` to `live` and add the three names
+   to `secrets.required`, and deploy. Without one of them the Worker refuses to run.
+
+Back to `coming-soon` stops new links and opt-outs. Accounts that are linked stay. The Cron still
+finishes the journal as long as `PRIVACY_HMAC_KEY` is there.
+
 ## Logs
 
 Each Worker writes one line per request, message or run to Cloudflare Workers Logs. No line holds an ID, a
@@ -264,6 +291,7 @@ name, an address with its query, SQL or a secret ([why](security.md#logs)).
 | `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which                                                        |
 | `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                                                                                    |
 | `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day                                                        |
+| `opt_out_completed`                         | someone came back from Riot to opt out. `outcome` is `done`, `expired` or `unavailable`. It never says whether the account was known              |
 | `riot_ingest_completed`                     | a sync ended, with how many matches it stored. With `operation` `schedule`, Riot's Cron is alive: one line a minute, with how many rows it queued |
 | `riot_ingest_failed`                        | Riot refused or was too slow, or something unexpected. The sync is tried again, later each time, up to a day                                      |
 | `riot_rate_limited`                         | Riot answered 429. `outcome` says whose limit it was. Often, it means that something else uses the key                                            |

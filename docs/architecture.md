@@ -9,7 +9,7 @@ design and its reasons. [CONTEXT.md](../CONTEXT.md) says where a change goes.
 
 ```text
 apps/stats-web          → contract, observability
-apps/gaming-api         → contract, observability, providers, db
+apps/gaming-api         → contract, observability, providers, db, gaming-ingest (its messages only)
 apps/gaming-ingest      → observability, providers, db
 packages/db, providers  → observability
 packages/contract       → no other package
@@ -38,6 +38,9 @@ flowchart LR
   Ingest --> Backfill[RiotBackfill Workflow]
   Ingest --> Pool
   Ingest --> Riot
+  Api -- a sync is due --> Queues
+  Api -- opt-outs --> Journal[(R2)]
+  Api -- sign-in --> Riot
   Api --> Steam
   Api --> IGDB
 ```
@@ -45,7 +48,7 @@ flowchart LR
 - **`gaming-api` has no address.** Only a Service Binding reaches it, and the props of that
   binding say who calls and from which environment.
 - **`gaming-ingest` has no address and no RPC service.** Its queues, its Cron and its Workflow
-  start it. Nothing sends to its interactive queue from outside yet.
+  start it. `gaming-api` sends to its interactive queue when someone links or refreshes.
 - **Placement sits on the caller.** Cloudflare runs a called Worker next to its caller and
   ignores `placement` on it. So `stats-web` carries `aws:eu-central-1`, next to the database
   in Frankfurt, and so does the MyTuums app.
@@ -59,17 +62,19 @@ flowchart LR
 `packages/db/src/schema/gaming.ts`
 
 MyTuums makes a random `linkId` for each linked account. It is the only ID that both sides
-know, so neither database alone tells which person owns which Steam account.
+know, so neither database alone tells which person owns which gaming account.
 
 | MyTuums keeps                                     | Gaming keeps                                      |
 | ------------------------------------------------- | ------------------------------------------------- |
-| who the person is, and who may see their games    | the ID and the name of the Steam account          |
+| who the person is, and who may see their games    | the ID and the name of the gaming account         |
 | the `linkId`, and what the person chose to share  | the library, and when it is read again            |
 | whether the account is banned or is being deleted | only the result: `paused`, for that same `linkId` |
 
 ## Linking an account
 
 **Source of truth:** `apps/gaming-api/src/internal-service.ts`
+
+For Steam:
 
 1. `beginLink` returns Steam's sign-in address, and MyTuums sends the person there.
 2. Steam sends them back to MyTuums, which passes Steam's signed answer and a new `linkId`
@@ -81,8 +86,48 @@ know, so neither database alone tells which person owns which Steam account.
 5. The next run of the Cron reads the library.
 
 Linking and unlinking the same `linkId` wait for each other. An unlink leaves its ID in
-`ended_link` for seven days, so a link that arrives late is refused. A Steam account that
+`ended_link` for seven days, so a link that arrives late is refused. An account that
 someone else has linked answers `ALREADY_LINKED`: it is never moved.
+
+Riot differs in three ways. Its proof is a code, which Gaming
+[exchanges itself](security.md#riot-sign-in). The first sync is a message to `gaming-ingest`, sent
+after the commit. And the link ends an earlier [opt-out](#opting-out) of that account. A Riot
+profile starts hidden, until its owner asks for a public one.
+
+An unlink takes the account out of its matches, and deletes each match that no linked player is
+left in.
+
+## Opting out
+
+**Source of truth:** `apps/gaming-api/src/opt-out.ts`
+
+Anyone can remove their Riot account from the public site, without an account on MyTuums.
+
+1. `beginOptOut` returns Riot's sign-in address. Nothing is stored: the `state` is
+   [signed](security.md#opting-out), and lasts 30 minutes.
+2. `completeOptOut` exchanges Riot's code, and so learns whose account it is.
+3. It writes the opt-out to the journal in R2. From here on it will happen.
+4. One transaction stores the hash of the account in `suppression`. If the account is linked, it
+   also ends the link, deletes the account and its matches, and raises `privacy_epoch`, which
+   empties the cache of `stats-web`.
+5. The answer is `done`, whether the account was known or not. MyTuums learns which link ended from
+   `reconcileLinks`, once a day.
+
+Each minute, the Cron compares the journal with `suppression` and carries out what is missing: an
+opt-out that was cut off after step 3, or all of those that a restored database has forgotten. An
+account that was linked again since is left alone.
+
+## A Riot profile
+
+**Source of truth:** `apps/gaming-api/src/public-service.ts`,
+`apps/gaming-api/src/riot-profile.ts`
+
+`resolveProfile` finds a profile by its game, region and Riot ID, in any spelling, and names the one
+right address. When two accounts have the same name, because one gave it up, the public one that was
+linked or read last has it. The other methods ask by account, and check again that it is public.
+
+A refresh, by its owner or by a visitor, makes the account and its games due at once, and then
+nobody can ask again for 15 minutes.
 
 ## A page of the public site
 
@@ -116,7 +161,7 @@ cause is in Gaming's logs, and never in the error that the caller sees.
 
 **Source of truth:** `apps/gaming-api/src/cron.ts`
 
-Each minute runs three steps. One that fails does not stop the next.
+Each minute runs five steps. One that fails does not stop the next.
 
 1. **Steam.** It leases up to 40 due syncs for five minutes, then asks Steam for five
    libraries at a time and stores what changed. An account is read once a day. The full list
@@ -126,8 +171,13 @@ Each minute runs three steps. One that fails does not stop the next.
    does not count as one of those times.
 2. **IGDB.** It matches up to 500 Steam apps, 250 in one request. An app that IGDB does not
    know is asked about again after 30 days.
-3. **Deletions.** Ended links go after seven days, used sign-in nonces after one, and
+3. **Opt-outs.** It carries out those of the [journal](#opting-out) that the database does not know,
+   up to ten.
+4. **Deletions.** Ended links go after seven days, used sign-in nonces after one, and
    libraries once they have been private for seven days.
+5. **Old matches.** Matches and rank points go after 13 months.
+
+The last three also run while the providers are paused.
 
 No database connection stays open while Steam or IGDB is asked.
 

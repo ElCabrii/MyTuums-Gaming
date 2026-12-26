@@ -7,11 +7,17 @@ import {
   type RpcResult,
   type StatsPublicProps,
 } from "@mytuums-gaming/contract";
-import { DeadlinePassed, EnvironmentMismatchError } from "@mytuums-gaming/db";
+import {
+  DeadlinePassed,
+  EnvironmentMismatchError,
+  withGamingDb,
+  type Transaction,
+} from "@mytuums-gaming/db";
 import { emitStructuredEvent, reportBackendFailure } from "@mytuums-gaming/observability";
 import type { ProviderError } from "@mytuums-gaming/providers";
+import { sql } from "drizzle-orm";
 import * as z from "zod";
-import { readConfig, type GamingConfig, type GamingEnv } from "./config.js";
+import { readConfig, type GamingBindings, type GamingConfig, type GamingEnv } from "./config.js";
 
 export type CallerProps = GamingInternalProps | StatsPublicProps;
 const callerPropsSchema = z.union([gamingInternalPropsSchema, statsPublicPropsSchema]);
@@ -26,6 +32,7 @@ export class RpcFailure extends Error {
 
 export interface RpcContext {
   config: GamingConfig;
+  bindings: GamingBindings;
   call: Call;
 }
 
@@ -56,6 +63,27 @@ export function reportProviderFailure(error: ProviderError, requestId?: string):
     status: error.status,
     requestId,
   });
+}
+
+/**
+ * One transaction that verifies the caller's deadline right before it commits: past it,
+ * the caller has given up and may already have told the user that nothing happened.
+ */
+export function commitInTime<T>(
+  context: RpcContext,
+  work: (tx: Transaction) => Promise<T>,
+): Promise<T> {
+  return withGamingDb(context, (db) =>
+    db.transaction(async (tx) => {
+      const result = await work(tx);
+      // Last, so that time spent waiting for a lock counts.
+      const { rows } = await tx.execute<{ in_time: boolean }>(
+        sql`select clock_timestamp() < ${context.call.deadline}::timestamptz as in_time`,
+      );
+      if (!rows[0]?.in_time) throw new DeadlinePassed();
+      return result;
+    }),
+  );
 }
 
 /**
@@ -106,7 +134,7 @@ export async function runRpc<Input extends z.ZodType, T, E extends string>(
     const parsedInput = inputSchema.safeParse(input);
     if (!parsedInput.success) return failure("INVALID_ARGUMENT");
     if (writes && config.MAINTENANCE_MODE === "writes-blocked") return failure("MAINTENANCE");
-    return run({ config, call: parsedCall }, parsedInput.data);
+    return run({ config, bindings: env, call: parsedCall }, parsedInput.data);
   };
 
   let result: RpcResult<T, E>;

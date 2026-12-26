@@ -14,11 +14,14 @@ import { createPublicService } from "./public-service.js";
 type Input<Name extends keyof InternalContract> = Parameters<
   NonNullable<InternalContract[Name]>
 >[1];
+type PublicInput<Name extends Exclude<keyof PublicContract, "health">> = Parameters<
+  NonNullable<PublicContract[Name]>
+>[1];
 
 /** Bound by MyTuums only. RPC exposes prototype methods, hence one line for each. */
 export class GamingInternalService
   extends WorkerEntrypoint<GamingEnv, GamingInternalProps>
-  implements InternalContract
+  implements Required<InternalContract>
 {
   readonly #service = createInternalService(this.env, this.ctx.props);
 
@@ -43,6 +46,15 @@ export class GamingInternalService
   requestRefresh(call: Call, input: Input<"requestRefresh">) {
     return this.#service.requestRefresh(call, input);
   }
+  listRecentMatches(call: Call, input: Input<"listRecentMatches">) {
+    return this.#service.listRecentMatches(call, input);
+  }
+  getMatchCard(call: Call, input: Input<"getMatchCard">) {
+    return this.#service.getMatchCard(call, input);
+  }
+  getSharedMatches(call: Call, input: Input<"getSharedMatches">) {
+    return this.#service.getSharedMatches(call, input);
+  }
   reconcileLinks(call: Call, input: Input<"reconcileLinks">) {
     return this.#service.reconcileLinks(call, input);
   }
@@ -51,10 +63,30 @@ export class GamingInternalService
 /** Bound by stats-web only. */
 export class StatsPublicService
   extends WorkerEntrypoint<GamingEnv, StatsPublicProps>
-  implements PublicContract
+  implements Required<PublicContract>
 {
+  readonly #service = createPublicService(this.env, this.ctx.props);
+
   health(call: Call) {
-    return createPublicService(this.env, this.ctx.props).health(call);
+    return this.#service.health(call);
+  }
+  resolveProfile(call: Call, input: PublicInput<"resolveProfile">) {
+    return this.#service.resolveProfile(call, input);
+  }
+  loadProfilePage(call: Call, input: PublicInput<"loadProfilePage">) {
+    return this.#service.loadProfilePage(call, input);
+  }
+  loadMatchPage(call: Call, input: PublicInput<"loadMatchPage">) {
+    return this.#service.loadMatchPage(call, input);
+  }
+  requestPublicRefresh(call: Call, input: PublicInput<"requestPublicRefresh">) {
+    return this.#service.requestPublicRefresh(call, input);
+  }
+  beginOptOut(call: Call, input: PublicInput<"beginOptOut">) {
+    return this.#service.beginOptOut(call, input);
+  }
+  completeOptOut(call: Call, input: PublicInput<"completeOptOut">) {
+    return this.#service.completeOptOut(call, input);
   }
 }
 

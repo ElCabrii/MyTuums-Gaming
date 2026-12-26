@@ -8,6 +8,7 @@ import {
 } from "@mytuums-gaming/providers/mock-server";
 import { and, eq, isNull, sql, type SQLWrapper } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { fakeBindings } from "./bindings.js";
 import { startProviders } from "./providers.js";
 import type { GamingEnv } from "../src/config.js";
 import { findDueSyncs, findUnreadPrivateLibraries, runCron } from "../src/cron.js";
@@ -27,6 +28,7 @@ const logged: string[] = [];
 beforeAll(async () => {
   [database, providers] = await Promise.all([createTestDatabase(), startProviders()]);
   env = {
+    ...fakeBindings().bindings,
     ENVIRONMENT: "test",
     MAINTENANCE_MODE: "off",
     INGEST_MODE: "on",
@@ -53,6 +55,7 @@ beforeEach(async () => {
     await db.delete(gameExternalId);
     await db.delete(gameTitle);
     await db.delete(openidNonce);
+    await db.delete(endedLink);
   });
 });
 afterEach(() => providers.during.clear());
@@ -189,18 +192,6 @@ describe("linking", () => {
     expect(await inDb((db) => db.$count(platformAccount))).toBe(0);
   });
 
-  test("Riot is refused in Phase 1A", async () => {
-    const proof = {
-      kind: "riot_rso" as const,
-      code: "code",
-      codeVerifier: "v".repeat(43),
-      nonce: "n".repeat(32),
-      redirectUri: "https://mytuums.com/link/riot",
-    };
-    const input = { provider: "riot" as const, linkId: newId(), existingUserLinkIds: [], proof };
-    expect(await service.linkAccount(call(), input)).toMatchObject(code("PROOF_INVALID"));
-  });
-
   test("a write freeze refuses a link before the person signs in at Steam", async () => {
     const input = {
       provider: "steam" as const,
@@ -251,10 +242,13 @@ test("reconcileLinks pages through every link, for core-jobs only", async () => 
   ].sort();
   const jobs = createInternalService(env, { ...app, caller: "core-jobs" });
   const first = await jobs.reconcileLinks(call(), { limit: 2 });
-  expect(first).toEqual({ ok: true, data: { linkIds: links.slice(0, 2), nextCursor: links[1] } });
+  expect(first).toEqual({
+    ok: true,
+    data: { linkIds: links.slice(0, 2), endedLinkIds: [], nextCursor: links[1] },
+  });
   expect(await jobs.reconcileLinks(call(), { limit: 2, cursor: links[1] })).toEqual({
     ok: true,
-    data: { linkIds: links.slice(2), nextCursor: null },
+    data: { linkIds: links.slice(2), endedLinkIds: [], nextCursor: null },
   });
   expect(await jobs.reconcileLinks(call(), { limit: 2, cursor: "no" })).toMatchObject(
     code("INVALID_ARGUMENT"),

@@ -1,4 +1,5 @@
 import { environmentSchema } from "@mytuums-gaming/contract";
+import type { RiotSyncMessage } from "@mytuums-gaming/gaming-ingest/messages";
 import { assertLoopbackOrigin } from "@mytuums-gaming/providers";
 import * as z from "zod";
 
@@ -15,18 +16,42 @@ const configSchema = z
     /** Without both, games keep waiting for their IGDB match and everything else works. */
     IGDB_CLIENT_ID: z.string().optional(),
     IGDB_CLIENT_SECRET: z.string().optional(),
+    /** "live" once Riot has approved its sign-in. It then needs the four below. */
+    RIOT_LINKING_STATUS: z.enum(["coming-soon", "live"]).default("coming-soon"),
+    RSO_CLIENT_ID: z.string().min(1).optional(),
+    RSO_PRIVATE_KEY: z.string().min(1).optional(),
+    /** Signs the opt-outs. Never change it: what the old one signed would no longer be found. */
+    PRIVACY_HMAC_KEY: z.string().min(32).optional(),
+    /** Where Riot sends people back after an opt-out. */
+    STATS_ORIGIN: z
+      .url({ protocol: /^https?$/ })
+      .refine((url) => new URL(url).origin === url)
+      .optional(),
     STEAM_API_BASE_URL: mockUrl,
     STEAM_OPENID_ENDPOINT: mockUrl,
     IGDB_API_BASE_URL: mockUrl,
     IGDB_TOKEN_URL: mockUrl,
+    RIOT_AUTHORIZE_URL: mockUrl,
+    RIOT_TOKEN_URL: mockUrl,
+    RIOT_ACCOUNT_BASE_URL: mockUrl,
   })
   .superRefine((env, context) => {
+    if (env.RIOT_LINKING_STATUS === "live") {
+      const { RSO_CLIENT_ID, RSO_PRIVATE_KEY, PRIVACY_HMAC_KEY, STATS_ORIGIN } = env;
+      const needed = { RSO_CLIENT_ID, RSO_PRIVATE_KEY, PRIVACY_HMAC_KEY, STATS_ORIGIN };
+      for (const [name, value] of Object.entries(needed)) {
+        if (!value) context.addIssue({ code: "custom", path: [name] });
+      }
+    }
     const local = env.ENVIRONMENT === "development" || env.ENVIRONMENT === "test";
     const overrides = {
       STEAM_API_BASE_URL: env.STEAM_API_BASE_URL,
       STEAM_OPENID_ENDPOINT: env.STEAM_OPENID_ENDPOINT,
       IGDB_API_BASE_URL: env.IGDB_API_BASE_URL,
       IGDB_TOKEN_URL: env.IGDB_TOKEN_URL,
+      RIOT_AUTHORIZE_URL: env.RIOT_AUTHORIZE_URL,
+      RIOT_TOKEN_URL: env.RIOT_TOKEN_URL,
+      RIOT_ACCOUNT_BASE_URL: env.RIOT_ACCOUNT_BASE_URL,
     };
     for (const [name, url] of Object.entries(overrides)) {
       if (url === undefined) continue;
@@ -40,8 +65,26 @@ const configSchema = z
   });
 
 /** The Worker's variables and secrets, before `readConfig` has checked them. */
-export type GamingEnv = z.input<typeof configSchema>;
+export type GamingVariables = z.input<typeof configSchema>;
 export type GamingConfig = z.output<typeof configSchema>;
+
+/** What this Worker is bound to, as far as it is used, so that a test can stand in for it. */
+export interface GamingBindings {
+  /** gaming-ingest reads it. `account_sync` is the truth, so a lost message only costs time. */
+  INTERACTIVE_QUEUE: {
+    sendBatch(messages: { body: RiotSyncMessage }[]): Promise<object | void>;
+  };
+  /** The journal of opt-outs. The bucket itself deletes what is older than 90 days. */
+  STATE_BUCKET: {
+    put(key: string, value: string): Promise<object | null>;
+    list(options: {
+      prefix: string;
+      cursor?: string;
+    }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
+    delete(keys: string[]): Promise<void>;
+  };
+}
+export type GamingEnv = GamingVariables & GamingBindings;
 
 /** Names the wrong variables, never their values. */
 export class ConfigError extends Error {
@@ -51,8 +94,23 @@ export class ConfigError extends Error {
   }
 }
 
-export function readConfig(env: GamingEnv): GamingConfig {
+export function readConfig(env: GamingVariables): GamingConfig {
   const parsed = configSchema.safeParse(env);
   if (parsed.success) return parsed.data;
   throw new ConfigError([...new Set(parsed.error.issues.map(({ path }) => String(path[0])))]);
 }
+
+/** What Riot's sign-in needs, or null while it is closed. */
+export function riotSignInOf(config: GamingConfig) {
+  const { RSO_CLIENT_ID, RSO_PRIVATE_KEY, PRIVACY_HMAC_KEY, STATS_ORIGIN } = config;
+  if (config.RIOT_LINKING_STATUS !== "live") return null;
+  // `readConfig` has refused a live one without them.
+  if (!RSO_CLIENT_ID || !RSO_PRIVATE_KEY || !PRIVACY_HMAC_KEY || !STATS_ORIGIN) return null;
+  return {
+    clientId: RSO_CLIENT_ID,
+    privateKey: RSO_PRIVATE_KEY,
+    privacyKey: PRIVACY_HMAC_KEY,
+    statsOrigin: STATS_ORIGIN,
+  };
+}
+export type RiotSignIn = NonNullable<ReturnType<typeof riotSignInOf>>;

@@ -17,13 +17,31 @@
       "jurisdiction": "eu",
       "remote": false,
     },
+    {
+      // The journal of opt-outs. A lifecycle rule of the bucket deletes it after 90 days.
+      "binding": "STATE_BUCKET",
+      "bucket_name": "mytuums-gaming-production-state",
+      "jurisdiction": "eu",
+      "remote": false,
+    },
   ],
+  // gaming-ingest reads it.
+  "queues": {
+    "producers": [
+      { "binding": "INTERACTIVE_QUEUE", "queue": "mytuums-gaming-production-interactive" },
+    ],
+  },
   "vars": {
     "ENVIRONMENT": "production",
     // The deploy CLI passes the live values instead of these two. Never run a raw
     // `wrangler deploy`: it would write these over the live ones and end a freeze.
     "MAINTENANCE_MODE": "off",
     "INGEST_MODE": "on",
+    // "live" once Riot has approved its sign-in. The Worker then also needs the secrets
+    // RSO_CLIENT_ID, RSO_PRIVATE_KEY and PRIVACY_HMAC_KEY: add them to `required` below.
+    "RIOT_LINKING_STATUS": "coming-soon",
+    // Where Riot sends people back after an opt-out. The same as in stats-web.
+    "STATS_ORIGIN": "https://stats.mytuums.com",
   },
   "secrets": {
     "required": ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"],

@@ -107,8 +107,12 @@ Two writers that take the same rows in a different order can block each other fo
 there is one order:
 
 1. the lock of the `linkId` (`lockLink`), when linking or unlinking;
-2. `platform_account`, by ID when there are several, then its `account_sync` rows;
-3. `game_external_id` rows in the text order of their IDs, and `game_title` rows by IGDB ID.
+2. the lock of the Riot account, by its HMAC, when linking or opting out;
+3. `platform_account`, by ID when there are several, then its `account_sync` rows;
+4. `game_external_id` rows in the text order of their IDs, and `game_title` rows by IGDB ID.
+
+An opt-out learns the `linkId` only from the account, so it takes 2 before 1. The link that it then
+waits for is stored already, so nobody who holds its lock still waits for 2.
 
 If Postgres still has to stop one of them, `withDb` runs the transaction again, up to three
 times in all. The callback of a transaction must therefore change nothing outside the
@@ -156,7 +160,7 @@ either.
 
 ## Phase 1B: the tables of Riot
 
-`apps/gaming-ingest` writes the first four. Nothing writes the last two yet.
+`apps/gaming-ingest` writes the first four, and an opt-out in `apps/gaming-api` the last two.
 
 - **`match` and `match_participant`** hold each match once, and one row per player.
   `platform_account_id` is null for a player who is not linked. No column can hold their PUUID or
@@ -171,7 +175,7 @@ either.
 An account that still has matches cannot be deleted: the foreign key has no cascade, because a
 cascade would leave matches that belong to nobody. `detachMatches` goes first. It deletes each match
 with no other linked player and takes the account out of the rest. `deleteExpiredHistory`
-deletes what is older than 13 months, a batch at a time.
+deletes what is older than 13 months, a batch at a time. The Cron of `gaming-api` calls it.
 
 ## Phase 1B: ready for partitions
 

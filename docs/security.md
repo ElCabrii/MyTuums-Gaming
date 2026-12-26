@@ -10,7 +10,7 @@ What protects the service, and where each check lives. To report a problem, see
 | a visitor of the public site        | the address, the method and, in preview, Access                        | `apps/stats-web/src/handler.ts`                                              |
 | another Worker, over its binding    | who it is, its environment, the method it may use, and its input       | `apps/gaming-api/src/rpc.ts`                                                 |
 | Steam, through the person's browser | the sign-in proof, below                                               | `packages/providers/src/steam-openid.ts`                                     |
-| Riot, through the person's browser  | the sign-in code, below                                                | `packages/providers/src/riot-rso.ts`                                         |
+| Riot, through the person's browser  | the sign-in code, below                                                | `packages/providers/src/riot-rso.ts`, `apps/gaming-api/src/opt-out.ts`       |
 | Steam, Riot or IGDB, answering      | time, size, no redirect, and the shape of the answer                   | `packages/providers/src/http.ts`                                             |
 | the database URL and what it opens  | host, port, branch, login, TLS, name, and whose database it says it is | `packages/db/src/database-url.ts`, `packages/db/src/environment-identity.ts` |
 
@@ -39,8 +39,7 @@ Gaming. Apart from that hash, Gaming keeps only the account's ID and name.
 
 ## Riot sign-in
 
-The client is built, and no Worker uses it yet. The code that comes back with the browser is worth
-nothing alone:
+`RIOT_LINKING_STATUS` opens it. The code that comes back with the browser is worth nothing alone:
 
 1. Gaming exchanges it directly at `https://auth.riotgames.com/token`, with the exact return address
    and the PKCE verifier of this sign-in. Riot takes a code once.
@@ -53,6 +52,24 @@ nothing alone:
 
 Only the account's ID and name leave that function. The three tokens are dropped, and the scope is
 `openid` alone. No error holds the code, a token, the assertion or the key.
+
+## Opting out
+
+Whoever opts out has no session, so `gaming-api` makes everything that the sign-in needs.
+
+- **The `state` is signed** with `PRIVACY_HMAC_KEY` and ends after 30 minutes. The PKCE verifier and
+  the `nonce` are made from it with the same key, each for its own purpose, so nothing is stored and
+  no cookie is set. Whoever sees the address of the sign-in cannot make them.
+- **Riot takes a code once**, so a confirmation that is sent twice does nothing the second time.
+- **The person confirms on a page of ours.** What a browser or a scanner opens by itself changes
+  nothing.
+- **The answer is the same for an account that we never had.**
+- **What is kept is an HMAC of the account's ID**, in `suppression` and for 90 days in the journal,
+  a private EU bucket. Without the key, nobody can test an ID against it.
+
+So `PRIVACY_HMAC_KEY` must last. With another one, a new link no longer finds the opt-out that it
+ends, and the journal no longer finds its accounts after a restore. `KEY_VERSION` in
+`apps/gaming-api/src/opt-out.ts` says how to change it.
 
 ## The public site
 
@@ -102,6 +119,8 @@ every 30 seconds. Anything else is a `403` that does not say why, and a missing 
 
 - Only the `gaming-api` and `gaming-ingest` Workers hold secrets, set with `wrangler secret put`.
   Local ones are in the `.dev.vars` of each, which git ignores, and are fake.
+- `gaming-api` has the key that signs in at Riot and the one that hashes opt-outs, but not the key of
+  Riot's API.
 - `gaming-ingest` has the key of Riot's API and the database, and no key that signs anyone in.
 - CI has none. The deploy uses the owner's own `gh` and wrangler logins.
 - An error about a database URL says what is wrong with it, never what it is.

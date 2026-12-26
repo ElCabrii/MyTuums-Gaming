@@ -1,6 +1,7 @@
 import { createServer, type Server, type Socket } from "node:net";
 import type { GamingInternalProps } from "@mytuums-gaming/contract";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { fakeBindings } from "../tests/bindings.js";
 import type { GamingEnv } from "./config.js";
 import { runCron } from "./cron.js";
 import { createInternalService } from "./internal-service.js";
@@ -20,6 +21,7 @@ beforeAll(async () => {
   if (!(address instanceof Object)) throw new Error("No port.");
   const host = `127.0.0.1:${address.port}`;
   env = {
+    ...fakeBindings().bindings,
     ENVIRONMENT: "test",
     MAINTENANCE_MODE: "off",
     INGEST_MODE: "on",
@@ -39,7 +41,9 @@ const call = () => ({
   deadline: new Date(Date.now() + 10_000).toISOString(),
 });
 const linkId = "a".repeat(16);
+const accountId = "b".repeat(16);
 const app: GamingInternalProps = { caller: "core-app", environment: "test" };
+const statsWeb = { caller: "stats-web", environment: "test" } as const;
 const preferences = { linkId, linkRevision: 2, publicProfile: false, syncLibrary: true };
 const proof = {
   kind: "steam_openid",
@@ -48,7 +52,9 @@ const proof = {
 } as const;
 
 test("maintenance refuses every write before the database or Steam is reached", async () => {
-  const service = createInternalService({ ...env, MAINTENANCE_MODE: "writes-blocked" }, app);
+  const frozen: GamingEnv = { ...env, MAINTENANCE_MODE: "writes-blocked" };
+  const service = createInternalService(frozen, app);
+  const stats = createPublicService(frozen, statsWeb);
   const answers = [
     await service.linkAccount(call(), {
       provider: "steam",
@@ -59,6 +65,9 @@ test("maintenance refuses every write before the database or Steam is reached", 
     await service.unlinkAccount(call(), { linkId }),
     await service.updateLinkPreferences(call(), { ...preferences, paused: false }),
     await service.requestRefresh(call(), { linkId }),
+    await stats.requestPublicRefresh(call(), { accountId, game: "lol" }),
+    await stats.beginOptOut(call(), { locale: "en" }),
+    await stats.completeOptOut(call(), { code: "code", state: "s".repeat(32) }),
   ];
   for (const answer of answers) {
     expect(answer).toMatchObject({ ok: false, error: { code: "MAINTENANCE" } });
@@ -75,11 +84,14 @@ test.each(["on", "paused"] as const)(
 );
 
 test("a refresh is refused, without using up its cooldown, while ingestion is paused", async () => {
-  const service = createInternalService({ ...env, INGEST_MODE: "paused" }, app);
-  expect(await service.requestRefresh(call(), { linkId })).toMatchObject({
-    ok: false,
-    error: { code: "UNAVAILABLE" },
-  });
+  const paused: GamingEnv = { ...env, INGEST_MODE: "paused" };
+  const unavailable = { ok: false, error: { code: "UNAVAILABLE" } };
+  const refresh = createInternalService(paused, app).requestRefresh(call(), { linkId });
+  expect(await refresh).toMatchObject(unavailable);
+  const stats = createPublicService(paused, statsWeb);
+  expect(await stats.requestPublicRefresh(call(), { accountId, game: "lol" })).toMatchObject(
+    unavailable,
+  );
   expect(connections).toBe(0);
 });
 
@@ -113,7 +125,7 @@ test("invalid arguments are refused", async () => {
 test("a call whose deadline has passed opens no connection", async () => {
   const late = { ...call(), deadline: new Date(Date.now() - 1).toISOString() };
   const service = createInternalService(env, app);
-  const stats = createPublicService(env, { caller: "stats-web", environment: "test" });
+  const stats = createPublicService(env, statsWeb);
   const answers = [
     await service.getSteamLibrary(late, { linkId, sort: "recent", limit: 1 }),
     await service.getUserGamingSummary(late, { linkIds: [linkId] }),
@@ -171,9 +183,25 @@ test("beginLink sends Steam the exact return address and its origin as the realm
   expect(url.origin + url.pathname).toBe("https://steamcommunity.com/openid/login");
   expect(url.searchParams.get("openid.return_to")).toBe(input.returnTo);
   expect(url.searchParams.get("openid.realm")).toBe("https://mytuums.com");
-  expect(await service.beginLink(call(), { ...input, provider: "riot" })).toMatchObject({
-    error: { code: "PROVIDER_DISABLED" },
+});
+
+test("nobody is sent to Riot while its sign-in is closed", async () => {
+  const input = {
+    provider: "riot" as const,
+    state: "s".repeat(32),
+    nonce: "n".repeat(32),
+    codeChallenge: "c".repeat(43),
+    returnTo: "https://mytuums.com/link/riot",
+  };
+  const disabled = { ok: false, error: { code: "PROVIDER_DISABLED" } };
+  expect(await createInternalService(env, app).beginLink(call(), input)).toMatchObject(disabled);
+  const stats = createPublicService(env, statsWeb);
+  expect(await stats.beginOptOut(call(), { locale: "fr" })).toMatchObject(disabled);
+  expect(await stats.completeOptOut(call(), { code: "code", state: "s".repeat(32) })).toEqual({
+    ok: true,
+    data: { status: "unavailable" },
   });
+  expect(connections).toBe(0);
 });
 
 test("a dead database throws without details, and health reports UNAVAILABLE", async () => {
@@ -181,7 +209,7 @@ test("a dead database throws without details, and health reports UNAVAILABLE", a
   await expect(createInternalService(env, app).unlinkAccount(call(), { linkId })).rejects.toThrow(
     /^gaming-api failed to answer unlinkAccount\.$/,
   );
-  const stats = createPublicService(env, { caller: "stats-web", environment: "test" });
+  const stats = createPublicService(env, statsWeb);
   expect(await stats.health(call())).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
   expect(JSON.stringify(log.mock.calls)).not.toContain("hunter");
   log.mockRestore();

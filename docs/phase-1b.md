@@ -2,8 +2,9 @@
 
 What Riot accounts need first. It was found on 2026-12-24, by testing Phase 1A under load and
 comparing it with the design in [TRD.md](../TRD.md). The contract, the tables, the Riot clients
-with their mock, `apps/gaming-ingest` and the pages of `stats-web` are built. Nothing links a Riot
-account, asks for its sync or serves the pages. Remove a point once it is done, and this
+with their mock, `apps/gaming-ingest`, both services of `apps/gaming-api` and the pages of
+`stats-web` are built. The pages do not ask `gaming-api` yet, and no hosted environment lets anyone
+sign in at Riot. Remove a point once it is done, and this
 file with the last one.
 
 ## Settle first
@@ -23,24 +24,14 @@ file with the last one.
 
 - **A resume queues every sync row of the account**, because an empty `next_sync_at` means
   "paused" and nothing else. The wait is also Steam's day, whatever the provider.
-- **Two accounts can have the same `search_key`**, when a player takes a name that another has
-  just given up. The lookup must choose.
-- **`unlinkAccount` does not call `detachMatches` yet.** Postgres refuses to delete a Riot account
-  that still has matches, so call it there, after locking the account's row
-  ([why](postgres-design.md#phase-1b-the-tables-of-riot)).
-- **Nothing calls `deleteExpiredHistory` yet.** Like the other deletions we promise, it must run
-  while the providers are paused.
 
 ## gaming-api
 
-- **The sync status and the refresh look at the `library` scope only.** A Riot link would say
-  `never`, and its refresh would answer `NOT_FOUND`.
-- **A new Riot link needs one sync row**, `riot_account`, due now. After the commit, send it to the
-  interactive queue ([the message](../apps/gaming-ingest/src/messages.ts)). The rows of the games
-  come from that sync. A refresh makes the rows due in the same way, and then sends one message for
-  each.
-- **A row that waits in the background queue has a lease too**, `QUEUED_LEASE`. Show it as queued,
-  not as running, and let a refresh take it over.
+- **Three secrets are still to be made**: `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY` and `PRIVACY_HMAC_KEY`.
+  [The steps](operations.md#open-riot-linking) say when. `RIOT_LINKING_STATUS` stays `coming-soon`
+  until then.
+- **`PRIVACY_HMAC_KEY` cannot simply be changed.** The opt-outs of 90 days are known by it alone
+  ([why](security.md#opting-out)).
 
 ## Contract
 
@@ -52,6 +43,10 @@ file with the last one.
 
 ## stats-web
 
+- **Call `resolveProfile` before the cache, on every request.** Its `accountId`, `rev` and
+  `privacyEpoch` are the key of the page. A failed sync does not raise `rev`, so a page whose sync
+  is queued or running must expire within a minute or so.
+- **`gaming-api` does not know `PUBLIC_PROFILE_SCOPE`.** While it is `sample`, do not ask.
 - **The refresh button closes at `nextRefreshAt`**, by the `now` that the page was drawn with. A
   cached profile must expire by then, or the button stays closed.
 - **The refresh posts to the address of the profile.** Answer with a redirect to the same address,
@@ -72,7 +67,8 @@ file with the last one.
 - **Create its four queues before the first deploy**, each with `--jurisdiction eu`, which can never
   be changed: `interactive`, `background` and the `-dlq` of each. A dead letter queue must be in the
   same jurisdiction as its queue, and nobody reads it: it is there to be looked at for four days.
-- **It deploys before `gaming-api`**, which sends to its interactive queue.
+- **It deploys before `gaming-api`**, which sends to its interactive queue. `gaming-api` also needs
+  [the bucket of the journal](operations.md#3-the-buckets), which the deploy does not check yet.
 - **No rollback crosses a change of its Durable Object classes**, so
   [the steps](operations.md#roll-back) need a line. It declares the
   class with [`exports`](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/),

@@ -22,7 +22,7 @@ export async function startProviders() {
       for await (const chunk of request) body += String(chunk);
       await during.get(name)?.();
       const headers = new Headers();
-      for (const header of ["authorization", "client-id", "content-type"]) {
+      for (const header of ["authorization", "client-id", "content-type", "x-riot-token"]) {
         const value = request.headers[header];
         if (value !== undefined) headers.set(header, String(value));
       }
@@ -51,6 +51,9 @@ export async function startProviders() {
       STEAM_OPENID_ENDPOINT: `${origin}/openid/login`,
       IGDB_API_BASE_URL: origin,
       IGDB_TOKEN_URL: `${origin}/oauth2/token`,
+      RIOT_AUTHORIZE_URL: `${origin}/authorize`,
+      RIOT_TOKEN_URL: `${origin}/token`,
+      RIOT_ACCOUNT_BASE_URL: origin,
     },
     async close() {
       server.closeAllConnections();

@@ -13,6 +13,7 @@
   "dependencies": {
     "@mytuums-gaming/contract": "workspace:*",
     "@mytuums-gaming/db": "workspace:*",
+    "@mytuums-gaming/gaming-ingest": "workspace:*",
     "@mytuums-gaming/observability": "workspace:*",
     "@mytuums-gaming/providers": "workspace:*",
     "drizzle-orm": "^0.45.4",

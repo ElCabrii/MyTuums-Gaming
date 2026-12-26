@@ -1,10 +1,18 @@
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
-import { gamingInternalContract, type GamingInternalService } from "@mytuums-gaming/contract";
+import {
+  gamingInternalContract,
+  statsPublicPhase1bContract,
+  type GamingInternalService,
+  type StatsPublicService,
+} from "@mytuums-gaming/contract";
 import { createTestDatabase, type TestDatabase } from "@mytuums-gaming/db/testing";
 import {
+  buildMockRiotCallback,
   buildMockSteamCallback,
+  MOCK_RIOT_ACCOUNTS,
   MOCK_STEAM_IDS,
   startMockProviderServer,
   type MockProviderServer,
@@ -14,7 +22,7 @@ import { createTestHarness, unstable_readConfig } from "wrangler";
 
 // Both built Workers in one workerd, wired as they are deployed: stats-web reaches gaming-api
 // only through its Service Binding and props. Postgres 18 and PgBouncer are real, and the
-// loopback mock stands in for Steam and IGDB.
+// loopback mock stands in for Steam, Riot and IGDB.
 
 const API = "mytuums-gaming-build-api";
 const STUCK_API = "mytuums-gaming-stuck-api";
@@ -98,12 +106,22 @@ beforeAll(async () => {
           STEAM_OPENID_ENDPOINT: providers.openIdEndpoint,
           IGDB_API_BASE_URL: providers.origin,
           IGDB_TOKEN_URL: providers.tokenUrl,
+          RIOT_AUTHORIZE_URL: providers.riotAuthorizeUrl,
+          RIOT_TOKEN_URL: providers.riotTokenUrl,
+          RIOT_ACCOUNT_BASE_URL: providers.origin,
         },
         secrets: {
           DATABASE_URL: line.url,
           STEAM_WEB_API_KEY: "mock-key",
           IGDB_CLIENT_ID: "mock-id",
           IGDB_CLIENT_SECRET: "mock-secret",
+          RSO_CLIENT_ID: "mock-client",
+          RSO_PRIVATE_KEY: generateKeyPairSync("ec", {
+            namedCurve: "P-256",
+            publicKeyEncoding: { type: "spki", format: "pem" },
+            privateKeyEncoding: { type: "pkcs8", format: "pem" },
+          }).privateKey,
+          PRIVACY_HMAC_KEY: "a-local-key-of-at-least-32-characters",
         },
       },
       {
@@ -116,6 +134,7 @@ beforeAll(async () => {
           vars: {
             ...apiConfig.vars,
             ENVIRONMENT: "test",
+            RIOT_LINKING_STATUS: "coming-soon",
             DATABASE_URL: `${stuckLine.url}?sslmode=require`,
             STEAM_WEB_API_KEY: "mock-key",
           },
@@ -130,6 +149,7 @@ beforeAll(async () => {
             binding("APP", "core-app"),
             binding("STUCK_APP", "core-app", STUCK_API),
             binding("STATS_AS_CORE", "stats-web"),
+            { ...binding("STATS", "stats-web"), entrypoint: "StatsPublicService" },
           ],
         },
       },
@@ -151,12 +171,21 @@ const askWorker = (worker: string, pathname: string) =>
   harness.getWorker(worker).fetch(ORIGIN + pathname);
 
 /** Calls gaming-api as MyTuums does. The method and its input come from the contract. */
-async function rpc<Method extends keyof typeof gamingInternalContract>(
+const rpc = <Method extends keyof typeof gamingInternalContract>(
   binding: string,
   method: Method,
   input: Parameters<GamingInternalService[Method]>[1],
-  deadlineInMs = 10_000,
-) {
+  deadlineInMs?: number,
+) => send(binding, method, input, deadlineInMs);
+/** Calls gaming-api as stats-web does. */
+const statsRpc = <Method extends keyof typeof statsPublicPhase1bContract>(
+  method: Method,
+  input: Parameters<Required<StatsPublicService>[Method]>[1],
+) => send("STATS", method, input);
+
+type Services = Required<GamingInternalService> & Required<StatsPublicService>;
+type AnyInput = Parameters<Services[keyof Services]>[1];
+async function send(binding: string, method: string, input: AnyInput, deadlineInMs = 10_000) {
   const call = {
     requestId: crypto.randomUUID(),
     deadline: new Date(Date.now() + deadlineInMs).toISOString(),
@@ -240,6 +269,48 @@ test("a Steam account is linked, synced by the Cron and read back over RPC", asy
   expect(gamingInternalContract.getSteamLibrary.result.parse(library)).toMatchObject({
     ok: true,
     data: { items: [{ appId: 570, igdbId: 2963 }], sync: { status: "ok" } },
+  });
+});
+
+test("a Riot account is linked, and opting out ends it through the real bucket and queue", async () => {
+  const linkId = "worker-link-0002";
+  const codeVerifier = "v".repeat(43);
+  const redirectUri = "https://mytuums.com/link/riot";
+  const nonce = "n".repeat(32);
+  const puuid = MOCK_RIOT_ACCOUNTS.both;
+  const begun = gamingInternalContract.beginLink.result.parse(
+    await rpc("APP", "beginLink", {
+      provider: "riot",
+      state: "s".repeat(32),
+      nonce,
+      codeChallenge: createHash("sha256").update(codeVerifier).digest("base64url"),
+      returnTo: redirectUri,
+    }),
+  );
+  if (!begun.ok) throw new Error(begun.error.code);
+  const signedIn = buildMockRiotCallback({ authorizeUrl: begun.data.authorizeUrl, puuid });
+  const code = signedIn.get("code") ?? "";
+  const proof = { kind: "riot_rso" as const, code, codeVerifier, nonce, redirectUri };
+  const link = { provider: "riot" as const, linkId, existingUserLinkIds: [], proof };
+  expect(await rpc("APP", "linkAccount", link)).toMatchObject({
+    ok: true,
+    data: { displayName: "Mock both#MOCK", created: true },
+  });
+
+  const optOut = statsPublicPhase1bContract.beginOptOut.result.parse(
+    await statsRpc("beginOptOut", { locale: "en" }),
+  );
+  if (!optOut.ok) throw new Error(optOut.error.code);
+  const callback = buildMockRiotCallback({ authorizeUrl: optOut.data.authorizeUrl, puuid });
+  const confirmed = { code: callback.get("code") ?? "", state: callback.get("state") ?? "" };
+  expect(await statsRpc("completeOptOut", confirmed)).toEqual({
+    ok: true,
+    data: { status: "done" },
+  });
+  // Reads the journal that was just written.
+  await harness.getWorker(API).scheduled({ cron: "* * * * *" });
+  expect(await rpc("APP", "getUserGamingSummary", { linkIds: [linkId] })).toMatchObject({
+    data: { accounts: [] },
   });
 });
 

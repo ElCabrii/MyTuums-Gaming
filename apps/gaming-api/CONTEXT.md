@@ -1,7 +1,8 @@
 # `apps/gaming-api`
 
 The private Worker: `GamingInternalService` for MyTuums, `StatsPublicService` for
-`stats-web`, and a Cron that syncs Steam every minute. It has no public URL. What happens in
+`stats-web`, and a Cron that syncs Steam every minute. It links Riot accounts and reads what
+[`gaming-ingest`](../gaming-ingest/CONTEXT.md) stored of them, and never holds the key of Riot's API. It has no public URL. What happens in
 a call, in a link and in a run of the Cron is in
 [docs/architecture.md](../../docs/architecture.md).
 
@@ -11,8 +12,12 @@ a call, in a link and in a run of the Cron is in
 | `src/rpc.ts`              | `runRpc`: who may call, valid input, maintenance, and what a failure becomes           |
 | `src/internal-service.ts` | what each method does for MyTuums                                                      |
 | `src/public-service.ts`   | what each method does for `stats-web`                                                  |
-| `src/cursor.ts`           | the cursors of a library's pages                                                       |
-| `src/cron.ts`             | Steam syncs, IGDB matches and the deletions we promise                                 |
+| `src/matches.ts`          | matches as cards: recent, one, and shared by two people                                |
+| `src/riot-profile.ts`     | whether a Riot profile is public, its path, and its ranks                              |
+| `src/sync-state.ts`       | what `account_sync` says of an account, and asking for a sync sooner                   |
+| `src/opt-out.ts`          | the sign-in of an opt-out, its journal, and what it deletes                            |
+| `src/cursor.ts`           | the cursors of pages                                                                   |
+| `src/cron.ts`             | Steam syncs, IGDB matches, opt-outs that were cut off, and the deletions we promise    |
 | `src/config.ts`           | the Worker's variables and secrets, checked                                            |
 | `tests/`                  | the suites that need Postgres; the built Worker is tested in `e2e/two-workers.test.ts` |
 
@@ -22,7 +27,7 @@ a call, in a link and in a run of the Cron is in
   caller's deadline, and cuts off one still opening or a statement still running.
   The caller gets `UNAVAILABLE`. A write goes through `commitInTime`, which checks the deadline once
   more just before the commit.
-- **No connection stays open while Steam or IGDB is asked.** Claim, close, ask, then
+- **No connection stays open while Steam, Riot or IGDB is asked, or R2 or a queue is written.** Claim, close, ask, then
   open another.
 - **Lock `platform_account` before its `account_sync` rows, and take
   `game_external_id` rows in the text order of their IDs** (`byText`). Two writers
@@ -40,6 +45,25 @@ a call, in a link and in a run of the Cron is in
 - **`recent` sorts and compares on `lastPlayedOrNever`**, the expression in
   `game_ownership_recent_idx`. With any other, Postgres reads and sorts the whole
   library for each page.
+
+- **One gate decides what the public sees:** `publicProfileOf`. Every method of `StatsPublicService`
+  goes through it, and what it hides answers the same as what does not exist.
+- **A card is one's own side.** Nobody else's champion, result or number leaves `src/matches.ts`,
+  except in `getSharedMatches`, to MyTuums and for two linked players. A link ID never goes to
+  `stats-web`.
+- **Every read of matches filters on 13 months.** What the Cron has not deleted yet must not be
+  shown.
+- **An unlink or an opt-out calls `detachMatches` before it deletes the account**, with the
+  account's row locked. The app login cannot lock or change a row of `match`.
+- **An opt-out writes its journal before the database.** Once the journal has it, the Cron finishes
+  what was cut off, also on a restored database. An entry holds an HMAC and never a PUUID.
+- **Only `linkRiotAccount` ends an opt-out**, in the transaction of the link and after Riot confirmed
+  who signs in. It and an opt-out take the lock of the account's HMAC, so one of them comes first.
+- **A message to `INTERACTIVE_QUEUE` leaves after the commit**, and only says what `account_sync`
+  says already. The row gets the lease `QUEUED_LEASE`, which shows as queued. If the message is
+  lost, gaming-ingest's Cron sends another 15 minutes later.
+- **Import from `packages/providers` by name, and never its LoL or TFT clients.** Only
+  `gaming-ingest` needs them, and they would not fit in this bundle.
 
 ## Commands
 
