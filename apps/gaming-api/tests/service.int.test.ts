@@ -1191,15 +1191,15 @@ test.each<[string, Partial<GamingEnv>, boolean]>([
   ["deletes", {}, true],
   ["deletes, while ingestion is paused,", { INGEST_MODE: "paused" }, true],
   ["keeps, while writes are blocked,", { MAINTENANCE_MODE: "writes-blocked" }, false],
-])("the Cron %s week-old ended links and expired nonces", async (_name, change, isDeleted) => {
+])("the Cron %s ended links after 90 days and expired nonces", async (_name, change, isDeleted) => {
   await linked(MOCK_STEAM_IDS.publicLibrary);
   await inDb((db) => db.delete(openidNonce));
   providers.requests.length = 0;
   const [old, recent] = [newId(), newId()];
   await inDb((db) =>
     db.insert(endedLink).values([
-      { linkId: old, endedAt: new Date(Date.now() - 8 * 24 * 60 * 60_000) },
-      { linkId: recent, endedAt: new Date(Date.now() - 6 * 24 * 60 * 60_000) },
+      { linkId: old, endedAt: new Date(Date.now() - 91 * 24 * 60 * 60_000) },
+      { linkId: recent, endedAt: new Date(Date.now() - 89 * 24 * 60 * 60_000) },
     ]),
   );
   await inDb((db) =>

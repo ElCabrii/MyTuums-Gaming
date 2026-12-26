@@ -679,7 +679,7 @@ async function reconcileLinks(
           .where(
             and(
               gt(endedLink.linkId, cursor),
-              gt(endedLink.endedAt, sql`now() - interval '7 days'`),
+              gt(endedLink.endedAt, sql`now() - interval '90 days'`),
             ),
           ),
       )

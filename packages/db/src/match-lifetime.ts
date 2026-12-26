@@ -3,10 +3,9 @@ import type { Database, Transaction } from "./request-database.js";
 import { match, matchParticipant, rankSnapshot } from "./schema/index.js";
 
 /**
- * Takes an account out of its matches: deletes each match with no other linked player, and leaves
- * the rest without a trace of who it was. Call it before deleting a Riot account, in the same
- * transaction and after locking the account's row `for update`, so that no sync adds a match
- * in between.
+ * Takes an account out of its matches: deletes its side of each one, and each match that no other
+ * linked player is left in. Call it before deleting a Riot account, in the same transaction and
+ * after locking the account's row `for update`, so that no sync adds a match in between.
  */
 export async function detachMatches(tx: Transaction, accountId: string): Promise<void> {
   const mine = sql`select match_id, started_at from ${matchParticipant}
@@ -22,8 +21,7 @@ export async function detachMatches(tx: Transaction, accountId: string): Promise
       where other.match_id = ${match.id} and other.started_at = ${match.startedAt}
         and other.platform_account_id <> ${accountId})`);
   await tx.execute(sql`
-    update ${matchParticipant} set platform_account_id = null
-    where platform_account_id = ${accountId}`);
+    delete from ${matchParticipant} where platform_account_id = ${accountId}`);
 }
 
 /**

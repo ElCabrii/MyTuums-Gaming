@@ -291,8 +291,8 @@ export const match = pgTable(
 );
 
 /**
- * One player's side of a match. `platformAccountId` is null for everyone who is not linked, and
- * nothing else here says who they are: never add a PUUID or a name.
+ * A linked player's side of a match. Nobody else has a row, not even one without a name: never store
+ * a side whose player is not linked, nor add a PUUID or a name.
  */
 export const matchParticipant = pgTable(
   "match_participant",
@@ -301,7 +301,9 @@ export const matchParticipant = pgTable(
     startedAt: ts("started_at").notNull(),
     participantNo: smallint("participant_no").notNull(),
     /** No cascade: whoever deletes an account calls `detachMatches` first, or Postgres refuses. */
-    platformAccountId: text("platform_account_id").references(() => platformAccount.id),
+    platformAccountId: text("platform_account_id")
+      .notNull()
+      .references(() => platformAccount.id),
     teamNo: smallint("team_no"),
     result: text("result", { enum: ["win", "loss", "remake"] }),
     placement: smallint("placement"),
@@ -319,9 +321,7 @@ export const matchParticipant = pgTable(
       columns: [t.matchId, t.startedAt],
       foreignColumns: [match.id, match.startedAt],
     }).onDelete("cascade"),
-    index("match_participant_account_idx")
-      .on(t.platformAccountId, t.startedAt, t.matchId)
-      .where(sql`${t.platformAccountId} is not null`),
+    index("match_participant_account_idx").on(t.platformAccountId, t.startedAt, t.matchId),
     check(
       "match_participant_result",
       sql`${t.result} is null or ${t.result} in ('win', 'loss', 'remake')`,

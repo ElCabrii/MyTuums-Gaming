@@ -86,7 +86,7 @@ For Steam:
 5. The next run of the Cron reads the library.
 
 Linking and unlinking the same `linkId` wait for each other. An unlink leaves its ID in
-`ended_link` for seven days, so a link that arrives late is refused. An account that
+`ended_link` for 90 days, so a link that arrives late is refused. An account that
 someone else has linked answers `ALREADY_LINKED`: it is never moved.
 
 Riot differs in three ways. Its proof is a code, which Gaming
@@ -94,7 +94,7 @@ Riot differs in three ways. Its proof is a code, which Gaming
 after the commit. And the link ends an earlier [opt-out](#opting-out) of that account. A Riot
 profile starts hidden, until its owner asks for a public one.
 
-An unlink takes the account out of its matches, and deletes each match that no linked player is
+An unlink deletes the player's side of each match, and each match that no linked player is
 left in.
 
 ## Opting out
@@ -181,7 +181,7 @@ Each minute runs five steps. One that fails does not stop the next.
    know is asked about again after 30 days.
 3. **Opt-outs.** It carries out those of the [journal](#opting-out) that the database does not know,
    up to ten.
-4. **Deletions.** Ended links go after seven days, used sign-in nonces after one, and
+4. **Deletions.** Ended links go after 90 days, used sign-in nonces after one, and
    libraries once they have been private for seven days.
 5. **Old matches.** Matches and rank points go after 13 months.
 
@@ -207,10 +207,9 @@ An account has one row in `account_sync` for itself, and one for each game it pl
    Workflow reads them ten to a step, up to 100 in all. Until it has ended, the next sync looks for
    them again.
 
-A match is stored once, with one row for each player. Riot's client orders the players by PUUID,
-so a player always has the same number. Whoever is linked gets their account on their row, and
-everyone else stays a number. When one of them links later, their own sync reads the match again
-and finds the row that waited.
+A match is stored once, with one row for each linked player, and nothing of anyone else. Riot's client
+orders the players by PUUID, so a player always has the same number. When a player of a stored match
+links later, their own sync reads it again and adds their row.
 
 **Riot's limits are counted in one place.** Before each call, `RateLimitCoordinator` says whether
 it fits, for the whole key and for the method, on that host. After it, the coordinator learns what

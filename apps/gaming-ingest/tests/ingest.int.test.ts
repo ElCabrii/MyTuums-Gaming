@@ -273,11 +273,10 @@ describe("a first sync", () => {
       const sides = await db
         .select()
         .from(matchParticipant)
-        .where(eq(matchParticipant.matchId, played?.id ?? ""))
-        .orderBy(matchParticipant.participantNo);
-      expect(sides.map((side) => side.participantNo)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-      expect(sides.filter((side) => side.platformAccountId !== null)).toMatchObject([
-        { platformAccountId: id, placement: 1, teamNo: 1 },
+        .where(eq(matchParticipant.matchId, played?.id ?? ""));
+      // Eight played it, and seven of them are not linked.
+      expect(sides).toMatchObject([
+        { platformAccountId: id, participantNo: 0, placement: 1, teamNo: 1 },
       ]);
     });
     const synced = await syncRow(id, "lol");
@@ -356,31 +355,39 @@ describe("a later sync", () => {
 });
 
 describe("two linked players of one match", () => {
-  test("whoever links later finds the side that was waiting, in the same match", async () => {
-    const both = await linkAndSync("both");
+  test("whoever links later adds their own side to the same match, and takes it away again", async () => {
+    const both = (await linkAndSync("both")) ?? "";
     const before = await dump(["match"]);
+    expect(await inDb((db) => db.$count(matchParticipant))).toBe(3);
     const friend = await linkAndSync("friend");
     expect(await dump(["match"])).toBe(before);
     expect(await matchesOf(friend)).toEqual([MATCHES.lolShared, MATCHES.tftShared]);
     expect(await matchesOf(both)).toHaveLength(3);
-    const sides = await inDb((db) =>
-      db
-        .select({ id: matchParticipant.platformAccountId, kills: matchParticipant.kills })
-        .from(matchParticipant)
-        .innerJoin(match, eq(match.id, matchParticipant.matchId))
-        .where(eq(match.providerMatchId, MATCHES.lolShared)),
-    );
-    expect(sides).toHaveLength(10);
-    // The mock gives the first player, `both`, all the kills.
-    expect(sides.filter((side) => side.id !== null)).toEqual(
-      expect.arrayContaining([
-        { id: both, kills: 7 },
-        { id: friend, kills: 0 },
-      ]),
-    );
+    const sides = () =>
+      inDb((db) =>
+        db
+          .select({
+            id: matchParticipant.platformAccountId,
+            no: matchParticipant.participantNo,
+            kills: matchParticipant.kills,
+          })
+          .from(matchParticipant)
+          .innerJoin(match, eq(match.id, matchParticipant.matchId))
+          .where(eq(match.providerMatchId, MATCHES.lolShared))
+          .orderBy(matchParticipant.participantNo),
+      );
+    // The mock gives the first player, `both`, all the kills. The other eight have no row.
+    const friendSide = { id: friend, no: 1, kills: 0 };
+    expect(await sides()).toEqual([{ id: both, no: 0, kills: 7 }, friendSide]);
+
+    await unlink(both);
+    expect(await sides()).toEqual([friendSide]);
+    const again = await linkAndSync("both");
+    expect(await sides()).toEqual([{ id: again, no: 0, kills: 7 }, friendSide]);
+    expect(await matchesOf(again ?? "")).toHaveLength(3);
   });
 
-  test("a player who is paused is not attached by the other's sync", async () => {
+  test("a player who is paused is not added by the other's sync", async () => {
     const friend = await link("friend");
     await pause(friend);
     await linkAndSync("both");
@@ -409,7 +416,7 @@ describe("two linked players of one match", () => {
         idNamespace: "global",
         puuid: PUUIDS[name],
       });
-      // Paused, so that the other's sync neither attaches nor locks this account.
+      // Paused, so that the other's sync neither adds nor locks this account.
       await inDb((db) =>
         db.update(platformAccount).set({ paused: true }).where(eq(platformAccount.id, ids.both)),
       );
@@ -438,7 +445,7 @@ describe("two linked players of one match", () => {
       expect(await stored).toBe(true);
       expect(await matchesOf(ids.both)).toEqual([MATCHES.lolShared]);
       expect(await inDb((db) => db.$count(match))).toBe(1);
-      expect(await inDb((db) => db.$count(matchParticipant))).toBe(10);
+      expect(await inDb((db) => db.$count(matchParticipant))).toBe(1);
     },
   );
 });

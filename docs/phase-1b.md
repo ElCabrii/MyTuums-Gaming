@@ -25,8 +25,12 @@ it is done, and this file with the last one.
 
 - **`PRIVACY_HMAC_KEY` cannot simply be changed.** The opt-outs of 90 days are known by it alone
   ([why](security.md#opting-out)).
+- **Nothing is stored of a player who is not linked**, and an unlink or an opt-out deletes the player's
+  side of every match, shared ones too ([the decision](../TRD.md#decisions-log)). The database refuses a
+  side without an account. A feature that shows the other players of a match needs a new decision.
 - **MyTuums must read `endedLinkIds` before linking opens.** That is how it learns of an opt-out and
   deletes the posted cards ([the decision](../TRD.md#decisions-log)). An older version ignores the list.
+  Gaming lists a link for 90 days, so a daily check that fails for longer loses opt-outs.
 - **A new error code or sync status goes live in MyTuums first**, the reverse of the usual order:
   MyTuums answers `UNAVAILABLE` to one it does not know. A new optional field is safe.
 - **A resume queues every sync row of the account**, because an empty `next_sync_at` means

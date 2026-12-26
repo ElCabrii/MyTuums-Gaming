@@ -14,7 +14,7 @@ import {
   MOCK_RIOT_ACCOUNTS as PUUIDS,
   MOCK_RIOT_CODES,
 } from "@mytuums-gaming/providers/mock-server";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import * as z from "zod";
 import { fakeBindings } from "./bindings.js";
@@ -179,7 +179,7 @@ interface Played {
   daysAgo?: number;
   teams?: number[];
 }
-/** Stores a match, one side for each of `players`. Those without an account stay strangers. */
+/** Stores a match, and the side of each of `players`. One without an account has no row. */
 async function played(
   matchId: string,
   players: ({ accountId: string } | null)[],
@@ -200,25 +200,34 @@ async function played(
       durationSeconds: 1800,
     });
     await db.insert(matchParticipant).values(
-      players.map((player, participantNo) => ({
-        matchId: id,
-        startedAt,
-        participantNo,
-        platformAccountId: player?.accountId,
-        teamNo: teams[participantNo] ?? null,
-        result: isLol ? ("win" as const) : null,
-        placement: isLol ? null : participantNo + 1,
-        unitId: isLol ? `Champion${participantNo}` : null,
-        kills: isLol ? participantNo : null,
-        deaths: isLol ? 1 : null,
-        assists: isLol ? 2 : null,
-        cs: isLol ? 3 : null,
-        traits: isLol ? [] : [{ id: "TFT19_Mage", tier: 2 }],
-      })),
+      players.flatMap((player, participantNo) => {
+        if (!player) return [];
+        return [
+          {
+            matchId: id,
+            startedAt,
+            participantNo,
+            platformAccountId: player.accountId,
+            teamNo: teams[participantNo] ?? null,
+            result: isLol ? ("win" as const) : null,
+            placement: isLol ? null : participantNo + 1,
+            unitId: isLol ? `Champion${participantNo}` : null,
+            kills: isLol ? participantNo : null,
+            deaths: isLol ? 1 : null,
+            assists: isLol ? 2 : null,
+            cs: isLol ? 3 : null,
+            traits: isLol ? [] : [{ id: "TFT19_Mage", tier: 2 }],
+          },
+        ];
+      }),
     );
   });
   return { startedAt: startedAt.toISOString() };
 }
+
+/** Whose sides are stored, of whatever match. */
+const sidesLeft = async () =>
+  (await inDb((db) => db.select().from(matchParticipant))).map((side) => side.platformAccountId);
 
 /** Give it what the contract parsed, as both callers do. */
 function dataOf<T>(answer: { ok: true; data: T } | { ok: false; error: { code: string } }): T {
@@ -342,7 +351,8 @@ test("an unlink deletes the matches nobody else is linked to, and leaves the oth
   });
   const left = await inDb((db) => db.select().from(match));
   expect(left.map((row) => row.providerMatchId)).toEqual(["EUW1_2"]);
-  expect(await count(matchParticipant, isNotNull(matchParticipant.platformAccountId))).toBe(1);
+  // Not even an anonymous side is left of the one who went.
+  expect(await sidesLeft()).toEqual([friend.accountId]);
   expect(await count(platformAccount)).toBe(1);
   expect(await service.unlinkAccount(call(), { linkId: both.linkId })).toMatchObject({
     data: { removed: false },
@@ -788,7 +798,7 @@ describe("opting out", () => {
     expect(await accountOf(both.linkId)).toBeUndefined();
     const left = await inDb((db) => db.select().from(match));
     expect(left.map((row) => row.providerMatchId)).toEqual(["EUW1_2"]);
-    expect(await count(matchParticipant, isNotNull(matchParticipant.platformAccountId))).toBe(1);
+    expect(await sidesLeft()).toEqual([friend.accountId]);
     expect(await epoch()).toBe(before + 1);
     expect(await inDb((db) => db.select().from(suppression))).toMatchObject([
       { provider: "riot", accountHmac: hashRiotAccount(PRIVACY_HMAC_KEY, PUUIDS.both) },
@@ -796,6 +806,14 @@ describe("opting out", () => {
     expect(await resolve("Mock both")).toEqual({ decision: "not_found" });
 
     const jobs = createInternalService(env, { ...app, caller: "core-jobs" });
+    // MyTuums can have missed its daily check for three months, and no longer.
+    const missed = newId();
+    await inDb((db) =>
+      db.insert(endedLink).values([
+        { linkId: missed, endedAt: sql`now() - interval '89 days'` },
+        { linkId: newId(), endedAt: sql`now() - interval '91 days'` },
+      ]),
+    );
     // One link to a page, so that the cursor has to pass through both lists.
     const listed = { linkIds: new Set<string>(), endedLinkIds: new Set<string>() };
     let cursor: string | undefined;
@@ -811,7 +829,7 @@ describe("opting out", () => {
     } while (cursor);
     expect(listed).toEqual({
       linkIds: new Set([friend.linkId]),
-      endedLinkIds: new Set([both.linkId]),
+      endedLinkIds: new Set([both.linkId, missed]),
     });
     // The link that ended cannot come back by a request that arrives late.
     const late = { ...(await linkInput("both")), linkId: both.linkId };
@@ -967,7 +985,7 @@ describe("opting out", () => {
   });
 });
 
-test("the Cron deletes matches and rank points after 13 months, and links that ended after 7 days", async () => {
+test("the Cron deletes matches and rank points after 13 months, and links that ended after 90 days", async () => {
   const both = await linked("both");
   await played("EUW1_1", [both], { daysAgo: 1 });
   await played("EUW1_2", [both], { daysAgo: 400 });
@@ -987,8 +1005,8 @@ test("the Cron deletes matches and rank points after 13 months, and links that e
       { ...rank, capturedOn: new Date().toISOString().slice(0, 10) },
     ]);
     await db.insert(endedLink).values([
-      { linkId: newId(), endedAt: sql`now() - interval '8 days'` },
-      { linkId: newId(), endedAt: sql`now() - interval '6 days'` },
+      { linkId: newId(), endedAt: sql`now() - interval '91 days'` },
+      { linkId: newId(), endedAt: sql`now() - interval '89 days'` },
     ]);
   });
   const rows = async () => [await count(match), await count(rankSnapshot), await count(endedLink)];

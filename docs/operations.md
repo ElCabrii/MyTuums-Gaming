@@ -50,7 +50,7 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)).
 
 `stats-web` takes no secret. Its binding `REFRESH_LIMIT` lets each IP address refresh 20 profiles a
-minute, counted by each Cloudflare location. Its `namespace_id`, `1001` in preview and `1002` in
+minute, counted by each Cloudflare location. Its `namespace_id`, `2001` in preview and `2002` in
 production, must be one of a kind in the Cloudflare account.
 
 A value typed in the Cloudflare dashboard is lost at the next deploy, except for a secret.

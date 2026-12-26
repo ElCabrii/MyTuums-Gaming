@@ -709,7 +709,8 @@ async function matchGames(run: Run): Promise<void> {
 
 function deleteExpired(run: Run): Promise<void> {
   return withGamingDb(run, async (db) => {
-    await db.delete(endedLink).where(lt(endedLink.endedAt, sql`now() - interval '7 days'`));
+    // As long as the journal of the opt-outs, so that MyTuums can miss its daily check for weeks.
+    await db.delete(endedLink).where(lt(endedLink.endedAt, sql`now() - interval '90 days'`));
     await db.delete(openidNonce).where(lt(openidNonce.expiresAt, sql`now()`));
     await deleteUnreadPrivateLibraries(db, run.config.INGEST_MODE === "paused");
   });

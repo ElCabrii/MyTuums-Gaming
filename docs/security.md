@@ -47,7 +47,8 @@ Gaming. Apart from that hash, Gaming keeps only the account's ID and name.
 2. Gaming proves who it is with a JWT that it signs for each exchange, valid for 60 seconds. Riot's
    ready-made one lasts 100 years, so it is never used. A client secret works too, if Riot gives
    that instead.
-3. The ID token must name Riot, our client and the `nonce` of this sign-in. It comes straight from
+3. The ID token must name Riot, our client and the `nonce` of this sign-in, and not have ended more
+   than a minute ago. It comes straight from
    Riot over TLS, so its signature is not checked again (OpenID Connect Core, 3.1.3.7).
 4. The access token is used once, to ask Riot whose account it is.
 

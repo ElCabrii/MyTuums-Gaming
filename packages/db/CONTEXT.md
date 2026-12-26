@@ -48,8 +48,8 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
   recent library with `lastPlayedOrNever`, which `game_ownership_recent_idx` holds.
 - **A claim from `account_sync` names its scopes**, `STEAM_SYNC_SCOPES` or `RIOT_SYNC_SCOPES`. Each
   list has its own index, so one provider's queue never slows the other's.
-- **`match_participant` never holds a PUUID or a name.** Call `detachMatches` before deleting a
-  Riot account.
+- **`match_participant` has rows of linked players only, and never a PUUID or a
+  name.** Call `detachMatches` before deleting a Riot account.
 - **`search_key` is written and looked up with `riotSearchKey`** only. Two accounts can share one
   for a while, after a player takes a name that another gave up.
 - Provider text goes through `stripNul`, in `packages/providers`, before it is written.

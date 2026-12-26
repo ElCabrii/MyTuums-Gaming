@@ -43,7 +43,7 @@ export const tftMatch = (change: Partial<MatchCardDto> = {}): MatchCardDto => ({
   traits: [
     { id: "TFT19_Sniper", name: "TFT19_Sniper", tier: 0 },
     { id: "TFT19_Bruiser", name: "TFT19_Bruiser", tier: 1 },
-    { id: "TFT19_DragonGuard", name: "TFT19_DragonGuard", tier: 3 },
+    { id: "DA_HeavyHitter19", name: "DA_HeavyHitter19", tier: 3 },
     { id: "TFT19_Mage", name: "Sorcerer", tier: 2 },
     { id: "TFT19_Bastion", name: "TFT19_Bastion", tier: 1 },
   ],

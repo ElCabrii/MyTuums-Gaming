@@ -133,9 +133,9 @@ async function lockStoredMatch(tx: Transaction, { match: { matchId, startedAt } 
 }
 
 /**
- * Stores a match once and says which side each linked player had. Everyone else stays a number: the
- * PUUIDs are only compared, here and in memory. Riot's client orders the players by PUUID, so a
- * player who links later finds the row that waited for them.
+ * Stores a match once, and the side of each linked player. Nothing is stored of anyone else: their
+ * PUUIDs are only compared, here and in memory. Riot's client orders the players by PUUID, so each
+ * keeps the same number, and the sync of one who links later adds their side to the same match.
  *
  * False when the account was unlinked, paused or opted out in the meantime. Nothing is then written.
  */
@@ -144,7 +144,7 @@ export function storeMatch(db: Database, target: Target, found: FoundMatch): Pro
   const { matchId: providerMatchId, participants, startedAt, ...facts } = played;
   return db.transaction(async (tx) => {
     // An unlink locks its account first, then takes it out of its matches. So whoever is locked
-    // here stays linked until the commit, and whoever is gone is not attached.
+    // here stays linked until the commit, and whoever is gone is not added.
     const linked = await tx
       .select({ id: platformAccount.id, puuid: platformAccount.providerAccountId })
       .from(platformAccount)
@@ -166,6 +166,12 @@ export function storeMatch(db: Database, target: Target, found: FoundMatch): Pro
     // A match without its own player would belong to nobody.
     if (!participantPuuids.includes(target.puuid)) return true;
     const accountIds = new Map(linked.map(({ id, puuid }) => [puuid, id]));
+    const sides = participants.flatMap((side, participantNo) => {
+      const platformAccountId = accountIds.get(participantPuuids[participantNo] ?? "");
+      return platformAccountId === undefined
+        ? []
+        : [{ ...side, startedAt, participantNo, platformAccountId }];
+    });
 
     // An unlink of its last player can delete a stored match just before it is locked. Once more
     // is then enough, unless the same happens again.
@@ -179,26 +185,8 @@ export function storeMatch(db: Database, target: Target, found: FoundMatch): Pro
       if (matchId === undefined) continue;
       await tx
         .insert(matchParticipant)
-        .values(
-          participants.map((side, participantNo) => ({
-            ...side,
-            matchId,
-            startedAt,
-            participantNo,
-            platformAccountId: accountIds.get(participantPuuids[participantNo] ?? "") ?? null,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [
-            matchParticipant.matchId,
-            matchParticipant.startedAt,
-            matchParticipant.participantNo,
-          ],
-          set: {
-            platformAccountId: sql`coalesce(${matchParticipant.platformAccountId}, ${excluded(matchParticipant.platformAccountId)})`,
-          },
-          setWhere: sql`${matchParticipant.platformAccountId} is null and ${excluded(matchParticipant.platformAccountId)} is not null`,
-        });
+        .values(sides.map((side) => ({ ...side, matchId })))
+        .onConflictDoNothing();
       return true;
     }
     throw new Error("A stored match was deleted each time before it could be locked.");

@@ -34,7 +34,7 @@
   // The public refresh, for each IP address and Cloudflare location. The ID is one of a kind in the
   // account: two Workers with the same one would share their counts.
   "ratelimits": [
-    { "name": "REFRESH_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } },
+    { "name": "REFRESH_LIMIT", "namespace_id": "2002", "simple": { "limit": 20, "period": 60 } },
   ],
   "vars": {
     "ENVIRONMENT": "production",

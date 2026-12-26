@@ -27,9 +27,15 @@ const invalid = { ok: false, reason: "proof_invalid" };
 const unavailable = { ok: false, reason: "provider_unavailable" };
 const account = { puuid: MOCK_RIOT_ACCOUNTS.both, gameName: "Mock both", tagLine: "MOCK" };
 
-const idToken = (claims: Record<string, string | string[]>) =>
+const idToken = (claims: Record<string, string | string[] | number | undefined>) =>
   `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.c2ln`;
-const goodClaims = { iss: "https://auth.riotgames.com", aud: clientId, nonce };
+const inSeconds = (seconds: number) => Math.floor(Date.now() / 1000) + seconds;
+const goodClaims = {
+  iss: "https://auth.riotgames.com",
+  aud: clientId,
+  nonce,
+  exp: inSeconds(600),
+};
 /** Riot, answering the token request with `tokens` and the account request with `who`. */
 const riotSays = (tokens: Response, who: Response = Response.json(account)) =>
   vi.fn<FetchImpl>((url) => Promise.resolve(url.endsWith("/token") ? tokens : who));
@@ -225,15 +231,22 @@ describe("the answer", () => {
 
   it.each([
     ["another nonce", idToken({ ...goodClaims, nonce: "other" })],
-    ["no nonce", idToken({ iss: goodClaims.iss, aud: clientId })],
+    ["no nonce", idToken({ ...goodClaims, nonce: undefined })],
     ["another audience", idToken({ ...goodClaims, aud: "other-client" })],
     ["another issuer", idToken({ ...goodClaims, iss: "https://evil.example" })],
+    ["an ID token that ended two minutes ago", idToken({ ...goodClaims, exp: inSeconds(-120) })],
+    ["an ID token without an end", idToken({ ...goodClaims, exp: undefined })],
     ["no ID token", undefined],
     ["an ID token that is not one", "x"],
   ])("refuses %s before it asks for the account", async (_name, token) => {
     const fetchImpl = riotSays(tokensWith(token));
     expect(await exchange(fetchImpl)).toEqual(invalid);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows for a clock that is a little behind ours", async () => {
+    const token = idToken({ ...goodClaims, exp: inSeconds(-30) });
+    expect(await exchange(riotSays(tokensWith(token)))).toMatchObject({ ok: true });
   });
 
   it("blames the sign-in only for invalid_grant", async () => {

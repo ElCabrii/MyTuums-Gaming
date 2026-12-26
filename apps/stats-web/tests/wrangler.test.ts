@@ -81,6 +81,6 @@ it("counts the public refreshes of each environment apart", () => {
   const files = ["wrangler.jsonc", "wrangler.preview.jsonc", "wrangler.production.jsonc"];
   expect(files.flatMap((file) => read(file).ratelimits)).toEqual(
     // Cloudflare adds up the counts of two Workers that have the same ID.
-    ["1000", "1001", "1002"].map((id) => ({ name: "REFRESH_LIMIT", namespace_id: id, simple })),
+    ["1000", "2001", "2002"].map((id) => ({ name: "REFRESH_LIMIT", namespace_id: id, simple })),
   );
 });

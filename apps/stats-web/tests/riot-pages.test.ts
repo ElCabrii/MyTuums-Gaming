@@ -178,7 +178,7 @@ describe("a match", () => {
     const page = said(await match(tftMatch({ queue: "1160" }), "fr"));
     expect(page).toContain("Double Up");
     expect(page).toContain("Place #1");
-    expect(page).toContain("Dragon Guard Palier 3 Sorcerer Palier 2 Bruiser Palier 1");
+    expect(page).toContain("Heavy Hitter Palier 3 Sorcerer Palier 2 Bruiser Palier 1");
     // A trait of tier 0 was on the board without taking effect.
     expect(page).not.toMatch(/Sniper|Palier 0/);
     expect(said(await profile(tftProfile()))).not.toContain("Sniper");
@@ -262,10 +262,18 @@ describe("Riot's own words", () => {
   });
 
   it("makes a name from an ID only when Gaming sends no name", () => {
-    const names = ["FiddleSticks", "JarvanIV", "KSante", "Ahri", "TFT19_DragonGuard"].map((id) =>
-      formatName({ id, name: id }),
-    );
-    expect(names).toEqual(["Fiddlesticks", "Jarvan IV", "K'Sante", "Ahri", "Dragon Guard"]);
+    for (const [id, name] of [
+      ["FiddleSticks", "Fiddlesticks"],
+      ["JarvanIV", "Jarvan IV"],
+      ["KSante", "K'Sante"],
+      ["Ahri", "Ahri"],
+      ["TFT19_DragonGuard", "Dragon Guard"],
+      // Riot's IDs since Set 19.1.
+      ["DA_HeavyHitter19", "Heavy Hitter"],
+      ["DA_Mosher19", "Mosher"],
+    ] as const) {
+      expect(formatName({ id, name: id })).toBe(name);
+    }
     expect(formatName({ id: "MonkeyKing", name: "孙悟空" })).toBe("孙悟空");
   });
 });

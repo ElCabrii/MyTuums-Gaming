@@ -330,6 +330,7 @@ function riotToken(request: IncomingMessage, form: URLSearchParams): MockReply {
     aud: clientId,
     sub: "mock-subject",
     nonce: issued.get("nonce") ?? "",
+    exp: Math.floor(Date.now() / 1000) + 600,
   };
   return text(
     200,

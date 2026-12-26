@@ -11,6 +11,7 @@ import {
   suppression,
 } from "../src/schema/index.js";
 import { asAdmin, createTestDatabase, type TestDatabase } from "../src/testing/index.js";
+import { newId } from "../src/values.js";
 import { removeAccount, storeAccount } from "./seed-preview-riot.js";
 
 let database: TestDatabase;
@@ -59,6 +60,8 @@ test("an account is stored once, due now, and hidden unless asked", async () => 
     },
     account_sync: { scope: "riot_account", priorityTier: 0, leaseId: null },
   });
+  // The contract takes no other form, and MyTuums would refuse a whole page of its daily check.
+  expect(first?.platform_account.linkId).toMatch(/^preview-seed[A-Za-z0-9_-]{4}$/);
   expect(first?.account_sync.nextSyncAt?.getTime()).toBeLessThanOrEqual(Date.now());
 
   await inDb((db) => storeAccount(db, { ...PLAYER, gameName: "New Name" }, true));
@@ -115,8 +118,17 @@ test("a database that says it is production, or anything but preview, is not tou
 });
 
 test("an account that MyTuums has linked, and a database with opt-outs, are left alone", async () => {
-  await inDb((db) => storeAccount(db, PLAYER, false));
-  await inDb((db) => db.update(platformAccount).set({ linkRevision: 1 }));
+  // Before the first preferences of MyTuums, so only its link ID tells it from one of the script.
+  await inDb((db) =>
+    db.insert(platformAccount).values({
+      provider: "riot",
+      providerAccountId: PLAYER.puuid,
+      displayName: PLAYER.gameName,
+      linkId: newId(),
+      linkRevision: 0,
+      linkedAt: new Date(),
+    }),
+  );
   await expect(inDb((db) => storeAccount(db, PLAYER, true))).rejects.toThrow("MyTuums has linked");
   await expect(inDb((db) => removeAccount(db, PLAYER))).rejects.toThrow("MyTuums has linked");
 
@@ -127,5 +139,5 @@ test("an account that MyTuums has linked, and a database with opt-outs, are left
   );
   const other = { ...PLAYER, puuid: "q".repeat(78) };
   await expect(inDb((db) => storeAccount(db, other, true))).rejects.toThrow("opted out");
-  expect(await stored()).toHaveLength(1);
+  expect(await inDb((db) => db.$count(platformAccount))).toBe(1);
 });

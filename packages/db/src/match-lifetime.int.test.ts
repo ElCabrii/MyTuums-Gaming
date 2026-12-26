@@ -14,7 +14,7 @@ afterAll(() => database.drop());
 const inDb = <T>(work: (db: Database) => Promise<T>) => withDb(database.appUrl, work);
 const DAY_MS = 24 * 60 * 60_000;
 
-/** `players` are the linked ones; one co-player who is not linked comes on top. */
+/** `players` are linked. Nobody else who played has a row. */
 async function played(id: string, players: string[], daysAgo = 1) {
   const startedAt = new Date(Date.now() - daysAgo * DAY_MS);
   await inDb(async (db) => {
@@ -29,11 +29,12 @@ async function played(id: string, players: string[], daysAgo = 1) {
       durationSeconds: 1800,
     });
     await db.insert(matchParticipant).values(
-      [...players, null].map((platformAccountId, participantNo) => ({
+      players.map((platformAccountId, participantNo) => ({
         matchId: id,
         startedAt,
         participantNo,
         platformAccountId,
+        kills: 7,
       })),
     );
   });
@@ -73,7 +74,7 @@ beforeEach(async () => {
   });
 });
 
-test("an unlink keeps a match for another linked player, and deletes one nobody is left in", async () => {
+test("an unlink deletes the player's side of a match that another linked player keeps", async () => {
   await played("alone", ["ana"]);
   await played("shared", ["ana", "bo"]);
   // Without `detachMatches` first, the matches nobody is left in would stay.
@@ -85,14 +86,20 @@ test("an unlink keeps a match for another linked player, and deletes one nobody 
   expect(await matchesLeft()).toEqual(["shared"]);
   const players = await inDb((db) =>
     db
-      .select({ account: matchParticipant.platformAccountId })
-      .from(matchParticipant)
-      .orderBy(matchParticipant.participantNo),
+      .select({ account: matchParticipant.platformAccountId, no: matchParticipant.participantNo })
+      .from(matchParticipant),
   );
-  expect(players).toEqual([{ account: null }, { account: "bo" }, { account: null }]);
+  expect(players).toEqual([{ account: "bo", no: 1 }]);
 
   await unlink("bo");
   expect(await matchesLeft()).toEqual([]);
+});
+
+test("the database refuses a side whose player is not linked", async () => {
+  await played("shared", ["ana"]);
+  const stranger = sql`insert into match_participant (match_id, started_at, participant_no)
+    select match_id, started_at, 9 from match_participant`;
+  await expect(inDb((db) => db.execute(stranger))).rejects.toMatchObject({ code: "23502" });
 });
 
 test("two players who leave their shared matches at once leave none behind", async () => {
@@ -129,5 +136,5 @@ test("matches and rank points go after 13 months, a batch at a time", async () =
   expect(await expire()).toEqual({ matches: 1, rankSnapshots: 1 });
   expect(await expire()).toEqual({ matches: 0, rankSnapshots: 0 });
   expect(await matchesLeft()).toEqual(["kept"]);
-  expect(await inDb((db) => db.$count(matchParticipant))).toBe(2);
+  expect(await inDb((db) => db.$count(matchParticipant))).toBe(1);
 });

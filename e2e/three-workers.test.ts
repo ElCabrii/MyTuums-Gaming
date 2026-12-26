@@ -351,15 +351,15 @@ test("a Riot player is linked, synced, public, refreshed and opted out, whatever
     ]);
   }
   const matches = await query(
-    `select provider_match_id as id, count(*)::int as players,
-       count(platform_account_id)::int as linked
-     from match join match_participant on match_id = id group by provider_match_id order by 1`,
+    `select provider_match_id as id, participant_no as no
+     from match join match_participant on match_id = id order by 1`,
   );
   const { lolShared, lolRemake, tftShared } = MOCK_RIOT_MATCHES;
+  // One side each, although eight or ten people played.
   expect(matches).toEqual([
-    { id: lolShared, players: 10, linked: 1 },
-    { id: lolRemake, players: 10, linked: 1 },
-    { id: tftShared, players: 8, linked: 1 },
+    { id: lolShared, no: 0 },
+    { id: lolRemake, no: 0 },
+    { id: tftShared, no: 0 },
   ]);
   const stored = await everythingStored();
   expect(stored).toContain(puuid);

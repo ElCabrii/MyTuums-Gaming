@@ -51,7 +51,7 @@ transaction, and its locks would stay ([set them once](operations.md#2-the-time-
 | `account_sync_riot_due_idx`, only due Riot scopes     | the queue of Riot's Cron                        |
 | `account_sync_private_since_idx`, only private ones   | libraries whose seven days may be over          |
 | `match_started_at_idx`                                | the deletion of matches after 13 months         |
-| `match_participant_account_idx`, only linked players  | the matches of an account, newest first         |
+| `match_participant_account_idx`                       | the matches of an account, newest first         |
 | `rank_snapshot_captured_on_idx`                       | the deletion of rank points after 13 months     |
 
 - **`recent` is an index on an expression**, `coalesce(last_played_at, to_timestamp(0))`. A
@@ -162,9 +162,9 @@ either.
 
 `apps/gaming-ingest` writes the first four, and an opt-out in `apps/gaming-api` the last two.
 
-- **`match` and `match_participant`** hold each match once, and one row per player.
-  `platform_account_id` is null for a player who is not linked. No column can hold their PUUID or
-  their name.
+- **`match` and `match_participant`** hold each match once, and one row per linked player.
+  `platform_account_id` is never null, so nobody else can have a row. No column can hold a PUUID or
+  a name.
 - **`current_rank` and `rank_snapshot`** hold the rank now, and one point per day (UTC) for the
   chart.
 - **`suppression`** holds the accounts that opted out, as an HMAC only. `key_version` says which key
@@ -174,7 +174,7 @@ either.
 
 An account that still has matches cannot be deleted: the foreign key has no cascade, because a
 cascade would leave matches that belong to nobody. `detachMatches` goes first. It deletes each match
-with no other linked player and takes the account out of the rest. `deleteExpiredHistory`
+with no other linked player, and the account's row in the rest. `deleteExpiredHistory`
 deletes what is older than 13 months, a batch at a time. The Cron of `gaming-api` calls it.
 
 ## Phase 1B: ready for partitions

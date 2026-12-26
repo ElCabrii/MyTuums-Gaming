@@ -19,6 +19,8 @@ const RIOT_ACCOUNT_ORIGIN = "https://americas.api.riotgames.com";
 const TIMEOUT_MS = 5000;
 const MAX_BYTES = 32 * 1024;
 const ASSERTION_LIFETIME_SECONDS = 60;
+/** How far behind ours the clock of Riot may be. */
+const CLOCK_SKEW_SECONDS = 60;
 
 /** The refresh token that Riot also sends is not even read. */
 const tokenSchema = z.union([
@@ -29,6 +31,7 @@ const idTokenSchema = z.object({
   iss: z.literal(RIOT_ISSUER),
   aud: z.union([z.string(), z.array(z.string())]),
   nonce: z.string(),
+  exp: z.number(),
 });
 
 const keyPart = z.string();
@@ -168,7 +171,7 @@ async function signClientAssertion(clientId: string, pemOrJwk: string): Promise<
 }
 
 /**
- * True when the ID token answers the sign-in that sent `nonce`. It came straight from Riot over
+ * True when the ID token answers the sign-in that sent `nonce` and has not ended. It came straight from Riot over
  * TLS, which OpenID Connect Core 3.1.3.7 accepts in place of checking its signature.
  */
 function isIdTokenFor(idToken: string | undefined, clientId: string, nonce: string): boolean {
@@ -176,7 +179,11 @@ function isIdTokenFor(idToken: string | undefined, clientId: string, nonce: stri
     const payload = idToken?.split(".")[1] ?? "";
     const json = atob(payload.replaceAll("-", "+").replaceAll("_", "/"));
     const claims = idTokenSchema.parse(JSON.parse(json));
-    return [claims.aud].flat().includes(clientId) && claims.nonce === nonce;
+    return (
+      [claims.aud].flat().includes(clientId) &&
+      claims.nonce === nonce &&
+      claims.exp + CLOCK_SKEW_SECONDS > Date.now() / 1000
+    );
   } catch {
     return false;
   }

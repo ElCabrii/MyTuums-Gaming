@@ -136,10 +136,11 @@ const UNIT_NAMES = new Map([
   ["Renata", "Renata Glasc"],
   ["Velkoz", "Vel'Koz"],
 ]);
-/** The name of a champion or a trait, or one made from its ID, such as "AurelionSol" or "TFT19_Bruiser". */
+/** The name of a champion or a trait, or one made from its ID, such as "AurelionSol", "TFT19_Bruiser" or "DA_Mosher19". */
 export function formatName({ id, name }: { id: string; name: string }) {
   if (name && name !== id) return name;
-  return UNIT_NAMES.get(id) ?? id.replace(/^TFT\d*_/, "").replace(/(?<=\p{Ll})(?=\p{Lu})/gu, " ");
+  const word = id.replace(/^(?:TFT\d*|DA)_|\d+$/g, "");
+  return UNIT_NAMES.get(id) ?? word.replace(/(?<=\p{Ll})(?=\p{Lu})/gu, " ");
 }
 
 /** Highest first. Tier 0 is a trait that was on the board without taking effect. */

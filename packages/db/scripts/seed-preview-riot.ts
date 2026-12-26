@@ -16,6 +16,8 @@ import { newId, riotSearchKey } from "../src/values.js";
 // this, for accounts whose owners agreed: docs/operations.md, "Try live Riot data on preview".
 
 const ENVIRONMENT = "preview";
+/** How the link IDs of this script begin. The contract wants 16 characters, so four are random. */
+const SEED_LINK = "preview-seed";
 
 /** A refusal whose message is safe to print: it names no account. */
 export class SeedError extends Error {}
@@ -93,7 +95,7 @@ export async function storeAccount(
         id,
         provider: "riot",
         providerAccountId: puuid,
-        linkId: newId(),
+        linkId: SEED_LINK + newId().slice(0, 4),
         linkedAt: new Date(),
       });
     }
@@ -122,7 +124,7 @@ export async function removeAccount(db: Database, { puuid }: RiotAccount): Promi
   });
 }
 
-/** Locks the stored account of a player. One that MyTuums has linked is refused. */
+/** Locks the stored account of a player. One that this script has not stored is refused. */
 async function lockAccount(
   tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
   puuid: string,
@@ -140,16 +142,11 @@ async function lockAccount(
   // In the order of an unlink, which MyTuums may be sending right now.
   await lockLink(tx, found.linkId);
   const [locked] = await tx
-    .select({
-      id: platformAccount.id,
-      linkId: platformAccount.linkId,
-      revision: platformAccount.linkRevision,
-    })
+    .select({ id: platformAccount.id, linkId: platformAccount.linkId })
     .from(platformAccount)
     .where(account)
     .for("update");
-  // Only MyTuums sends preferences, and the first ones are revision 1.
-  if (locked && locked.revision > 0) {
+  if (locked && !locked.linkId.startsWith(SEED_LINK)) {
     throw new SeedError("MyTuums has linked this account. Change or unlink it there.");
   }
   return locked;
