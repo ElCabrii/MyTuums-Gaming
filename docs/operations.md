@@ -77,10 +77,10 @@ The privacy policy promises that backups are gone within 90 days (`privacy_keep_
 `apps/stats-web/messages/en.json`). In production, check it now and whenever a backup or a
 schedule is added:
 
-- [ ] On the **Backups** page of `mytuums-gaming`, nothing is kept for more than 90 days, and no
+- [x] On the **Backups** page of `mytuums-gaming`, nothing is kept for more than 90 days, and no
       backup has **Prevent backup deletion** on. PlanetScale's
-      [own backups](https://planetscale.com/docs/postgres/backups) last two days, as seen there on
-      2026-12-25. **Prevent backup deletion** is still to be checked.
+      [own backups](https://planetscale.com/docs/postgres/backups) last two days, and **Prevent
+      backup deletion** was confirmed off on all four backups on 2026-12-26.
 
 ### 2. The time limits of PgBouncer
 

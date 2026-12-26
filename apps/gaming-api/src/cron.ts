@@ -318,12 +318,18 @@ function needsFullSync({ priorityTier, sourceState, cursor }: Claim): boolean {
   );
 }
 
+/**
+ * Live Steam answers `{"response":{}}` (`x-eresult: 15`) to `GetRecentlyPlayedGames` even
+ * when Game Details are public if total playtime is hidden, so a private light reading is
+ * always confirmed with `GetOwnedGames` before hiding the library.
+ */
 async function readLibrary(steam: SteamWebApiClient, claim: Claim) {
-  const isFull = needsFullSync(claim);
-  const library = isFull
-    ? await steam.getOwnedGames(claim.steamId64)
-    : await steam.getRecentlyPlayedGames(claim.steamId64);
-  return library.status === "found" ? { isFull, games: library.value.games } : null;
+  if (!needsFullSync(claim)) {
+    const recent = await steam.getRecentlyPlayedGames(claim.steamId64);
+    if (recent.status === "found") return { isFull: false, games: recent.value.games };
+  }
+  const owned = await steam.getOwnedGames(claim.steamId64);
+  return owned.status === "found" ? { isFull: true, games: owned.value.games } : null;
 }
 type Library = Awaited<ReturnType<typeof readLibrary>>;
 

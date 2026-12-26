@@ -503,13 +503,20 @@ describe("the library", () => {
     expect(await library(linkId)).toMatchObject({ items: [], sync: { status: "ok" } });
   });
 
-  test("hidden playtime does not overwrite known playtime", async () => {
+  test("hidden playtime stays visible on light sync and does not overwrite known playtime", async () => {
     const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
     await runCron(env);
     const before = await library(linkId);
+    providers.requests.length = 0;
     await steamNowAnswersLike(MOCK_STEAM_IDS.hiddenPlaytime);
-    await syncNow();
-    expect((await library(linkId)).items).toEqual(before.items);
+    await syncNow(1);
+    expect(providers.requests).toEqual(
+      expect.arrayContaining(["GetRecentlyPlayedGames", "GetOwnedGames"]),
+    );
+    expect(await library(linkId)).toMatchObject({
+      items: before.items,
+      sync: { status: "ok" },
+    });
   });
 
   test("is hidden as soon as it is private, and deleted after seven days", async () => {

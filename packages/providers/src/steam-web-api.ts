@@ -1,7 +1,7 @@
 import * as z from "zod";
 import {
   assertLoopbackOrigin,
-  fetchCappedJson,
+  fetchCappedJsonResponse,
   ProviderError,
   stripNul,
   type FetchImpl,
@@ -107,13 +107,26 @@ export function detectHiddenPlaytime(
   );
 }
 
-/** Without a count the library is private: the schemas refuse any other answer that has none. */
+/** Steam's `x-eresult` for a genuinely private library (`k_EResultAccessDenied`). */
+const ERESULT_ACCESS_DENIED = "15";
+
+/**
+ * Without a count the library is private: the schemas refuse any other answer that has none.
+ * When Steam sends an `x-eresult` header, only `15` (AccessDenied) confirms a private library;
+ * any other code on an empty response indicates a provider failure and must not hide data.
+ */
 function readGames(
   operation: string,
   count: number | undefined,
   games: SteamGame[] = [],
+  xEresult: string | null = null,
 ): Lookup<{ games: SteamGame[] }> {
-  if (count === undefined) return { status: "private" };
+  if (count === undefined) {
+    if (xEresult !== null && xEresult !== ERESULT_ACCESS_DENIED) {
+      throw new ProviderError({ provider: "steam", operation, code: "BAD_RESPONSE" });
+    }
+    return { status: "private" };
+  }
   // A count without its games would read as an emptied library.
   if (count > 0 && games.length === 0) {
     throw new ProviderError({ provider: "steam", operation, code: "BAD_RESPONSE" });
@@ -139,10 +152,10 @@ export function createSteamWebApiClient({
     query: Record<string, string>,
     maxBytes: number,
     schema: z.ZodType<T>,
-  ): Promise<T> {
+  ): Promise<{ data: T; headers: Headers }> {
     const url = new URL(path, baseUrl ?? STEAM_API_ORIGIN);
     url.search = new URLSearchParams({ key: apiKey, ...query }).toString();
-    return fetchCappedJson({
+    return fetchCappedJsonResponse({
       provider: "steam",
       operation,
       url: url.href,
@@ -158,7 +171,9 @@ export function createSteamWebApiClient({
       const ids = [...new Set(steamIds)];
       const summaries = new Map<string, SteamPlayerSummary>();
       for (let start = 0; start < ids.length; start += SUMMARIES_PER_REQUEST) {
-        const { response } = await call(
+        const {
+          data: { response },
+        } = await call(
           "/ISteamUser/GetPlayerSummaries/v2/",
           "GetPlayerSummaries",
           { steamids: ids.slice(start, start + SUMMARIES_PER_REQUEST).join(",") },
@@ -172,14 +187,22 @@ export function createSteamWebApiClient({
 
     async getOwnedGames(steamId64) {
       const operation = "GetOwnedGames";
-      const { response } = await call(
+      const {
+        data: { response },
+        headers,
+      } = await call(
         "/IPlayerService/GetOwnedGames/v1/",
         operation,
         { steamid: steamId64, include_appinfo: "1", include_played_free_games: "1" },
         GAMES_MAX_BYTES,
         ownedGamesSchema,
       );
-      const library = readGames(operation, response?.game_count, response?.games);
+      const library = readGames(
+        operation,
+        response?.game_count,
+        response?.games,
+        headers.get("x-eresult"),
+      );
       // The full list proves which games are gone, so one cut short must not pass for it.
       if (library.status === "found" && library.value.games.length < (response?.game_count ?? 0)) {
         throw new ProviderError({ provider: "steam", operation, code: "BAD_RESPONSE" });
@@ -189,14 +212,17 @@ export function createSteamWebApiClient({
 
     async getRecentlyPlayedGames(steamId64) {
       const operation = "GetRecentlyPlayedGames";
-      const { response } = await call(
+      const {
+        data: { response },
+        headers,
+      } = await call(
         "/IPlayerService/GetRecentlyPlayedGames/v1/",
         operation,
         { steamid: steamId64 },
         GAMES_MAX_BYTES,
         recentGamesSchema,
       );
-      return readGames(operation, response?.total_count, response?.games);
+      return readGames(operation, response?.total_count, response?.games, headers.get("x-eresult"));
     },
   };
 }

@@ -124,9 +124,20 @@ function games(query: URLSearchParams, countField: "game_count" | "total_count")
   }
   if (steamId === MOCK_STEAM_IDS.serverError) return text(500, "mock failure");
   if (steamId === MOCK_STEAM_IDS.malformedJson) return text(200, '{"response":{');
-  if (steamId === MOCK_STEAM_IDS.privateLibrary) return text(200, '{"response":{}}');
+  if (steamId === MOCK_STEAM_IDS.privateLibrary) {
+    return { status: 200, body: '{"response":{}}', headers: { "x-eresult": "15" } };
+  }
+  // Live Steam answers {"response":{}} (x-eresult: 15) to GetRecentlyPlayedGames when
+  // Game Details are public but total playtime is private.
+  if (steamId === MOCK_STEAM_IDS.hiddenPlaytime && countField === "total_count") {
+    return { status: 200, body: '{"response":{}}', headers: { "x-eresult": "15" } };
+  }
   if (steamId === MOCK_STEAM_IDS.emptyLibrary) {
-    return text(200, JSON.stringify({ response: { [countField]: 0 } }));
+    return {
+      status: 200,
+      body: JSON.stringify({ response: { [countField]: 0 } }),
+      headers: { "x-eresult": "1" },
+    };
   }
   const played = steamId === MOCK_STEAM_IDS.hiddenPlaytime ? 0 : 1;
   const all = [
@@ -146,7 +157,11 @@ function games(query: URLSearchParams, countField: "game_count" | "total_count")
     },
   ];
   const listed = countField === "game_count" ? all : all.slice(0, 1);
-  return text(200, JSON.stringify({ response: { [countField]: listed.length, games: listed } }));
+  return {
+    status: 200,
+    body: JSON.stringify({ response: { [countField]: listed.length, games: listed } }),
+    headers: { "x-eresult": "1" },
+  };
 }
 
 function externalGames(request: IncomingMessage, body: string): MockReply {

@@ -74,6 +74,26 @@ describe("getOwnedGames", () => {
     await expect(client.getOwnedGames("1")).rejects.toMatchObject({ code: "BAD_RESPONSE" });
   });
 
+  it("requires x-eresult 15 when present on an empty response", async () => {
+    const denied = createSteamWebApiClient({
+      apiKey: "k",
+      fetchImpl: () =>
+        Promise.resolve(new Response('{"response":{}}', { headers: { "x-eresult": "15" } })),
+    });
+    expect(await denied.getOwnedGames("1")).toEqual({ status: "private" });
+    expect(await denied.getRecentlyPlayedGames("1")).toEqual({ status: "private" });
+
+    const failed = createSteamWebApiClient({
+      apiKey: "k",
+      fetchImpl: () =>
+        Promise.resolve(new Response('{"response":{}}', { headers: { "x-eresult": "2" } })),
+    });
+    await expect(failed.getOwnedGames("1")).rejects.toMatchObject({ code: "BAD_RESPONSE" });
+    await expect(failed.getRecentlyPlayedGames("1")).rejects.toMatchObject({
+      code: "BAD_RESPONSE",
+    });
+  });
+
   it("drops an icon hash that is not one, and a playtime below zero", async () => {
     const game = { appid: 1, img_icon_url: "../../evil", playtime_forever: -1 };
     const client = createSteamWebApiClient({

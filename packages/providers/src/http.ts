@@ -69,8 +69,8 @@ function codeForStatus(status: number): ProviderErrorCode {
   return status >= 500 ? "SERVER_ERROR" : "BAD_RESPONSE";
 }
 
-/** Returns the body of a 2xx answer, or throws a `ProviderError`. Never follows a redirect. */
-export async function fetchCappedText({
+/** Returns the body and headers of a 2xx answer, or throws a `ProviderError`. Never follows a redirect. */
+export async function fetchCappedResponse({
   provider,
   operation,
   url,
@@ -80,7 +80,7 @@ export async function fetchCappedText({
   timeoutMs,
   maxBytes,
   fetchImpl = fetch,
-}: ProviderRequest): Promise<string> {
+}: ProviderRequest): Promise<{ text: string; headers: Headers }> {
   const signal = AbortSignal.timeout(timeoutMs);
   const transportError = () =>
     new ProviderError({ provider, operation, code: signal.aborted ? "TIMEOUT" : "NETWORK" });
@@ -106,7 +106,7 @@ export async function fetchCappedText({
         : undefined,
     });
   }
-  if (response.body === null) return "";
+  if (response.body === null) return { text: "", headers: response.headers };
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -115,7 +115,7 @@ export async function fetchCappedText({
   try {
     while (true) {
       const chunk = await reader.read();
-      if (chunk.done) return text + decoder.decode();
+      if (chunk.done) return { text: text + decoder.decode(), headers: response.headers };
       const bytes: unknown = chunk.value;
       if (!(bytes instanceof Uint8Array)) throw new TypeError("Expected bytes.");
       size += bytes.byteLength;
@@ -130,18 +130,30 @@ export async function fetchCappedText({
   throw new ProviderError({ provider, operation, code: "TOO_LARGE", status });
 }
 
-/** `fetchCappedText`, parsed by `schema`. Any other shape is a `BAD_RESPONSE`. */
-export async function fetchCappedJson<T>({
+/** Returns the body of a 2xx answer, or throws a `ProviderError`. Never follows a redirect. */
+export async function fetchCappedText(request: ProviderRequest): Promise<string> {
+  return (await fetchCappedResponse(request)).text;
+}
+
+/** `fetchCappedResponse`, parsed by `schema`. Any other shape is a `BAD_RESPONSE`. */
+export async function fetchCappedJsonResponse<T>({
   schema,
   ...request
-}: ProviderRequest & { schema: z.ZodType<T> }): Promise<T> {
-  const text = await fetchCappedText(request);
+}: ProviderRequest & { schema: z.ZodType<T> }): Promise<{ data: T; headers: Headers }> {
+  const { text, headers } = await fetchCappedResponse(request);
   try {
-    return schema.parse(JSON.parse(text));
+    return { data: schema.parse(JSON.parse(text)), headers };
   } catch {
     const { provider, operation } = request;
     throw new ProviderError({ provider, operation, code: "BAD_RESPONSE" });
   }
+}
+
+/** `fetchCappedText`, parsed by `schema`. Any other shape is a `BAD_RESPONSE`. */
+export async function fetchCappedJson<T>(
+  request: ProviderRequest & { schema: z.ZodType<T> },
+): Promise<T> {
+  return (await fetchCappedJsonResponse(request)).data;
 }
 
 /** Postgres text cannot hold a NUL. Every name a provider sends goes through this. */
