@@ -12,6 +12,7 @@
     "@mytuums-gaming/contract": "workspace:*",
     "@mytuums-gaming/db": "workspace:*",
     "@mytuums-gaming/gaming-api": "workspace:*",
+    "@mytuums-gaming/gaming-ingest": "workspace:*",
     "@mytuums-gaming/providers": "workspace:*",
     "@mytuums-gaming/stats-web": "workspace:*",
     "@mytuums-gaming/tsconfig": "workspace:*",

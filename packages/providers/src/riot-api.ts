@@ -129,6 +129,9 @@ const leagueSchema = (queues: readonly string[]) =>
 const lolLeagueSchema = leagueSchema(["RANKED_SOLO_5x5", "RANKED_FLEX_SR"]);
 const tftLeagueSchema = leagueSchema(["RANKED_TFT", "RANKED_TFT_DOUBLE_UP"]);
 
+/** What Riot allows in "gameName#tagLine". At least three characters, so neither can be "..". */
+const GAME_NAME = /^[^#\p{C}]{3,16}$/u;
+const TAG_LINE = /^[^#\p{C}]{3,5}$/u;
 const MATCH_ID = /^[A-Z0-9]{2,8}_\d{1,20}$/;
 const matchIdsSchema = z.array(z.string().regex(MATCH_ID));
 
@@ -360,6 +363,12 @@ export interface RiotApiClient {
     routing: RiotAccountRouting,
     puuid: string,
   ): Promise<RiotAnswer<RiotAccount | null>>;
+  /** Null when nobody has this Riot ID. Only the seed script of preview asks: people sign in. */
+  getAccountByRiotId(
+    routing: RiotAccountRouting,
+    gameName: string,
+    tagLine: string,
+  ): Promise<RiotAnswer<RiotAccount | null>>;
   /** Null when the player has no active region for this game. */
   getActiveRegion(
     routing: RiotAccountRouting,
@@ -479,6 +488,11 @@ export function createRiotApiClient({
   return {
     async getAccountByPuuid(routing, puuid) {
       const path = `/riot/account/v1/accounts/by-puuid/${checked(puuid, PUUID)}`;
+      return nullWhenMissing(call(routing, "account", path, riotAccountSchema));
+    },
+    async getAccountByRiotId(routing, gameName, tagLine) {
+      const [name, tag] = [checked(gameName, GAME_NAME), checked(tagLine, TAG_LINE)];
+      const path = `/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(name)}/${encodeURIComponent(tag)}`;
       return nullWhenMissing(call(routing, "account", path, riotAccountSchema));
     },
     async getActiveRegion(routing, game, puuid) {

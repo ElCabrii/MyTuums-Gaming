@@ -37,7 +37,7 @@
         "queue": "mytuums-gaming-production-interactive",
         "max_batch_size": 1,
         "max_batch_timeout": 0,
-        "max_concurrency": 5,
+        "max_concurrency": 4,
         "max_retries": 10,
         "dead_letter_queue": "mytuums-gaming-production-interactive-dlq",
       },
@@ -46,7 +46,7 @@
         // Handled one after the other, within the 15 minutes that a consumer has.
         "max_batch_size": 5,
         "max_batch_timeout": 5,
-        "max_concurrency": 2,
+        "max_concurrency": 4,
         "max_retries": 10,
         "dead_letter_queue": "mytuums-gaming-production-background-dlq",
       },

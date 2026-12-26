@@ -74,6 +74,8 @@ describe("where a call goes", () => {
     await expect(client.getLolLeagueEntries(platform, ACCOUNTS.both)).rejects.toThrow("host");
     await expect(client.getAccountByPuuid("europe", "..")).rejects.toThrow("form");
     await expect(client.getLolMatch("europe", "../../x")).rejects.toThrow("form");
+    await expect(client.getAccountByRiotId("europe", "..", "EUW")).rejects.toThrow("form");
+    await expect(client.getAccountByRiotId("europe", "Name", "..")).rejects.toThrow("form");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
@@ -91,6 +93,22 @@ describe("accounts", () => {
       },
     });
     expect((await riot.getAccountByPuuid("europe", "x".repeat(78))).data).toBeNull();
+  });
+
+  it("finds whose a Riot ID is, whatever letters are in it", async () => {
+    expect((await riot.getAccountByRiotId("europe", "mock BOTH", "mock")).data).toEqual({
+      puuid: ACCOUNTS.both,
+      gameName: "Mock both",
+      tagLine: "MOCK",
+    });
+    expect((await riot.getAccountByRiotId("europe", "Nobody", "MOCK")).data).toBeNull();
+
+    const fetchImpl = vi.fn<FetchImpl>(() => Promise.resolve(new Response(null, { status: 404 })));
+    const client = createRiotApiClient({ apiKey: API_KEY, fetchImpl });
+    await client.getAccountByRiotId("asia", "a/../b é?", "KR1");
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe(
+      "https://asia.api.riotgames.com/riot/account/v1/accounts/by-riot-id/a%2F..%2Fb%20%C3%A9%3F/KR1",
+    );
   });
 
   it.each([

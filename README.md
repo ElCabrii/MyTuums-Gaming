@@ -62,7 +62,7 @@ pnpm --filter @mytuums-gaming/stats-web dev         # http://localhost:3011
 | `pnpm verify:fast` · `verify:ci` · `verify`           | narrowest to widest gate ([levels](TESTING_STRATEGY.md#verification-levels))             |
 | `pnpm db:test:setup`                                  | starts the test Postgres (`55442`) and PgBouncer (`55443`)                               |
 | `pnpm test:integration`                               | the Postgres suites of `packages/db`, `apps/gaming-api` and `apps/gaming-ingest`         |
-| `pnpm test:e2e`                                       | both built Workers together, over the test Postgres and PgBouncer                        |
+| `pnpm test:e2e`                                       | the three built Workers together, over the test Postgres and PgBouncer                   |
 | `pnpm check:bundles`                                  | the size of each Worker, as preview and production get them                              |
 | `pnpm --filter @mytuums-gaming/stats-web check:pages` | every page in a real browser; [start the site first](apps/stats-web/CONTEXT.md#commands) |
 | `pnpm db:generate`                                    | writes a migration after a schema change                                                 |
@@ -117,7 +117,7 @@ and the Twitch application for IGDB.
 | [docs/operations.md](docs/operations.md)           | how is it set up, deployed and rolled back? |
 | [docs/security.md](docs/security.md)               | what protects it, and where is each check?  |
 | [docs/postgres-design.md](docs/postgres-design.md) | why is the database built like this?        |
-| [docs/phase-1b.md](docs/phase-1b.md)               | what do Riot accounts need first?           |
+| [docs/phase-1b.md](docs/phase-1b.md)               | what do Riot accounts still need?           |
 | [AGENTS.md](AGENTS.md)                             | how should an agent work here?              |
 | [TESTING_STRATEGY.md](TESTING_STRATEGY.md)         | does this need a test, and at which layer?  |
 | [SECURITY.md](SECURITY.md)                         | how do I report a problem?                  |

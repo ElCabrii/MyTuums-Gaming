@@ -8,9 +8,9 @@ import { readDatabaseUrl } from "../src/database-url.js";
 import { migrateDatabase, pendingMigrations } from "../src/migrate.js";
 
 // `pnpm --filter @mytuums-gaming/db run deploy -- --target=preview|production`: checks
-// everything, migrates, replaces gaming-api and stats-web, then waits until both run this
-// commit. It keeps the live MAINTENANCE_MODE and INGEST_MODE, which a raw `wrangler deploy`
-// would reset.
+// everything, migrates, replaces gaming-ingest, gaming-api and stats-web, then waits until all
+// three run this commit. It keeps the live MAINTENANCE_MODE and INGEST_MODE of the first two,
+// which a raw `wrangler deploy` would reset.
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const REPOSITORY = "ElCabrii/MyTuums-Gaming";
@@ -38,7 +38,12 @@ const optionsSchema = z.object({
 });
 export type DeployOptions = z.output<typeof optionsSchema>;
 type Target = DeployOptions["target"];
-type App = "gaming-api" | "stats-web";
+/** The Workers that write, in the order of a deploy. Each has both modes. */
+const WRITERS = ["gaming-ingest", "gaming-api"] as const;
+type Writer = (typeof WRITERS)[number];
+type App = Writer | "stats-web";
+/** What `RIOT_LINKING_STATUS=live` of gaming-api needs on top of its `secrets.required`. */
+const RIOT_SIGN_IN_SECRETS = ["RSO_CLIENT_ID", "RSO_PRIVATE_KEY", "PRIVACY_HMAC_KEY"];
 
 export function readOptions(args: string[]): DeployOptions {
   const { values } = parseArgs({
@@ -65,7 +70,7 @@ export interface System {
   readConfig: (
     app: App,
     target: Target,
-  ) => Pick<ReturnType<typeof unstable_readConfig>, "vars" | "secrets" | "r2_buckets">;
+  ) => Pick<ReturnType<typeof unstable_readConfig>, "vars" | "secrets" | "r2_buckets" | "queues">;
   migrationUrl: string | undefined;
   pendingMigrations: typeof pendingMigrations;
   migrate: typeof migrateDatabase;
@@ -105,8 +110,8 @@ const wrangler = (app: App, target: Target, args: string[]) => [
   `wrangler.${target}.jsonc`,
 ];
 
-const workerName = (app: App, target: Target) =>
-  `mytuums-gaming-${target}-${app === "gaming-api" ? "api" : "stats"}`;
+const WORKERS = { "gaming-ingest": "ingest", "gaming-api": "api", "stats-web": "stats" };
+const workerName = (app: App, target: Target) => `mytuums-gaming-${target}-${WORKERS[app]}`;
 
 /** Skips any notice wrangler prints before the JSON. */
 function parseJson<T>(output: string, schema: z.ZodType<T>): T {
@@ -217,10 +222,9 @@ function readLiveVersions(app: App, target: Target, system: Pick<System, "read">
 const describeLive = (app: App, target: Target, versions: { name: string }[]) =>
   `live on ${workerName(app, target)}: version ${versions.map(({ name }) => name).join(" and ") || "none"}`;
 
-/** What the deployed Worker runs with now. A Worker never deployed has nothing to protect. */
-function readLiveModes(target: Target, system: Pick<System, "read">) {
-  const live = readLiveVersions("gaming-api", target, system);
-  // One version that is closed is enough.
+/** What a deployed Worker runs with now. A mode is undefined on one that was never deployed. */
+function readLiveModes(app: Writer, target: Target, system: Pick<System, "read">) {
+  const live = readLiveVersions(app, target, system);
   const versions = live.map(({ bindings }) => {
     /** Absent only before the first deploy, on the empty Worker `wrangler secret put` creates. */
     const mode = <T>(name: string, schema: z.ZodType<T>): T | undefined => {
@@ -234,60 +238,95 @@ function readLiveModes(target: Target, system: Pick<System, "read">) {
       ingest: mode("INGEST_MODE", ingestSchema),
     };
   });
-  const modes: Modes = {
-    maintenance: versions.some((version) => version.maintenance === "writes-blocked")
-      ? "writes-blocked"
-      : "off",
-    ingest: versions.some((version) => version.ingest === "paused") ? "paused" : "on",
+  // One version that is closed is enough.
+  const maintenance = versions.map((version) => version.maintenance);
+  const ingest = versions.map((version) => version.ingest);
+  return {
+    maintenance: maintenance.find((mode) => mode === "writes-blocked") ?? maintenance[0],
+    ingest: ingest.find((mode) => mode === "paused") ?? ingest[0],
+    description: describeLive(app, target, live),
   };
-  return { ...modes, description: describeLive("gaming-api", target, live) };
 }
 
 /**
- * The flags win; without one the live mode stays, and frozen writes stop the deploy. The
- * live modes are read and printed even when both flags are given, to show what they end.
+ * The modes to deploy each Worker with. The flags win, on both; without one each keeps its own live
+ * mode, and frozen writes on either stop the deploy. The live modes are read and printed even when
+ * both flags are given, to show what they end.
  */
 export function resolveModes(
   { target, maintenance, ingest }: DeployOptions,
   system: Pick<System, "read">,
-): Modes {
-  const worker = workerName("gaming-api", target);
-  let live: ReturnType<typeof readLiveModes>;
-  try {
-    live = readLiveModes(target, system);
-  } catch (error) {
-    const said = error instanceof DeployError ? error.message : "wrangler's answer has changed.";
-    const problem = `Cannot read the live modes of ${worker}, so writes may be frozen.`;
-    const detail = `Detail: ${said.slice(0, 500)}`;
-    if (maintenance && ingest) {
-      console.log(`WARNING: ${problem} The flags decide. ${detail}`);
-      return { maintenance, ingest };
+) {
+  const read = (app: Writer): Partial<Modes> => {
+    const worker = workerName(app, target);
+    let live: ReturnType<typeof readLiveModes>;
+    try {
+      live = readLiveModes(app, target, system);
+    } catch (error) {
+      const said = error instanceof DeployError ? error.message : "wrangler's answer has changed.";
+      const problem = `Cannot read the live modes of ${worker}, so writes may be frozen.`;
+      const detail = `Detail: ${said.slice(0, 500)}`;
+      if (maintenance && ingest) {
+        console.log(`WARNING: ${problem} The flags decide. ${detail}`);
+        return {};
+      }
+      throw new DeployError(
+        `${problem} Pass both --maintenance and --ingest to deploy anyway. ${detail}`,
+      );
     }
-    throw new DeployError(
-      `${problem} Pass both --maintenance and --ingest to deploy anyway. ${detail}`,
+    console.log(
+      `${live.description}, maintenance ${live.maintenance ?? "unset"}, ingest ${live.ingest ?? "unset"}`,
     );
-  }
-  console.log(`${live.description}, maintenance ${live.maintenance}, ingest ${live.ingest}`);
-  if (!maintenance && live.maintenance === "writes-blocked") {
-    throw new DeployError(
-      `Writes are frozen on ${worker}. Pass --maintenance=writes-blocked to deploy and ` +
-        "keep the freeze, or --maintenance=off to end it on purpose.",
-    );
-  }
-  if (live.maintenance === "writes-blocked" && maintenance === "off") {
-    console.log(`WARNING: writes are frozen on ${worker}, and --maintenance=off ends the freeze.`);
-  }
-  if (live.ingest === "paused" && ingest === "on") {
-    console.log(`WARNING: ingestion is paused on ${worker}, and --ingest=on resumes it.`);
-  }
-  return { maintenance: maintenance ?? live.maintenance, ingest: ingest ?? live.ingest };
+    if (!maintenance && live.maintenance === "writes-blocked") {
+      throw new DeployError(
+        `Writes are frozen on ${worker}. Pass --maintenance=writes-blocked to deploy and ` +
+          "keep the freeze, or --maintenance=off to end it on purpose.",
+      );
+    }
+    if (live.maintenance === "writes-blocked" && maintenance === "off") {
+      console.log(
+        `WARNING: writes are frozen on ${worker}, and --maintenance=off ends the freeze.`,
+      );
+    }
+    if (live.ingest === "paused" && ingest === "on") {
+      console.log(`WARNING: ingestion is paused on ${worker}, and --ingest=on resumes it.`);
+    }
+    return live;
+  };
+  const live = { "gaming-ingest": read("gaming-ingest"), "gaming-api": read("gaming-api") };
+  // A Worker that was never deployed starts as the other one runs, so it cannot open what is paused.
+  const modesOf = (app: Writer, other: Writer): Modes => ({
+    maintenance: maintenance ?? live[app].maintenance ?? live[other].maintenance ?? "off",
+    ingest: ingest ?? live[app].ingest ?? live[other].ingest ?? "on",
+  });
+  return {
+    "gaming-ingest": modesOf("gaming-ingest", "gaming-api"),
+    "gaming-api": modesOf("gaming-api", "gaming-ingest"),
+  } satisfies Record<Writer, Modes>;
 }
 
-function checkSecrets(target: Target, system: System): void {
-  const required = system.readConfig("gaming-api", target).secrets?.required ?? [];
+/** Two different ones would offer a sign-in that is refused, or refuse one that is offered. */
+function readRiotLinkingStatus(target: Target, system: System): "coming-soon" | "live" {
+  const [api, stats] = (["gaming-api", "stats-web"] as const).map(
+    (app) => system.readConfig(app, target).vars.RIOT_LINKING_STATUS,
+  );
+  const status = z.enum(["coming-soon", "live"]).safeParse(api).data;
+  if (status && api === stats) return status;
+  throw new DeployError(
+    `RIOT_LINKING_STATUS is ${JSON.stringify(api)} in apps/gaming-api/wrangler.${target}.jsonc and ` +
+      `${JSON.stringify(stats)} in that of apps/stats-web. Set both to coming-soon or both to live.`,
+  );
+}
+
+function checkSecrets(app: Writer, target: Target, system: System): void {
+  const { secrets, vars } = system.readConfig(app, target);
+  const required = new Set(secrets?.required);
+  if (vars.RIOT_LINKING_STATUS === "live") {
+    for (const name of RIOT_SIGN_IN_SECRETS) required.add(name);
+  }
   let output: string;
   try {
-    output = system.read("pnpm", wrangler("gaming-api", target, ["secret", "list"]));
+    output = system.read("pnpm", wrangler(app, target, ["secret", "list"]));
   } catch (error) {
     // Before the first deploy there is no Worker, so no secret either.
     if (!(error instanceof DeployError) || !/Worker "\S+" not found/.test(error.message)) {
@@ -296,11 +335,11 @@ function checkSecrets(target: Target, system: System): void {
     output = "[]";
   }
   const names = parseJson(output, z.array(z.object({ name: z.string() }))).map(({ name }) => name);
-  const missing = required.filter((name) => !names.includes(name));
+  const missing = [...required].filter((name) => !names.includes(name));
   if (missing.length === 0) return;
   throw new DeployError(
-    `${workerName("gaming-api", target)} has no ${missing.join(", ")}. Set each with: pnpm ` +
-      wrangler("gaming-api", target, ["secret", "put", "<NAME>"]).join(" "),
+    `${workerName(app, target)} has no ${missing.join(", ")}. Set each with: pnpm ` +
+      wrangler(app, target, ["secret", "put", "<NAME>"]).join(" "),
   );
 }
 
@@ -319,6 +358,38 @@ function checkBuckets(target: Target, system: System): void {
       );
     }
   }
+}
+
+/** Every queue that a Worker names, dead letter queues too, exists and keeps its messages in the EU. */
+function checkQueues(target: Target, system: System): void {
+  const queues = WRITERS.flatMap((app) => {
+    const { producers = [], consumers = [] } = system.readConfig(app, target).queues;
+    return [...producers, ...consumers.flatMap((it) => [it, { queue: it.dead_letter_queue }])];
+  });
+  const problems: string[] = [];
+  for (const name of new Set(queues.map(({ queue }) => z.string().parse(queue)))) {
+    const command = (...args: string[]) =>
+      `pnpm ${wrangler("gaming-ingest", target, ["queues", ...args]).join(" ")}`;
+    const create = command("create", name, "--jurisdiction", "eu");
+    let info = "";
+    try {
+      info = system.read("pnpm", wrangler("gaming-ingest", target, ["queues", "info", name]));
+    } catch (error) {
+      if (!(error instanceof DeployError) || !/Queue "\S+" does not exist/.test(error.message)) {
+        throw error;
+      }
+    }
+    const lines = info.split("\n").map((line) => line.trim());
+    if (!lines.includes(`Queue Name: ${name}`)) {
+      problems.push(`There is no queue ${name}. Create it with: ${create}`);
+    } else if (!lines.includes("Jurisdiction: eu")) {
+      problems.push(
+        `The queue ${name} is not in the EU jurisdiction, which can only be set when it is made. ` +
+          `Delete it, then: ${create}`,
+      );
+    }
+  }
+  if (problems.length > 0) throw new DeployError(problems.join("\n"));
 }
 
 function checkAccess(target: Target, system: System): void {
@@ -347,7 +418,7 @@ async function waitUntil(
     await new Promise((resolve) => setTimeout(resolve, 3000));
   } while (Date.now() < deadline);
   throw new DeployError(
-    `Both Workers are deployed, but two minutes later this is still not true: ${statement}. ` +
+    `All three Workers are deployed, but two minutes later this is still not true: ${statement}. ` +
       "docs/operations.md says how to roll back.",
   );
 }
@@ -369,8 +440,8 @@ export async function smoke(target: Target, commit: string, system: System): Pro
       return response.ok && expected.safeParse(await response.json()).success;
     });
 
-  // No address reaches gaming-api, so Cloudflare has to say what it runs.
-  await runsCommit("gaming-api");
+  // No address reaches these two, so Cloudflare has to say what they run.
+  for (const app of WRITERS) await runsCommit(app);
   if (target === "preview") {
     await runsCommit("stats-web");
     console.log(`Access protects preview: open ${origin}/health yourself and expect ok.`);
@@ -392,7 +463,7 @@ export async function deploy(options: DeployOptions, system: System = realSystem
   const commit = system.read("git", ["rev-parse", "HEAD"]).trim();
   const branch = system.read("git", ["branch", "--show-current"]).trim();
   console.log(`commit: ${commit} on ${branch || "no branch"}`);
-  let modes: Modes | undefined;
+  let modes: Record<Writer, Modes> | undefined;
 
   const mainCheck: [string, () => void] = [
     "the commit is main on GitHub",
@@ -420,8 +491,16 @@ export async function deploy(options: DeployOptions, system: System = realSystem
         console.log(`migrations to run: ${pending.join(", ") || "none"}`);
       },
     ],
-    [`${workerName("gaming-api", target)} has its secrets`, () => checkSecrets(target, system)],
-    ["its EU bucket exists", () => checkBuckets(target, system)],
+    [
+      "gaming-api and stats-web agree on RIOT_LINKING_STATUS",
+      () => console.log(`RIOT_LINKING_STATUS: ${readRiotLinkingStatus(target, system)}`),
+    ],
+    ...WRITERS.map((app): [string, () => void] => [
+      `${workerName(app, target)} has its secrets`,
+      () => checkSecrets(app, target, system),
+    ]),
+    ["the EU buckets exist", () => checkBuckets(target, system)],
+    ["the EU queues exist", () => checkQueues(target, system)],
     ["stats-web can verify Access, where it needs to", () => checkAccess(target, system)],
   ];
   let blocked = 0;
@@ -440,8 +519,8 @@ export async function deploy(options: DeployOptions, system: System = realSystem
   // Without the first flag, wrangler creates a bucket it does not find. The tag is what /live
   // answers with.
   const deployArgs = ["deploy", "--no-x-provision", "--tag", commit];
-  const deployApi = ({ maintenance, ingest }: Record<keyof Modes, string>) =>
-    wrangler("gaming-api", target, [
+  const deployWriter = (app: Writer, { maintenance, ingest }: Record<keyof Modes, string>) =>
+    wrangler(app, target, [
       ...deployArgs,
       "--var",
       `MAINTENANCE_MODE:${maintenance}`,
@@ -449,7 +528,7 @@ export async function deploy(options: DeployOptions, system: System = realSystem
       `INGEST_MODE:${ingest}`,
     ]);
   const deployStats = wrangler("stats-web", target, deployArgs);
-  const planned = modes ?? { maintenance: "<live>", ingest: "<live>" };
+  const unknown = { maintenance: "<live>", ingest: "<live>" };
 
   const changes: [string, () => void | Promise<void>][] = [
     ["pnpm build", () => system.pnpm(["build"])],
@@ -459,16 +538,17 @@ export async function deploy(options: DeployOptions, system: System = realSystem
     ],
     // The build and the migrations take a while. Stopping here is safe: a rerun finishes the job.
     ["read the live modes again", () => void (modes = resolveModes(options, system))],
-    // stats-web binds to gaming-api, so gaming-api comes first.
-    [
-      `pnpm ${deployApi(planned).join(" ")}`,
+    // Whoever is called or sent to comes first: gaming-api sends to the queues of gaming-ingest,
+    // and stats-web binds to gaming-api.
+    ...WRITERS.map((app): [string, () => void] => [
+      `pnpm ${deployWriter(app, modes?.[app] ?? unknown).join(" ")}`,
       () => {
         if (!modes) throw new DeployError("The modes were not read.");
-        system.pnpm(deployApi(modes));
+        system.pnpm(deployWriter(app, modes[app]));
       },
-    ],
+    ]),
     [`pnpm ${deployStats.join(" ")}`, () => system.pnpm(deployStats)],
-    [`wait until both Workers run ${commit}`, () => smoke(target, commit, system)],
+    [`wait until all three Workers run ${commit}`, () => smoke(target, commit, system)],
   ];
   if (isDryRun) {
     for (const [description] of changes) console.log(`would: ${description}`);
@@ -484,9 +564,10 @@ export async function deploy(options: DeployOptions, system: System = realSystem
     console.log(`now: ${description}`);
     await change();
   }
-  console.log(
-    `${target} runs ${commit} with maintenance ${modes?.maintenance}, ingest ${modes?.ingest}.`,
-  );
+  console.log(`${target} runs ${commit}.`);
+  for (const app of WRITERS) {
+    console.log(`${app}: maintenance ${modes?.[app].maintenance}, ingest ${modes?.[app].ingest}.`);
+  }
 }
 
 if (import.meta.main) {

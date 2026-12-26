@@ -5,12 +5,16 @@ this, and a paid resource needs their approval first.
 
 ## Resources
 
-|               | Preview                                                                               | Production                                                                                         |
-| ------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Site          | `preview-stats.mytuums.com`, behind Access                                            | `stats.mytuums.com`                                                                                |
-| Workers       | `mytuums-gaming-preview-api`, `mytuums-gaming-preview-stats`                          | `mytuums-gaming-production-api`, `mytuums-gaming-production-stats`                                 |
-| Postgres 18   | the database `mytuums_gaming` on MyTuums's own preview branch, `5cvdpl88im3b`: **$0** | its own PlanetScale cluster `mytuums-gaming`, one PS-5 node, branch `8turrfs1kds0`: **$5 a month** |
-| EU R2 buckets | `mytuums-gaming-preview-public`, `mytuums-gaming-preview-state`                       | `mytuums-gaming-production-public`, `mytuums-gaming-production-state`                              |
+|               | Preview                                                                                          | Production                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Site          | `preview-stats.mytuums.com`, behind Access                                                       | `stats.mytuums.com`                                                                                |
+| Workers       | `mytuums-gaming-preview-` and `ingest`, `api` or `stats`                                         | `mytuums-gaming-production-` and `ingest`, `api` or `stats`                                        |
+| Postgres 18   | the database `mytuums_gaming` on MyTuums's own preview branch, `5cvdpl88im3b`: **$0**            | its own PlanetScale cluster `mytuums-gaming`, one PS-5 node, branch `8turrfs1kds0`: **$5 a month** |
+| EU R2 buckets | `mytuums-gaming-preview-public`, `mytuums-gaming-preview-state`                                  | `mytuums-gaming-production-public`, `mytuums-gaming-production-state`                              |
+| EU queues     | `mytuums-gaming-preview-` and `interactive`, `background`, `interactive-dlq` or `background-dlq` | `mytuums-gaming-production-` and the same four                                                     |
+
+A Durable Object for each Riot host and the Workflow of the backfills come with `gaming-ingest`: its
+deploy creates them, in the EU.
 
 One node has no standby: while PlanetScale repairs or resizes it, the database is away.
 
@@ -120,28 +124,62 @@ pnpm --filter @mytuums-gaming/gaming-api exec wrangler r2 bucket lifecycle add \
   mytuums-gaming-preview-state opt-outs opt-out/ --expire-days 90 --jurisdiction eu
 ```
 
-The jurisdiction can never be changed later. A deploy never creates a bucket. It stops when the
-first one is missing, and does not check the second one yet.
+For production, write `production` in the place of `preview` in all three. The jurisdiction can never
+be changed later. A deploy never creates a bucket: it stops when one of the two is missing. It does
+not check the rule, so look at it once:
+
+```bash
+pnpm --filter @mytuums-gaming/gaming-api exec wrangler r2 bucket lifecycle list \
+  mytuums-gaming-preview-state --jurisdiction eu
+```
 
 `state` holds the journal of [opt-outs](architecture.md#opting-out). Keep it private. The rule is
 what deletes an entry after 90 days, as long as a backup could bring the account back: no code does.
 
-### 4. The secrets
+### 4. The queues
 
-Set each secret of the [list above](#configuration). The first one creates the Worker.
+Create all four before the first deploy of `gaming-ingest`:
+
+```bash
+for queue in interactive-dlq background-dlq interactive background; do
+  pnpm --filter @mytuums-gaming/gaming-ingest exec wrangler queues create \
+    "mytuums-gaming-preview-$queue" --jurisdiction eu
+done
+```
+
+For production, write `production` in the place of `preview`. The jurisdiction can only be chosen
+here, and a dead letter queue must have that of its queue. A deploy stops when a queue is missing or
+is not in the EU, and prints the command that makes it. Nobody reads the two `-dlq`: a message that
+failed eleven times stays there for four days, to be looked at. Its row in `account_sync` is still
+due, so nothing is lost with it.
+
+### 5. The secrets
+
+Set each secret of the [list above](#configuration), on the Worker that it names. The first one
+creates the Worker.
 
 ```bash
 pnpm --filter @mytuums-gaming/gaming-api exec wrangler secret put DATABASE_URL \
   --config wrangler.preview.jsonc
+pnpm --filter @mytuums-gaming/gaming-ingest exec wrangler secret put DATABASE_URL \
+  --config wrangler.preview.jsonc
+pnpm --filter @mytuums-gaming/gaming-ingest exec wrangler secret put RIOT_API_KEY \
+  --config wrangler.preview.jsonc
 ```
 
-### 5. Access, for preview
+- `DATABASE_URL` is the same for both Workers: the app login, on port `6432`.
+- `RIOT_API_KEY` of preview is a Personal key. A Development key ends after a day.
+- **Production cannot be deployed without a `RIOT_API_KEY`, even before Riot has approved ours.** Until
+  then, put the words `not-approved-yet` there. Nobody can link an account, so Riot is never asked.
+  Never put the Personal key in production: Riot does not allow it.
+
+### 6. Access, for preview
 
 Create an Access application for `preview-stats.mytuums.com`, with a service token of its
 own. Put its audience tag in `ACCESS_AUDIENCE` of `apps/stats-web/wrangler.preview.jsonc`.
 While it is empty, preview answers `500` to everyone, and a deploy stops.
 
-### 6. No analytics on the stats site
+### 7. No analytics on the stats site
 
 Cloudflare adds Zaraz, and Google Analytics with it, to every page of the zone. One
 Configuration Rule, `Stats site: no Zaraz, no Web Analytics`, turns Zaraz and Web Analytics
@@ -167,24 +205,29 @@ It first checks everything below. A dry run makes the same checks and changes no
 prints the commit, the CI results, the versions and modes that are live, and the migrations
 to run.
 
-| Check                                                                        | Preview     | Production |
-| ---------------------------------------------------------------------------- | ----------- | ---------- |
-| the git tree is clean                                                        | stops       | stops      |
-| the commit is `main` on GitHub                                               | not checked | stops      |
-| `Verify` and `Postgres suites` passed on exactly this commit                 | warns       | stops      |
-| writes are not frozen, or a flag says what to do                             | stops       | stops      |
-| `MIGRATION_DATABASE_URL` opens the recorded database, as its migration login | stops       | stops      |
-| every migration still to run is dated after those that already ran           | stops       | stops      |
-| `gaming-api` has its four secrets, and its EU bucket exists                  | stops       | stops      |
-| `ACCESS_AUDIENCE` is set                                                     | stops       | not needed |
+| Check                                                                                                                       | Preview     | Production |
+| --------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------- |
+| the git tree is clean                                                                                                       | stops       | stops      |
+| the commit is `main` on GitHub                                                                                              | not checked | stops      |
+| `Verify` and `Postgres suites` passed on exactly this commit                                                                | warns       | stops      |
+| writes are not frozen, or a flag says what to do                                                                            | stops       | stops      |
+| `MIGRATION_DATABASE_URL` opens the recorded database, as its migration login                                                | stops       | stops      |
+| every migration still to run is dated after those that already ran                                                          | stops       | stops      |
+| `gaming-api` and `stats-web` have the same `RIOT_LINKING_STATUS`                                                            | stops       | stops      |
+| `gaming-ingest` and `gaming-api` have their secrets: with `RIOT_LINKING_STATUS` on `live`, also the three of Riot's sign-in | stops       | stops      |
+| the two EU buckets exist                                                                                                    | stops       | stops      |
+| the four queues exist, in the EU                                                                                            | stops       | stops      |
+| `ACCESS_AUDIENCE` is set                                                                                                    | stops       | not needed |
 
-Then it builds, migrates the database, reads the live modes again, and deploys `gaming-api`
-and then `stats-web`, each tagged with the commit. Wrangler bundles the files on disk, whatever
+Then it builds, migrates the database, reads the live modes again, and deploys `gaming-ingest`,
+`gaming-api` and `stats-web`, in this order, each tagged with the commit. Whoever is sent to or called
+comes first: `gaming-api` sends to a queue that `gaming-ingest` reads, and `stats-web` calls
+`gaming-api`. Wrangler bundles the files on disk, whatever
 the tag says, so leave the checkout alone until the end: before each step the deploy checks
 again that the git tree is clean and still at that commit, and stops if not.
 
 It ends only once that commit answers.
-Cloudflare has to confirm it for `gaming-api`. In production `/live` must name it and
+Cloudflare has to confirm it for `gaming-ingest` and `gaming-api`, which have no address. In production `/live` must name it and
 `/health` must say `ok`. Access protects preview, so open
 `https://preview-stats.mytuums.com/health` yourself.
 
@@ -199,13 +242,14 @@ wrangler file over the live modes, which ends a freeze.
 
 ### Freeze writes or pause the providers
 
-Both modes stay as they are at the next deploy, unless a flag changes them. While writes are
-frozen, a deploy without `--maintenance` stops.
+`gaming-ingest` and `gaming-api` each have both modes. Each keeps its own at the next deploy, unless a
+flag changes them, and a flag changes both Workers. While writes are frozen on one of them, a deploy
+without `--maintenance` stops. One that was never deployed starts with the modes of the other.
 
-| Flag                           | What stops                                                                                                 | What goes on                                 |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, and the whole Cron | reading, and the public site                 |
-| `--ingest=paused`              | the Cron's calls to Steam and IGDB, and a refresh that a person asks for                                   | linking, unlinking, and the Cron's deletions |
+| Flag                           | What stops                                                                                                                  | What goes on                                 |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, both Crons, and all reading of Riot | reading, and the public site                 |
+| `--ingest=paused`              | every call that a Cron, a queue or a backfill makes to Steam, IGDB or Riot, and a refresh that a person asks for            | linking, unlinking, and the Cron's deletions |
 
 `--maintenance=off` and `--ingest=on` end them. Keep a freeze short: it also stops the
 deletions that the privacy policy promises.
@@ -225,7 +269,7 @@ the files, the variables **and the secrets** of its time. The database stays as 
      --config wrangler.production.jsonc
    ```
 
-2. Before you roll back `gaming-api`, look at the version you want. `MAINTENANCE_MODE` and
+2. Before you roll back `gaming-api` or `gaming-ingest`, look at the version you want. `MAINTENANCE_MODE` and
    `INGEST_MODE` belong to a version, so one from before a freeze **ends the freeze**. If
    writes must stay frozen, fix the code and deploy with `--maintenance=writes-blocked`.
 
@@ -234,8 +278,9 @@ the files, the variables **and the secrets** of its time. The database stays as 
      --config wrangler.production.jsonc
    ```
 
-3. Roll back `stats-web` first and `gaming-api` second, the reverse of a deploy: an older
-   `gaming-api` may lack a method that a newer caller uses. That includes MyTuums.
+3. Roll back `stats-web` first, then `gaming-api`, then `gaming-ingest`, the reverse of a deploy: an
+   older `gaming-api` may lack a method that a newer caller uses. That includes MyTuums. Leave alone
+   a Worker that has nothing to do with the problem.
 
    ```bash
    pnpm --filter @mytuums-gaming/stats-web exec wrangler rollback <version ID> \
@@ -248,6 +293,14 @@ the files, the variables **and the secrets** of its time. The database stays as 
 4. Check that `https://stats.mytuums.com/live` names the older commit, and that `/health`
    says `ok`.
 5. Revert the change on `main`, or the next deploy brings the problem back.
+
+**`gaming-ingest` cannot go back past a change of its Durable Object classes**, the one that created
+`RateLimitCoordinator` included
+([Cloudflare refuses it](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)).
+Then deploy with `--ingest=paused`, which stops it and loses nothing, but pauses Steam too, and fix
+the code. Its wrangler
+files declare the class with `exports`, and can never go back to `migrations`. Cloudflare also
+refuses to bring back a version whose queue or bucket is gone.
 
 No migration is ever undone. That is why a migration must leave the version before it
 working ([the rule](postgres-design.md#migrations)).
@@ -267,25 +320,96 @@ Once MyTuums lets people link Steam, set `STEAM_LINKING_STATUS` to `live` in
 `apps/stats-web/wrangler.production.jsonc`, move `LEGAL_UPDATED` in
 `apps/stats-web/src/site.ts` with it, and deploy. Until then the site says that it is coming.
 
+## Try live Riot data on preview
+
+Riot gives its sign-in to Production keys only, and no deployed Worker has a fake one. So on preview
+the owner stores a few accounts with a script, and `gaming-ingest` reads them with a Personal key.
+**Only take accounts whose owners have agreed to it.**
+
+1. [Set preview up](#set-up-an-environment), and [deploy](#deploy) it. `RIOT_LINKING_STATUS` stays
+   `coming-soon`.
+2. In a terminal of your own, give the script the two secrets of `gaming-ingest`: the app login of
+   preview, and the same Personal key. Typed this way, they stay out of the history:
+
+   ```bash
+   read -rs DATABASE_URL && export DATABASE_URL
+   read -rs RIOT_API_KEY && export RIOT_API_KEY
+   ```
+
+3. Store an account. Without `--public`, its pages are a 404. `--routing` is `europe`, `americas` or
+   `asia`, and any of them finds every account.
+
+   ```bash
+   pnpm --filter @mytuums-gaming/db seed:preview-riot \
+     --environment=preview --riot-id "GameName#TAG" --public
+   ```
+
+4. Wait two minutes, and open `https://preview-stats.mytuums.com/lol/euw/GameName-TAG`, with the
+   region where they play. In the [logs](#logs), look for `riot_ingest_completed` with matches, for
+   no `riot_rate_limited`, and for `cacheHit` on `public_profile_served` once you load a page again:
+   Cloudflare does not say whether its cache works behind Access. Without it, a page is only slower.
+5. When you are done, run the same command with `--remove` in the place of `--public`, for each
+   account. It deletes the account, its ranks, and the matches that were only theirs. **Do it before
+   the key changes:** another key knows the same person by another ID, and then no longer finds them.
+
+The script refuses any other environment, by the option, by the address of the database and by what
+the database says it is. It prints no name, ID or secret. It also refuses an account that MyTuums has
+linked, and stores nobody once someone has opted out there, because it cannot tell who that was.
+
+MyTuums does not know these accounts, so its daily check unlinks them. Run the script again if you
+still need them. Store four at most: with five that it does not know and no other, MyTuums takes the
+database for a restored one, and its check stops.
+
 ## Open Riot linking
 
-Riot gives its sign-in to Production keys only. Once it has approved ours, for each environment:
+Riot gives its sign-in to Production keys only. Once it has approved ours, do this for preview, try
+it there, and then for production.
 
-1. Register both addresses that Riot may send people back to after an opt-out:
-   `/opt-out/callback` and `/fr/opt-out/callback` on `STATS_ORIGIN`. MyTuums has its own.
-2. Set `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY` (the private key as PKCS#8 PEM or as a JWK) and
-   `PRIVACY_HMAC_KEY` (at least 32 random characters, another one in each environment), as
-   [the other secrets](#4-the-secrets). Keep a copy of the last one:
-   [it cannot simply be changed](security.md#opting-out).
-3. In the wrangler file of `gaming-api`, set `RIOT_LINKING_STATUS` to `live` and add the three names
-   to `secrets.required`. Without one of them the Worker refuses to run.
-4. In that of `stats-web`, set `RIOT_LINKING_STATUS` to `live`, which changes what the pages say and
-   opens the opt-out, and `PUBLIC_PROFILE_SCOPE` to `opted-in`, which opens the public profiles.
-   Move `LEGAL_UPDATED` in `apps/stats-web/src/site.ts`, and deploy both Workers together.
+Before any change:
 
-Back to `coming-soon` stops new links and opt-outs, so a person can then only write to us to opt out.
-`PUBLIC_PROFILE_SCOPE` back to `sample` closes every public profile. Accounts that are linked stay.
-The Cron still finishes the journal as long as `PRIVACY_HMAC_KEY` is there.
+- [ ] Riot has said that one key serves both League of Legends and TFT
+      ([why it matters](phase-1b.md#settle-first)).
+- [ ] The MyTuums of that environment reads `endedLinkIds`, and deletes those links with their posted
+      cards. An opt-out promises that.
+- [ ] Preview only: every account of the [script](#try-live-riot-data-on-preview) is removed, with the
+      old key.
+- [ ] At Riot, both addresses that it may send people back to after an opt-out are registered:
+      `/opt-out/callback` and `/fr/opt-out/callback` on `STATS_ORIGIN`. MyTuums has its own.
+
+The secrets, each with `wrangler secret put` as [the others](#5-the-secrets):
+
+- [ ] `RIOT_API_KEY` on `gaming-ingest`: the Production key.
+- [ ] `RSO_CLIENT_ID` on `gaming-api`.
+- [ ] `RSO_PRIVATE_KEY` on `gaming-api`: the private key, as PKCS#8 PEM or as a JWK.
+- [ ] `PRIVACY_HMAC_KEY` on `gaming-api`: at least 32 random characters, such as those of
+      `openssl rand -base64 48`, and other ones in each environment. Keep a copy in the password
+      manager: [it cannot simply be changed](security.md#opting-out).
+
+One pull request, with all of this:
+
+- [ ] `apps/gaming-api/wrangler.<environment>.jsonc`: `RIOT_LINKING_STATUS` is `live`, and the names
+      `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY` and `PRIVACY_HMAC_KEY` are in `secrets.required`.
+- [ ] `apps/stats-web/wrangler.<environment>.jsonc`: `RIOT_LINKING_STATUS` is `live`, which opens the
+      opt-out and changes what the pages say, and `PUBLIC_PROFILE_SCOPE` is `opted-in`, which opens
+      the public profiles. Preview has the second one already.
+- [ ] `apps/stats-web/src/site.ts`: `LEGAL_UPDATED` is the day of the production deploy.
+- [ ] The two tests that pin `coming-soon` until then, `apps/gaming-api/src/wrangler-config.test.ts`
+      and `apps/stats-web/tests/wrangler.test.ts`, and the three names in the table of
+      [Configuration](#configuration). `pnpm verify` fails without them.
+
+Then:
+
+- [ ] Deploy with a dry run first. It refuses a status that differs between the two Workers, and one
+      of the three secrets that is missing.
+- [ ] Link an account of your own in MyTuums. If the first sign-in fails with `rso_token`, see
+      [what Riot's guide leaves open](phase-1b.md#settle-first).
+- [ ] Make its profile public, open it, and refresh it.
+- [ ] Opt out at `/opt-out`. The page of the profile is a 404 at once. Within a day, the link and its
+      posted cards are gone from MyTuums.
+
+Back to `coming-soon`, in both files, stops new links and opt-outs, so a person can then only write to
+us to opt out. `PUBLIC_PROFILE_SCOPE` back to `sample` closes every public profile. Accounts that are
+linked stay. The Cron still finishes the journal as long as `PRIVACY_HMAC_KEY` is there.
 
 ## Logs
 

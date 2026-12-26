@@ -193,4 +193,4 @@ partitions split on. So, since the first migration of `match` and `match_partici
   other months later.
 
 Both begin as plain tables. Partition them only when the monthly deletion becomes slow. What
-else Phase 1B needs first is in [phase-1b.md](phase-1b.md).
+else Phase 1B needs is in [phase-1b.md](phase-1b.md).

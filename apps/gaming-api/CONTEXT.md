@@ -6,20 +6,20 @@ The private Worker: `GamingInternalService` for MyTuums, `StatsPublicService` fo
 a call, in a link and in a run of the Cron is in
 [docs/architecture.md](../../docs/architecture.md).
 
-| File                      | Owns                                                                                   |
-| ------------------------- | -------------------------------------------------------------------------------------- |
-| `src/index.ts`            | the two entrypoints and the Cron trigger                                               |
-| `src/rpc.ts`              | `runRpc`: who may call, valid input, maintenance, and what a failure becomes           |
-| `src/internal-service.ts` | what each method does for MyTuums                                                      |
-| `src/public-service.ts`   | what each method does for `stats-web`                                                  |
-| `src/matches.ts`          | matches as cards: recent, one, and shared by two people                                |
-| `src/riot-profile.ts`     | whether a Riot profile is public, its path, and its ranks                              |
-| `src/sync-state.ts`       | what `account_sync` says of an account, and asking for a sync sooner                   |
-| `src/opt-out.ts`          | the sign-in of an opt-out, its journal, and what it deletes                            |
-| `src/cursor.ts`           | the cursors of pages                                                                   |
-| `src/cron.ts`             | Steam syncs, IGDB matches, opt-outs that were cut off, and the deletions we promise    |
-| `src/config.ts`           | the Worker's variables and secrets, checked                                            |
-| `tests/`                  | the suites that need Postgres; the built Worker is tested in `e2e/two-workers.test.ts` |
+| File                      | Owns                                                                                     |
+| ------------------------- | ---------------------------------------------------------------------------------------- |
+| `src/index.ts`            | the two entrypoints and the Cron trigger                                                 |
+| `src/rpc.ts`              | `runRpc`: who may call, valid input, maintenance, and what a failure becomes             |
+| `src/internal-service.ts` | what each method does for MyTuums                                                        |
+| `src/public-service.ts`   | what each method does for `stats-web`                                                    |
+| `src/matches.ts`          | matches as cards: recent, one, and shared by two people                                  |
+| `src/riot-profile.ts`     | whether a Riot profile is public, its path, and its ranks                                |
+| `src/sync-state.ts`       | what `account_sync` says of an account, and asking for a sync sooner                     |
+| `src/opt-out.ts`          | the sign-in of an opt-out, its journal, and what it deletes                              |
+| `src/cursor.ts`           | the cursors of pages                                                                     |
+| `src/cron.ts`             | Steam syncs, IGDB matches, opt-outs that were cut off, and the deletions we promise      |
+| `src/config.ts`           | the Worker's variables and secrets, checked                                              |
+| `tests/`                  | the suites that need Postgres; the built Worker is tested in `e2e/three-workers.test.ts` |
 
 ## Invariants
 

@@ -389,6 +389,9 @@ importers:
       '@mytuums-gaming/gaming-api':
         specifier: workspace:*
         version: link:../apps/gaming-api
+      '@mytuums-gaming/gaming-ingest':
+        specifier: workspace:*
+        version: link:../apps/gaming-ingest
       '@mytuums-gaming/providers':
         specifier: workspace:*
         version: link:../packages/providers
@@ -445,6 +448,9 @@ importers:
         specifier: 8.23.1
         version: 8.23.1
     devDependencies:
+      '@mytuums-gaming/providers':
+        specifier: workspace:*
+        version: link:../providers
       '@mytuums-gaming/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig

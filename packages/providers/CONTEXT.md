@@ -40,6 +40,8 @@ security".
 - **A Riot answer and a Riot error both carry the limits** that its headers reported, because
   Riot counts a call that failed too. A 429 that does not say its type is `service`: only
   that method waits.
+- **`getAccountByRiotId` is for the seed script of preview alone.** A name proves nothing: people link
+  by signing in.
 - **An account and its matches can be on different hosts.** `RIOT_PLATFORMS` says which.
 - **Keep the IGDB client between uses.** It holds the Twitch token, and drops one that
   IGDB refuses.

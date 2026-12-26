@@ -36,9 +36,9 @@ Use the cheapest layer that can catch the failure.
 3. **Artifact**: what the build produced. The `stats-web` tests run its handler over the
    built assets: status codes, headers, CSP and refusals. The `gaming-ingest` tests run its
    Durable Object, its queues and its Workflow in workerd.
-4. **End to end** (`e2e/two-workers.test.ts`): both built Workers in one workerd, bound as
-   they are deployed, over real Postgres and PgBouncer. Only for what needs both Workers or
-   workerd itself. It takes about eight seconds, five of them for the health check to expire.
+4. **End to end** (`e2e/three-workers.test.ts`): the three built Workers in one workerd, bound as
+   they are deployed, over real Postgres and PgBouncer. Only for what needs several Workers or
+   workerd itself. It takes about twelve seconds, five of them for the health check to expire.
 
 A public page is also opened in a real browser after a visual change, with `check:pages`
 ([how](apps/stats-web/CONTEXT.md#commands)). That one is not part of `pnpm verify`.

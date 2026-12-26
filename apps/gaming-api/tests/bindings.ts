@@ -1,7 +1,7 @@
 import type { RiotSyncMessage } from "@mytuums-gaming/gaming-ingest/messages";
 import type { GamingBindings } from "../src/config.js";
 
-/** The queue and the bucket in memory. The real ones are in `e2e/two-workers.test.ts`. */
+/** The queue and the bucket in memory. The real ones are in `e2e/three-workers.test.ts`. */
 export function fakeBindings() {
   const sent: RiotSyncMessage[] = [];
   const journal = new Map<string, string>();

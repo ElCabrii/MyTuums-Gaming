@@ -81,6 +81,8 @@ ends, and the journal no longer finds its accounts after a restore. `KEY_VERSION
   site itself, nothing runs inline, no other site can frame it, and it sets no cookie.
 - **Production files get the same headers** from `apps/stats-web/public/_headers`. A test
   compares the two lists.
+- **No page about a player is listed by search engines**: a snippet would outlive an opt-out
+  ([the decision](../TRD.md#decisions-log)).
 - **A profile that is unknown, private, paused or opted out is the same 404**, so nobody can
   tell that a person opted out. The reason stays in `publicationDecision()`.
 - **That is asked of the database on every request**, before the cache, so a page that is still cached
@@ -119,6 +121,9 @@ every 30 seconds. Anything else is a `403` that does not say why, and a missing 
   preview database, though it can read no table there. Closing that needs a `grant connect` to
   MyTuums's own login first ([TRD.md](../TRD.md#open-questions), question 1).
 - **The migration login stays on the owner's machine.** No Worker and no CI job has it.
+- **One script writes to a hosted database, in preview only**: `packages/db/scripts/seed-preview-riot.ts`,
+  with the app login ([how it is used](operations.md#try-live-riot-data-on-preview)). It stands in for
+  Riot's sign-in, which no deployed Worker imitates.
 
 ## Secrets
 

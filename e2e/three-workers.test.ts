@@ -8,6 +8,7 @@ import {
   buildMockRiotCallback,
   buildMockSteamCallback,
   MOCK_RIOT_ACCOUNTS,
+  MOCK_RIOT_MATCHES,
   MOCK_STEAM_IDS,
   startMockProviderServer,
   type MockProviderServer,
@@ -15,11 +16,13 @@ import {
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { createTestHarness, unstable_readConfig } from "wrangler";
 
-// Both built Workers in one workerd, wired as they are deployed: stats-web reaches gaming-api
-// only through its Service Binding and props. Postgres 18 and PgBouncer are real, and the
-// loopback mock stands in for Steam, Riot and IGDB.
+// The three built Workers in one workerd, wired as they are deployed: stats-web reaches gaming-api
+// only through its Service Binding and props, and gaming-api reaches gaming-ingest only through the
+// queue and the database. Postgres 18 and PgBouncer are real, and the loopback mock stands in for
+// Steam, Riot and IGDB.
 
 const API = "mytuums-gaming-build-api";
+const INGEST = "mytuums-gaming-build-ingest";
 const STUCK_API = "mytuums-gaming-stuck-api";
 const STATS = "mytuums-gaming-build-stats";
 const PREVIEW_STATS = "mytuums-gaming-preview-stats";
@@ -127,6 +130,12 @@ beforeAll(async () => {
         },
       },
       {
+        configPath: path("../apps/gaming-ingest/wrangler.jsonc"),
+        prebuiltWorkerDir: path("../apps/gaming-ingest/.wrangler/dist"),
+        vars: { ENVIRONMENT: "test", RIOT_API_BASE_URL: providers.origin },
+        secrets: { DATABASE_URL: database.pooledUrl, RIOT_API_KEY: "mock-key" },
+      },
+      {
         config: {
           name: STUCK_API,
           main: path("../apps/gaming-api/.wrangler/dist/index.js"),
@@ -149,6 +158,7 @@ beforeAll(async () => {
           compatibility_date: statsConfig.compatibility_date,
           services: [
             binding("APP", "core-app"),
+            binding("JOBS", "core-jobs"),
             binding("STUCK_APP", "core-app", STUCK_API),
             binding("STATS_AS_CORE", "stats-web"),
           ],
@@ -264,34 +274,36 @@ test("a Steam account is linked, synced by the Cron and read back over RPC", asy
   });
 });
 
-/** What gaming-ingest stores of a League of Legends player: a match, against somebody not linked. */
-const storeMatch = (linkId: string, matchId: string) =>
-  asAdmin(async (admin) => {
-    await admin.query(
-      `insert into account_sync (platform_account_id, scope, region, platform_routing,
-         last_success_at, next_sync_at)
-       select id, 'lol', 'euw', 'euw1', now(), now() + interval '12 hours'
-       from platform_account where link_id = $1`,
-      [linkId],
-    );
-    await admin.query(
-      `insert into match (id, started_at, game, platform, provider_match_id, queue_id, patch,
-         duration_seconds)
-       values ('e2e-match', date_trunc('hour', now()), 'lol', 'euw1', $1, 420, '26.24', 1800)`,
-      [matchId],
-    );
-    await admin.query(
-      `insert into match_participant (match_id, started_at, participant_no, platform_account_id,
-         team_no, result, unit_id, kills, deaths, assists, cs)
-       select 'e2e-match', date_trunc('hour', now()), side.no, account.id, side.no, side.result,
-         side.unit, side.kills, 1, 2, 200
-       from (values (1, 'win', 'Ahri', 7), (2, 'loss', 'Zed', 3)) side (no, result, unit, kills)
-       left join platform_account account on side.no = 1 and account.link_id = $1`,
-      [linkId],
-    );
-  }, database.migratorUrl);
+const query = (text: string, values: string[] = []) =>
+  asAdmin(
+    async (admin) => (await admin.query<Record<string, string | number | null>>(text, values)).rows,
+    database.migratorUrl,
+  );
 
-test("a Riot player is public, refreshed and opted out on the site, whatever it has cached", async () => {
+/** Every row of every table, as text. */
+async function everythingStored(): Promise<string> {
+  const tables = await query(
+    `select quote_ident(tablename) as name from pg_tables where schemaname = 'public'`,
+  );
+  const rows = [];
+  for (const { name } of tables)
+    rows.push(...(await query(`select t::text as row from ${name} t`)));
+  return rows.map(({ row }) => row).join("\n");
+}
+/** The PUUID or the name of anyone that the mock puts in a match of `both`. */
+const SOMEBODY_ELSE = /mock[- ](?:friend|lol-only|stranger)/i;
+
+test("the binding's props decide who may call, and HTTP answers 404", async () => {
+  const refused = { ok: false, error: { code: "INVALID_ARGUMENT" } };
+  expect(await rpc("APP", "reconcileLinks", { limit: 1 })).toMatchObject(refused);
+  expect(await rpc("STATS_AS_CORE", "unlinkAccount", { linkId: "worker-link-0001" })).toMatchObject(
+    refused,
+  );
+  expect((await askWorker(API, "/")).status).toBe(404);
+});
+
+test("a Riot player is linked, synced, public, refreshed and opted out, whatever is cached", async () => {
+  const slow = { timeout: 20_000, interval: 200 };
   const linkId = "worker-link-0002";
   const codeVerifier = "v".repeat(43);
   const redirectUri = "https://mytuums.com/link/riot";
@@ -315,18 +327,73 @@ test("a Riot player is public, refreshed and opted out on the site, whatever it 
     ok: true,
     data: { displayName: "Mock both#MOCK", created: true },
   });
-  const matchId = "EUW1_7000000001";
-  await storeMatch(linkId, matchId);
+  /** Every scope that a sync has read since the last refresh, and nobody is reading now. */
+  const synced = () =>
+    query(
+      `select scope, region, platform_routing as platform
+       from account_sync join platform_account on id = platform_account_id
+       where link_id = $1 and lease_id is null
+         and last_success_at > coalesce(last_manual_refresh_at, linked_at)
+       order by scope`,
+      [linkId],
+    );
+  // The link has queued the account, and reading that has found and queued both games.
+  const whole = [
+    { scope: "lol", region: "euw", platform: "euw1" },
+    { scope: "riot_account", region: null, platform: null },
+    { scope: "tft", region: "euw", platform: "euw1" },
+  ];
+  await expect.poll(synced, slow).toEqual(whole);
+  for (const table of ["current_rank", "rank_snapshot"]) {
+    expect(await query(`select game, tier, division from ${table} order by game`), table).toEqual([
+      { game: "lol", tier: "GOLD", division: "II" },
+      { game: "tft", tier: "PLATINUM", division: "III" },
+    ]);
+  }
+  const matches = await query(
+    `select provider_match_id as id, count(*)::int as players,
+       count(platform_account_id)::int as linked
+     from match join match_participant on match_id = id group by provider_match_id order by 1`,
+  );
+  const { lolShared, lolRemake, tftShared } = MOCK_RIOT_MATCHES;
+  expect(matches).toEqual([
+    { id: lolShared, players: 10, linked: 1 },
+    { id: lolRemake, players: 10, linked: 1 },
+    { id: tftShared, players: 8, linked: 1 },
+  ]);
+  const stored = await everythingStored();
+  expect(stored).toContain(puuid);
+  expect(stored).not.toMatch(SOMEBODY_ELSE);
+  // Every call to Riot was granted by the object of its host.
+  const granted = async (host: string) => {
+    const object = await harness
+      .getWorker(INGEST)
+      .getDurableObjectStorage("RATE_LIMITS", { name: host });
+    const [saved] = await object.exec<{ state: string }>("select state from checkpoint");
+    return saved?.state;
+  };
+  const europe = await granted("europe");
+  for (const method of ["app", "account", "lol_match", "tft_match"]) {
+    expect(europe).toContain(`["${method}",`);
+  }
+  expect(await granted("euw1")).toContain('["lol_league",');
 
   const profile = "/lol/euw/Mock%20both-MOCK";
-  const pages = [profile, `${profile}/match/${matchId}`, `/fr${profile}`];
+  const pages = [
+    profile,
+    `${profile}/match/${lolShared}`,
+    `/fr${profile}`,
+    `/fr${profile}/match/${lolShared}`,
+    `/tft/euw/Mock%20both-MOCK/match/${tftShared}`,
+  ];
   const statuses = async (paths = pages) => {
     const answers = [];
     for (const page of paths) answers.push((await visit(page)).status);
     return answers;
   };
+  const all = (status: number) => pages.map(() => status);
   // Hidden until its owner asks for a public page.
-  expect(await statuses()).toEqual([404, 404, 404]);
+  expect(await statuses()).toEqual(all(404));
   await rpc("APP", "updateLinkPreferences", {
     linkId,
     linkRevision: 2,
@@ -341,17 +408,18 @@ test("a Riot player is public, refreshed and opted out on the site, whatever it 
     expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
     expect(response.headers.get("set-cookie")).toBeNull();
     const html = await response.text();
-    expect(html).toContain("Ahri");
-    expect(html).not.toContain("Zed");
+    expect(html).toContain(`lang="${page.startsWith("/fr/") ? "fr" : "en"}"`);
+    expect(html).toContain("Mock both");
+    expect(html).not.toMatch(SOMEBODY_ELSE);
   }
   /** Which pages the cache of the Worker served. */
   const cacheHits = async () => {
     harness.clearLogs();
-    expect(await statuses()).toEqual([200, 200, 200]);
+    expect(await statuses()).toEqual(all(200));
     const logs = harness.getLogs().map(({ message }) => message);
     return logs.join("\n").match(/cacheHit: \w+/g);
   };
-  const warm = Array<string>(3).fill("cacheHit: true");
+  const warm = pages.map(() => "cacheHit: true");
   await expect.poll(cacheHits).toEqual(warm);
   const moved = await visit("/lol/euw/mock%20BOTH-mock");
   expect([moved.status, moved.headers.get("location")]).toEqual([302, profile]);
@@ -366,8 +434,9 @@ test("a Riot player is public, refreshed and opted out on the site, whatever it 
   expect((await post(profile, "https://evil.example")).status).toBe(403);
   const refreshed = await post(profile, ORIGIN);
   expect([refreshed.status, refreshed.headers.get("location")]).toEqual([303, profile]);
+  await expect.poll(synced, slow).toEqual(whole);
   // The page from before the refresh is cached too, and would still offer it.
-  expect(await (await visit(profile)).text()).toContain("Updating");
+  expect(await (await visit(profile)).text()).toContain('aria-disabled="true"');
   await expect.poll(cacheHits).toEqual(warm);
 
   const start = await visit("/opt-out/start");
@@ -379,28 +448,34 @@ test("a Riot player is public, refreshed and opted out on the site, whatever it 
   // Opening the address of the callback has changed nothing.
   expect(await cacheHits()).toEqual(warm);
 
+  /** Both lists that MyTuums reads once a day. */
+  const reconciled = async () => {
+    const answer = gamingInternalContract.reconcileLinks.result.parse(
+      await rpc("JOBS", "reconcileLinks", { limit: 100 }),
+    );
+    if (!answer.ok) throw new Error(answer.error.code);
+    const { linkIds, endedLinkIds = [] } = answer.data;
+    return { isLinked: linkIds.includes(linkId), hasEnded: endedLinkIds.includes(linkId) };
+  };
+  expect(await reconciled()).toEqual({ isLinked: true, hasEnded: false });
+
   const form = Object.fromEntries(callback);
   expect((await post("/opt-out/callback", "null", form)).status).toBe(403);
   const done = await post("/opt-out/callback", ORIGIN, form);
   expect(done.status).toBe(200);
   expect(await done.text()).toContain("Your request is complete");
-  expect(await statuses()).toEqual([404, 404, 404]);
+  expect(await statuses()).toEqual(all(404));
+  expect(await reconciled()).toEqual({ isLinked: false, hasEnded: true });
+  // Nothing says who it was, and the matches, which nobody else linked has played, are gone.
+  expect(await everythingStored()).not.toMatch(/mock[- ]both/i);
+  expect(await query("select id from match")).toEqual([]);
 
   // Reads the journal that was just written.
   await harness.getWorker(API).scheduled({ cron: "* * * * *" });
   expect(await rpc("APP", "getUserGamingSummary", { linkIds: [linkId] })).toMatchObject({
     data: { accounts: [] },
   });
-}, 20_000);
-
-test("the binding's props decide who may call, and HTTP answers 404", async () => {
-  const refused = { ok: false, error: { code: "INVALID_ARGUMENT" } };
-  expect(await rpc("APP", "reconcileLinks", { limit: 1 })).toMatchObject(refused);
-  expect(await rpc("STATS_AS_CORE", "unlinkAccount", { linkId: "worker-link-0001" })).toMatchObject(
-    refused,
-  );
-  expect((await askWorker(API, "/")).status).toBe(404);
-});
+}, 60_000);
 
 test("a call ends at its deadline while the database leaves a TLS handshake unanswered", async () => {
   const started = Date.now();

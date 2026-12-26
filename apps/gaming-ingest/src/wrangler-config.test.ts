@@ -43,5 +43,9 @@ test.each([
   expect(config.secrets).toEqual({ required: ["DATABASE_URL", "RIOT_API_KEY"] });
   expect(config.r2_buckets).toEqual([]);
   expect(config.routes ?? []).toEqual([]);
-  if (environment !== "development") expect(Object.keys(config.vars)).toHaveLength(3);
+  if (environment === "development") return;
+  expect(Object.keys(config.vars)).toHaveLength(3);
+  // The login of preview may hold five connections, and each queue takes one for each consumer.
+  const consumers = environment === "preview" ? 1 : 4;
+  expect(config.queues.consumers?.map((it) => it.max_concurrency)).toEqual([consumers, consumers]);
 });

@@ -584,8 +584,24 @@ function riotRegion(game: "lol" | "tft", puuid: string): MockReply {
   return text(200, riotJson({ puuid, game, region }));
 }
 
+/** As Riot does, whatever the case. The NUL is what the client takes out. */
+function riotAccountByName(gameName: string, tagLine: string): MockReply {
+  const puuid = Object.values(MOCK_RIOT_ACCOUNTS).find(
+    (it) => riotName(it).replaceAll("\0", "").toLowerCase() === gameName.toLowerCase(),
+  );
+  if (puuid === undefined || tagLine.toLowerCase() !== "mock") {
+    return refuse(404, "Data not found");
+  }
+  return riotFailure(puuid) ?? riotAccount(puuid);
+}
+
 /** Every call that needs the API key. Null when the path is none of them. */
 function riotApi(request: IncomingMessage, url: URL): MockReply | null {
+  const name = /^\/riot\/account\/v1\/accounts\/by-riot-id\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+  if (name !== null && request.method === "GET") {
+    if (!request.headers["x-riot-token"]) return refuse(401, "Unauthorized");
+    return riotAccountByName(decodeURIComponent(name[1]), decodeURIComponent(name[2]));
+  }
   const id = /\/(?:by-puuid|matches)\/([\w-]{10,})(?:\/ids)?$/.exec(url.pathname)?.[1];
   if (id === undefined || request.method !== "GET") return null;
   if (!request.headers["x-riot-token"]) return refuse(401, "Unauthorized");

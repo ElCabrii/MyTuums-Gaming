@@ -32,12 +32,14 @@
       { "binding": "INTERACTIVE_QUEUE", "queue": "mytuums-gaming-preview-interactive" },
       { "binding": "BACKGROUND_QUEUE", "queue": "mytuums-gaming-preview-background" },
     ],
+    // One at a time for each queue: the login of this database may hold five connections, and
+    // gaming-api and the Cron need theirs.
     "consumers": [
       {
         "queue": "mytuums-gaming-preview-interactive",
         "max_batch_size": 1,
         "max_batch_timeout": 0,
-        "max_concurrency": 5,
+        "max_concurrency": 1,
         "max_retries": 10,
         "dead_letter_queue": "mytuums-gaming-preview-interactive-dlq",
       },
@@ -46,7 +48,7 @@
         // Handled one after the other, within the 15 minutes that a consumer has.
         "max_batch_size": 5,
         "max_batch_timeout": 5,
-        "max_concurrency": 2,
+        "max_concurrency": 1,
         "max_retries": 10,
         "dead_letter_queue": "mytuums-gaming-preview-background-dlq",
       },

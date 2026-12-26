@@ -13,6 +13,10 @@ const MIGRATION_URL =
   "postgres://gaming_migrator.5cvdpl88im3b:hunter2@aws-eu-central-1-2.pg.psdb.cloud:5432/mytuums_gaming?sslmode=verify-full";
 const PRODUCTION_MIGRATION_URL = MIGRATION_URL.replace("5cvdpl88im3b", "8turrfs1kds0");
 const SECRETS = ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"];
+const INGEST_SECRETS = ["DATABASE_URL", "RIOT_API_KEY"];
+const RIOT_SIGN_IN = ["RSO_CLIENT_ID", "RSO_PRIVATE_KEY", "PRIVACY_HMAC_KEY"];
+const listed = (names: string[]) =>
+  JSON.stringify(names.map((name) => ({ name, type: "secret_text" })));
 const NEVER_DEPLOYED = "✘ [ERROR] The Worker mytuums-gaming-preview-api has no deployments.";
 const PREVIEW: DeployOptions = { target: "preview", "dry-run": false };
 const PRODUCTION: DeployOptions = { target: "production", "dry-run": false };
@@ -47,6 +51,10 @@ const checkRuns = (...runs: ReturnType<typeof run>[]) =>
   JSON.stringify({ total_count: runs.length, check_runs: runs });
 const [VERIFY, SUITES] = [run("Verify", "success"), run("Postgres suites", "success")];
 
+/** What `wrangler queues info` prints. */
+const queueInfo = (name: string, jurisdiction = "Jurisdiction: eu\n") =>
+  `Queue Name: ${name}\nQueue ID: q1\n${jurisdiction}Number of Producers: 0\n`;
+
 /** What a command answers: a text, or an error with what it said. */
 type Answer = string | Error;
 interface World {
@@ -55,12 +63,19 @@ interface World {
   branch: string;
   main: Answer;
   checkRuns: Answer;
-  /** The deployment of `gaming-api`, and the one of `stats-web`. */
+  /** The deployment of `gaming-api`, of `gaming-ingest` and of `stats-web`. */
   status: Answer;
+  ingestStatus: Answer;
   statsStatus: Answer;
   versions: Record<string, Answer>;
   secrets: Answer;
+  ingestSecrets: Answer;
+  /** `RIOT_LINKING_STATUS` in the files of the two Workers that have it. */
+  apiLinking: string;
+  statsLinking: string;
   bucket: Answer;
+  /** Only those that do not answer as they should. */
+  queues: Record<string, Answer>;
   audience: string;
   migrationUrl: string | undefined;
   pending: string[] | Error;
@@ -75,14 +90,24 @@ function pretend(change: Partial<World> = {}) {
     main: ref(COMMIT),
     checkRuns: checkRuns(VERIFY, SUITES),
     status: status("v1"),
+    ingestStatus: status("i1"),
     statsStatus: status("s1"),
-    secrets: JSON.stringify(SECRETS.map((name) => ({ name, type: "secret_text" }))),
+    secrets: listed(SECRETS),
+    ingestSecrets: listed(INGEST_SECRETS),
+    apiLinking: "coming-soon",
+    statsLinking: "coming-soon",
     bucket: "",
+    queues: {},
     audience: "a".repeat(64),
     migrationUrl: MIGRATION_URL,
     pending: [],
     ...change,
-    versions: { v1: running("off", "on"), s1: version(OLD), ...change.versions },
+    versions: {
+      v1: running("off", "on"),
+      i1: running("off", "on"),
+      s1: version(OLD),
+      ...change.versions,
+    },
   };
   const changes: string[] = [];
   const give = <T>(answer: T | Error | undefined): T => {
@@ -100,10 +125,15 @@ function pretend(change: Partial<World> = {}) {
         return give(words.includes("/check-runs") ? world.checkRuns : world.main);
       }
       if (words.includes("deployments status --json")) {
-        return give(words.includes("/stats-web") ? world.statsStatus : world.status);
+        if (words.includes("/stats-web")) return give(world.statsStatus);
+        return give(words.includes("/gaming-ingest") ? world.ingestStatus : world.status);
       }
-      if (words.includes("secret list")) return give(world.secrets);
+      if (words.includes("secret list")) {
+        return give(words.includes("/gaming-ingest") ? world.ingestSecrets : world.secrets);
+      }
       if (words.includes("r2 bucket info")) return give(world.bucket);
+      const queue = /queues info (\S+)/.exec(words)?.[1];
+      if (queue) return give(world.queues[queue] ?? queueInfo(queue));
       return give(world.versions[/versions view (\S+) --json/.exec(words)?.[1] ?? ""]);
     },
     pnpm: (args) => {
@@ -112,24 +142,61 @@ function pretend(change: Partial<World> = {}) {
       // The version a deploy uploads replaces what was live, with the tag and modes it is given.
       const given = (name: RegExp) => name.exec(words)?.[1] ?? "";
       const tag = given(/--tag (\S+)/);
+      const modes = [given(/MAINTENANCE_MODE:(\S+)/), given(/INGEST_MODE:(\S+)/)] as const;
       if (words.includes("/gaming-api exec wrangler deploy")) {
         world.status = status("v2");
-        world.versions.v2 = running(
-          given(/MAINTENANCE_MODE:(\S+)/),
-          given(/INGEST_MODE:(\S+)/),
-          tag,
-        );
+        world.versions.v2 = running(...modes, tag);
+      }
+      if (words.includes("/gaming-ingest exec wrangler deploy")) {
+        world.ingestStatus = status("i2");
+        world.versions.i2 = running(...modes, tag);
       }
       if (words.includes("/stats-web exec wrangler deploy")) {
         world.statsStatus = status("s2");
         world.versions.s2 = version(tag);
       }
     },
-    readConfig: (app, target) => ({
-      vars: { ACCESS_AUDIENCE: world.audience, STATS_ORIGIN: "https://stats.example.test" },
-      secrets: app === "gaming-api" ? { required: SECRETS } : undefined,
-      r2_buckets: [{ binding: "PUBLIC_BUCKET", bucket_name: `mytuums-gaming-${target}-public` }],
-    }),
+    readConfig: (app, target): ReturnType<System["readConfig"]> => {
+      const queue = (name: string) => `mytuums-gaming-${target}-${name}`;
+      const interactive = { binding: "INTERACTIVE_QUEUE", queue: queue("interactive") };
+      const bucket = (name: string) => ({
+        binding: name,
+        bucket_name: `mytuums-gaming-${target}-${name}`,
+      });
+      switch (app) {
+        case "gaming-ingest":
+          return {
+            vars: {},
+            secrets: { required: INGEST_SECRETS },
+            r2_buckets: [],
+            queues: {
+              producers: [interactive],
+              consumers: ["interactive", "background"].map((name) => ({
+                queue: queue(name),
+                dead_letter_queue: queue(`${name}-dlq`),
+              })),
+            },
+          };
+        case "gaming-api":
+          return {
+            vars: { RIOT_LINKING_STATUS: world.apiLinking },
+            secrets: { required: SECRETS },
+            r2_buckets: [bucket("public"), bucket("state")],
+            queues: { producers: [interactive] },
+          };
+        case "stats-web":
+          return {
+            vars: {
+              ACCESS_AUDIENCE: world.audience,
+              STATS_ORIGIN: "https://stats.example.test",
+              RIOT_LINKING_STATUS: world.statsLinking,
+            },
+            secrets: undefined,
+            r2_buckets: [],
+            queues: {},
+          };
+      }
+    },
     migrationUrl: world.migrationUrl,
     pendingMigrations: () => new Promise((resolve) => resolve(give(world.pending))),
     migrate: (_url, environment, appRole) => {
@@ -151,10 +218,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const deployed = (maintenance: string, ingest: string) => [
+const writer = (app: string, maintenance: string, ingest: string) =>
+  `--filter @mytuums-gaming/${app} exec wrangler deploy --no-x-provision --tag ${COMMIT} --var MAINTENANCE_MODE:${maintenance} --var INGEST_MODE:${ingest} --config wrangler.preview.jsonc`;
+/** Everything a deploy to preview does. `api` is for a gaming-api that runs in other modes. */
+const deployed = (maintenance: string, ingest: string, api = [maintenance, ingest] as const) => [
   "build",
   "migrate preview for gaming_app",
-  `--filter @mytuums-gaming/gaming-api exec wrangler deploy --no-x-provision --tag ${COMMIT} --var MAINTENANCE_MODE:${maintenance} --var INGEST_MODE:${ingest} --config wrangler.preview.jsonc`,
+  writer("gaming-ingest", maintenance, ingest),
+  writer("gaming-api", ...api),
   `--filter @mytuums-gaming/stats-web exec wrangler deploy --no-x-provision --tag ${COMMIT} --config wrangler.preview.jsonc`,
 ];
 
@@ -175,7 +246,7 @@ test("options need a known target and known modes", () => {
   }
 });
 
-test("a deploy builds, migrates, then replaces gaming-api before stats-web", async () => {
+test("a deploy builds, migrates, then replaces gaming-ingest, gaming-api and stats-web", async () => {
   const { system, changes } = pretend();
   await deploy(PREVIEW, system);
   expect(changes).toEqual(deployed("off", "on"));
@@ -262,8 +333,8 @@ describe("the commit", () => {
     ["HEAD moves", { head: OLD }, /HEAD was c0de\w+ and is now 01d0/],
     ["a file changes", { tree: " M apps/gaming-api/src/index.ts\n" }, /local changes/],
   ])("goes no further once %s, whatever step is running", async (_name, change, message) => {
-    // The build, the migration, gaming-api, stats-web.
-    for (const step of [1, 2, 3, 4]) {
+    // The build, the migration, gaming-ingest, gaming-api, stats-web.
+    for (const step of [1, 2, 3, 4, 5]) {
       const { world, system, changes } = pretend();
       const { pnpm, migrate } = system;
       const meanwhile = () => {
@@ -284,15 +355,51 @@ describe("the commit", () => {
 });
 
 describe("the live modes", () => {
-  test("paused ingestion survives a deploy", async () => {
-    const { system, changes } = pretend({ versions: { v1: running("off", "paused") } });
-    await deploy(PREVIEW, system);
-    expect(changes).toEqual(deployed("off", "paused"));
+  const both = (maintenance: string, ingest: string) => ({
+    "gaming-ingest": { maintenance, ingest },
+    "gaming-api": { maintenance, ingest },
+  });
+
+  test("paused ingestion survives a deploy, on each Worker as it is", async () => {
+    for (const [ingest, api] of [
+      ["paused", "paused"],
+      ["on", "paused"],
+      ["paused", "on"],
+    ] as const) {
+      const versions = { i1: running("off", ingest), v1: running("off", api) };
+      const { system, changes } = pretend({ versions });
+      await deploy(PREVIEW, system);
+      expect(changes).toEqual(deployed("off", ingest, ["off", api]));
+    }
+  });
+
+  test("a first gaming-ingest starts as gaming-api runs, so it cannot end a pause", async () => {
+    const paused = { v1: running("off", "paused") };
+    for (const world of [
+      { ingestStatus: new DeployError(NEVER_DEPLOYED), versions: paused },
+      // The empty Worker that `wrangler secret put` has made.
+      { versions: { ...paused, i1: version(undefined) } },
+    ]) {
+      const { system, changes } = pretend(world);
+      await deploy(PREVIEW, system);
+      expect(changes).toEqual(deployed("off", "paused"));
+    }
+  });
+
+  test.each(["i1", "v1"])("a freeze on one Worker alone (%s) stops a deploy", async (frozen) => {
+    const { system, changes } = pretend({
+      versions: { [frozen]: running("writes-blocked", "on") },
+    });
+    await expect(deploy(PREVIEW, system)).rejects.toThrow(/Writes are frozen on mytuums-gaming-/);
+    expect(changes).toEqual([]);
+    // A flag decides for both.
+    await deploy({ ...PREVIEW, maintenance: "writes-blocked" }, system);
+    expect(changes).toEqual(deployed("writes-blocked", "on"));
   });
 
   test("frozen writes stop a deploy before anything changes, unless a flag decides", async () => {
-    const versions = { v1: running("writes-blocked", "paused") };
-    const { system, changes } = pretend({ versions });
+    const frozen = running("writes-blocked", "paused");
+    const { system, changes } = pretend({ versions: { v1: frozen, i1: frozen } });
     await expect(deploy(PREVIEW, system)).rejects.toThrow(/--maintenance=off to end it/);
     await expect(deploy({ ...PREVIEW, ingest: "on" }, system)).rejects.toThrow(/frozen/);
     expect(changes).toEqual([]);
@@ -305,26 +412,37 @@ describe("the live modes", () => {
 
   test("both flags still show the live modes, and warn about what they end", () => {
     const flags = { ...PREVIEW, maintenance: "off", ingest: "on" } as const;
-    const modes = { maintenance: "off", ingest: "on" };
+    const modes = both("off", "on");
     const warnings = () => printed.filter((line) => line.startsWith("WARNING: "));
 
-    const frozen = pretend({ versions: { v1: running("writes-blocked", "paused") } });
+    const closed = running("writes-blocked", "paused");
+    const frozen = pretend({ versions: { v1: closed, i1: closed } });
     expect(resolveModes(flags, frozen.system)).toEqual(modes);
-    expect(printed).toContain(
-      `live on mytuums-gaming-preview-api: version ${OLD}, maintenance writes-blocked, ingest paused`,
-    );
-    expect(warnings()).toEqual([
-      expect.stringContaining("--maintenance=off ends the freeze"),
-      expect.stringContaining("--ingest=on resumes it"),
-    ]);
+    for (const name of ["ingest", "api"]) {
+      expect(printed).toContain(
+        `live on mytuums-gaming-preview-${name}: version ${OLD}, maintenance writes-blocked, ingest paused`,
+      );
+    }
+    const ends = [
+      ["ingest", "--maintenance=off ends the freeze"],
+      ["ingest", "--ingest=on resumes it"],
+      ["api", "--maintenance=off ends the freeze"],
+      ["api", "--ingest=on resumes it"],
+    ];
+    const warned = warnings();
+    expect(warned).toHaveLength(ends.length);
+    for (const [index, [worker, end]] of ends.entries()) {
+      expect(warned[index]).toMatch(new RegExp(`on mytuums-gaming-preview-${worker}, and ${end}`));
+    }
 
     printed.length = 0;
-    const neverDeployed = pretend({ status: new DeployError(NEVER_DEPLOYED) });
+    const none = new DeployError(NEVER_DEPLOYED);
+    const neverDeployed = pretend({ status: none, ingestStatus: none });
     expect(resolveModes(flags, neverDeployed.system)).toEqual(modes);
     expect(warnings()).toEqual([]);
   });
 
-  test("a freeze that starts during the migration still stops both Workers", async () => {
+  test("a freeze that starts during the migration still stops all the Workers", async () => {
     const { world, system, changes } = pretend();
     system.migrate = () => {
       world.versions.v1 = running("writes-blocked", "on");
@@ -337,9 +455,12 @@ describe("the live modes", () => {
   test("one closed version of a gradual rollout is enough", () => {
     const { system } = pretend({
       status: status("v1", "v2"),
-      versions: { v1: running("off", "paused"), v2: running("off", "on") },
+      versions: { v1: running("off", "on"), v2: running("off", "paused") },
     });
-    expect(resolveModes(PREVIEW, system)).toEqual({ maintenance: "off", ingest: "paused" });
+    expect(resolveModes(PREVIEW, system)["gaming-api"]).toEqual({
+      maintenance: "off",
+      ingest: "paused",
+    });
   });
 
   test.each<[string, Partial<World>]>([
@@ -352,7 +473,7 @@ describe("the live modes", () => {
     ["behind a notice from wrangler", { status: `▲ [WARNING] Use cf\n${status("v1")}` }],
   ])("are open on a Worker %s", (_name, change) => {
     const { system } = pretend(change);
-    expect(resolveModes(PREVIEW, system)).toEqual({ maintenance: "off", ingest: "on" });
+    expect(resolveModes(PREVIEW, system)).toEqual(both("off", "on"));
   });
 
   test.each<[string, Partial<World>]>([
@@ -368,7 +489,7 @@ describe("the live modes", () => {
       { versions: { v1: version(OLD, { type: "secret_text", name: "MAINTENANCE_MODE" }) } },
     ],
   ])("stop a deploy when %s, unless both flags are given", async (_name, change) => {
-    // What keeps wrangler from reading one Worker keeps it from reading the other.
+    // What keeps wrangler from reading one Worker can keep it from reading the others.
     const { system, changes } = pretend({ statsStatus: change.status ?? "", ...change });
     await expect(deploy(PREVIEW, system)).rejects.toThrow(/Cannot read the live modes/);
     await expect(deploy({ ...PREVIEW, maintenance: "off" }, system)).rejects.toThrow(/Pass both/);
@@ -377,6 +498,12 @@ describe("the live modes", () => {
     await deploy({ ...PREVIEW, maintenance: "off", ingest: "paused" }, system);
     expect(changes).toEqual(deployed("off", "paused"));
     expect(printed.join("\n")).toContain("WARNING: Cannot read the live modes");
+  });
+
+  test("stop a deploy when only those of gaming-ingest cannot be read", async () => {
+    const { system, changes } = pretend({ ingestStatus: new DeployError("fetch failed") });
+    await expect(deploy(PREVIEW, system)).rejects.toThrow(/live modes of \S+-ingest/);
+    expect(changes).toEqual([]);
   });
 });
 
@@ -409,6 +536,66 @@ describe("before anything changes, a deploy refuses", () => {
       { secrets: new DeployError('Worker "mytuums-gaming-preview-api" not found.') },
       /has no DATABASE_URL, .*secret put/,
     ],
+    [
+      "a missing key of Riot",
+      { ingestSecrets: listed(["DATABASE_URL"]) },
+      /-ingest has no RIOT_API_KEY\. .*\/gaming-ingest exec wrangler secret put/,
+    ],
+    [
+      "a gaming-ingest that does not exist yet",
+      { ingestSecrets: new DeployError('Worker "mytuums-gaming-preview-ingest" not found.') },
+      /-ingest has no DATABASE_URL, RIOT_API_KEY/,
+    ],
+    [
+      "a Riot sign-in that only gaming-api opens",
+      { apiLinking: "live", secrets: listed([...SECRETS, ...RIOT_SIGN_IN]) },
+      /"live" in apps\/gaming-api\S+ and "coming-soon" in that of apps\/stats-web/,
+    ],
+    [
+      "a Riot sign-in that only stats-web offers",
+      { statsLinking: "live" },
+      /"coming-soon" in apps/,
+    ],
+    [
+      "an unknown RIOT_LINKING_STATUS",
+      { apiLinking: "open", statsLinking: "open" },
+      /Set both to coming-soon or both to live/,
+    ],
+    [
+      "an open Riot sign-in without its secrets",
+      { apiLinking: "live", statsLinking: "live", secrets: listed([...SECRETS, "RSO_CLIENT_ID"]) },
+      /-api has no RSO_PRIVATE_KEY, PRIVACY_HMAC_KEY\./,
+    ],
+    [
+      "missing queues, all of them at once",
+      {
+        queues: {
+          "mytuums-gaming-preview-background": new DeployError(
+            'Queue "mytuums-gaming-preview-background" does not exist. To create it, run: x',
+          ),
+          // As if Cloudflare had looked for a part of the name.
+          "mytuums-gaming-preview-interactive": queueInfo("mytuums-gaming-preview-interactive-dlq"),
+        },
+      },
+      /no queue \S+-interactive\. .*create \S+-interactive --jurisdiction eu .*\n.*create \S+-background --jurisdiction eu /,
+    ],
+    [
+      "a dead letter queue outside the EU",
+      {
+        queues: {
+          "mytuums-gaming-preview-background-dlq": queueInfo(
+            "mytuums-gaming-preview-background-dlq",
+            "",
+          ),
+        },
+      },
+      /background-dlq is not in the EU jurisdiction/,
+    ],
+    [
+      "a queue that cannot be read",
+      { queues: { "mytuums-gaming-preview-interactive": new DeployError("fetch failed") } },
+      /fetch failed/,
+    ],
     ["unreadable secrets", { secrets: new DeployError("fetch failed") }, /fetch failed/],
     ["a database that does not answer", { pending: new Error("timeout expired") }, /expired/],
     [
@@ -433,6 +620,16 @@ describe("before anything changes, a deploy refuses", () => {
   });
 });
 
+test("an open Riot sign-in deploys once its three secrets are there", async () => {
+  const { system, changes } = pretend({
+    apiLinking: "live",
+    statsLinking: "live",
+    secrets: listed([...SECRETS, ...RIOT_SIGN_IN]),
+  });
+  await deploy(PREVIEW, system);
+  expect(changes).toEqual(deployed("off", "on"));
+});
+
 test("a dry run makes every check, shows what is live and planned, and changes nothing", async () => {
   const dryRun: DeployOptions = { ...PREVIEW, "dry-run": true };
   const ready = pretend({ branch: "feature", pending: ["0004_next", "0005_last"] });
@@ -441,17 +638,18 @@ test("a dry run makes every check, shows what is live and planned, and changes n
     expect.arrayContaining([
       `commit: ${COMMIT} on feature`,
       "CI: Verify success, Postgres suites success",
+      `live on mytuums-gaming-preview-ingest: version ${OLD}, maintenance off, ingest on`,
       `live on mytuums-gaming-preview-api: version ${OLD}, maintenance off, ingest on`,
       `live on mytuums-gaming-preview-stats: version ${OLD}`,
       "migrations to run: 0004_next, 0005_last",
     ]),
   );
-  expect(printed.filter((line) => line.startsWith("ok: "))).toHaveLength(8);
-  expect(printed.filter((line) => line.startsWith("would: "))).toHaveLength(6);
+  expect(printed.filter((line) => line.startsWith("ok: "))).toHaveLength(11);
+  expect(printed.filter((line) => line.startsWith("would: "))).toHaveLength(7);
 
   printed.length = 0;
   const unready = pretend({ audience: "", versions: { v1: running("writes-blocked", "on") } });
-  await expect(deploy(dryRun, unready.system)).rejects.toThrow(/2 of 8 checks failed/);
+  await expect(deploy(dryRun, unready.system)).rejects.toThrow(/2 of 11 checks failed/);
   expect(printed.filter((line) => line.startsWith("BLOCKED: "))).toHaveLength(2);
   expect(printed.join("\n")).toContain("MAINTENANCE_MODE:<live>");
   expect([...ready.changes, ...unready.changes]).toEqual([]);
@@ -459,8 +657,9 @@ test("a dry run makes every check, shows what is live and planned, and changes n
 
 describe("a deploy is done", () => {
   const [live, health] = ["https://stats.example.test/live", "https://stats.example.test/health"];
-  /** Both Workers run COMMIT, as far as Cloudflare knows. */
-  const replaced = { v1: running("off", "on", COMMIT), s1: version(COMMIT) };
+  /** All three Workers run COMMIT, as far as Cloudflare knows. */
+  const current = running("off", "on", COMMIT);
+  const replaced = { v1: current, i1: current, s1: version(COMMIT) };
   beforeEach(() => void vi.useFakeTimers());
 
   test("in production once /live names the new version and /health is ok", async () => {
@@ -488,6 +687,7 @@ describe("a deploy is done", () => {
 
   test.each<[string, "preview" | "production", Record<string, string>, RegExp]>([
     ["gaming-api", "production", { ...replaced, v0: running("off", "on") }, /-api runs c0de/],
+    ["gaming-ingest", "production", { ...replaced, i1: running("off", "on") }, /-ingest runs c0de/],
     ["stats-web", "preview", { ...replaced, s1: version(OLD) }, /-stats runs c0de/],
   ])("not while Cloudflare still runs another %s", async (_app, target, versions, statement) => {
     const { system } = pretend({

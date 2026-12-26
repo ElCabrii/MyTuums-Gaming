@@ -3,22 +3,23 @@
 The Postgres schema, its migrations and grants, and the only way a Worker opens a
 database. The reasons are in [docs/postgres-design.md](../../docs/postgres-design.md).
 
-| File                          | Owns                                                                                                                                  |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/schema/gaming.ts`        | the tables                                                                                                                            |
-| `drizzle-pg/`                 | the committed migrations, written by `pnpm db:generate`                                                                               |
-| `pg-environments.json`        | the host, branch, database and roles of preview and production                                                                        |
-| `src/database-url.ts`         | which database URL each environment accepts                                                                                           |
-| `src/environment-identity.ts` | the check that a connected database and login are the right ones                                                                      |
-| `src/request-database.ts`     | `withDb`: one connection for one unit of work, its deadline, retries                                                                  |
-| `src/gaming-db.ts`            | `withGamingDb`: `withDb` on the database of this environment only, until the caller's deadline                                        |
-| `src/match-lifetime.ts`       | `detachMatches` for an unlink or an opt-out, and the deletion after 13 months                                                         |
-| `src/link-lock.ts`            | the lock that linking and unlinking share                                                                                             |
-| `src/grants.ts`               | what the app login may do                                                                                                             |
-| `src/migrate.ts`              | `migrateDatabase`: migrations, then the identity row, then grants; `pendingMigrations` only lists them                                |
-| `scripts/deploy.ts`           | the deploy CLI ([how it is used](../../docs/operations.md#deploy))                                                                    |
-| `src/testing/`                | a throwaway database with its own two logins                                                                                          |
-| `compose.dev.yml`             | local Postgres: `55444` dev, `55442` test, `55443` PgBouncer over test ([other ports](../../TESTING_STRATEGY.md#verification-levels)) |
+| File                           | Owns                                                                                                                                   |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/schema/gaming.ts`         | the tables                                                                                                                             |
+| `drizzle-pg/`                  | the committed migrations, written by `pnpm db:generate`                                                                                |
+| `pg-environments.json`         | the host, branch, database and roles of preview and production                                                                         |
+| `src/database-url.ts`          | which database URL each environment accepts                                                                                            |
+| `src/environment-identity.ts`  | the check that a connected database and login are the right ones                                                                       |
+| `src/request-database.ts`      | `withDb`: one connection for one unit of work, its deadline, retries                                                                   |
+| `src/gaming-db.ts`             | `withGamingDb`: `withDb` on the database of this environment only, until the caller's deadline                                         |
+| `src/match-lifetime.ts`        | `detachMatches` for an unlink or an opt-out, and the deletion after 13 months                                                          |
+| `src/link-lock.ts`             | the lock that linking and unlinking share                                                                                              |
+| `src/grants.ts`                | what the app login may do                                                                                                              |
+| `src/migrate.ts`               | `migrateDatabase`: migrations, then the identity row, then grants; `pendingMigrations` only lists them                                 |
+| `scripts/deploy.ts`            | the deploy CLI ([how it is used](../../docs/operations.md#deploy))                                                                     |
+| `scripts/seed-preview-riot.ts` | stores a Riot account in preview, in the place of a sign-in ([how it is used](../../docs/operations.md#try-live-riot-data-on-preview)) |
+| `src/testing/`                 | a throwaway database with its own two logins                                                                                           |
+| `compose.dev.yml`              | local Postgres: `55444` dev, `55442` test, `55443` PgBouncer over test ([other ports](../../TESTING_STRATEGY.md#verification-levels))  |
 
 ## Invariants
 
@@ -62,5 +63,6 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
 | `pnpm dev:db:down`   | stops the development Postgres and keeps its data                        |
 | `pnpm db:generate`   | writes a migration from a schema change; add `--name <what-changed>`     |
 
-Only the deploy CLI touches a hosted database, through `migrateDatabase`. The owner prepares
+Only the deploy CLI migrates a hosted database, through `migrateDatabase`, and only the seed script
+writes rows to one, in preview and never in production. The owner prepares
 each one once: [the steps](../../docs/operations.md#1-the-roles-and-the-database).

@@ -11,9 +11,9 @@ design and its reasons. [CONTEXT.md](../CONTEXT.md) says where a change goes.
 apps/stats-web          → contract, observability
 apps/gaming-api         → contract, observability, providers, db, gaming-ingest (its messages only)
 apps/gaming-ingest      → observability, providers, db
-packages/db, providers  → observability
+packages/db, providers  → observability (the seed script of db: providers too)
 packages/contract       → no other package
-e2e                     → both built Workers, contract, providers, db
+e2e                     → the three built Workers, contract, providers, db
 ```
 
 Packages export TypeScript source, and wrangler bundles it into each Worker. ESLint keeps
@@ -111,7 +111,7 @@ Anyone can remove their Riot account from the public site, without an account on
    also ends the link, deletes the account and its matches, and raises `privacy_epoch`, which
    empties the cache of `stats-web`.
 5. The answer is `done`, whether the account was known or not. MyTuums learns which link ended from
-   `reconcileLinks`, once a day.
+   `reconcileLinks`, once a day, and deletes it with the match cards posted from it.
 
 Each minute, the Cron compares the journal with `suppression` and carries out what is missing: an
 opt-out that was cut off after step 3, or all of those that a restored database has forgotten. An
