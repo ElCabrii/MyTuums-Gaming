@@ -4,7 +4,8 @@
   <path d="M660 545L703 510L745 463L788 482L830 388L873 358L915 337L958 306L1000 252L1043 286L1085 240L1128 165" fill="none" stroke="#fafafa" stroke-width="5"/>
   <g fill="#fafafa"><rect x="652" y="537" width="16" height="16"/><rect x="695" y="502" width="16" height="16"/><rect x="737" y="455" width="16" height="16"/><rect x="780" y="474" width="16" height="16"/><rect x="822" y="380" width="16" height="16"/><rect x="865" y="350" width="16" height="16"/><rect x="907" y="329" width="16" height="16"/><rect x="950" y="298" width="16" height="16"/><rect x="992" y="244" width="16" height="16"/><rect x="1035" y="278" width="16" height="16"/><rect x="1077" y="232" width="16" height="16"/><rect x="1120" y="157" width="16" height="16"/></g>
   <text x="72" y="130" fill="#fafafa" font-size="40" font-weight="600">MyTuums Gaming Stats</text>
-  <text x="72" y="300" fill="#fafafa" font-size="76" font-weight="700" letter-spacing="-2">Share your</text>
-  <text x="72" y="388" fill="#fafafa" font-size="76" font-weight="700" letter-spacing="-2">ranks and</text>
-  <text x="72" y="476" fill="#fafafa" font-size="76" font-weight="700" letter-spacing="-2">matches</text>
+  <text x="72" y="300" fill="#fafafa" font-size="76" font-weight="700" letter-spacing="-2">Your gaming</text>
+  <text x="72" y="388" fill="#fafafa" font-size="76" font-weight="700" letter-spacing="-2">accounts on</text>
+  <text x="72" y="476" fill="#fafafa" font-size="76" font-weight="700" letter-spacing="-2">MyTuums</text>
+  <text x="640" y="108" fill="#a1a1aa" font-size="26">Sample rank by week</text>
 </svg>

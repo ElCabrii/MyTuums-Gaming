@@ -14,6 +14,8 @@ type LayoutProps = PageContext & {
   description: string;
   /** The English path of this page; null on a 404, which has no address of its own. */
   path: string | null;
+  /** What the visitor has opened on it, such as "?matches=all". The other language keeps it. */
+  query?: string;
   /** False keeps the page out of search engines in every environment. */
   isIndexable?: boolean;
   jsonLd?: JsonLd;
@@ -50,14 +52,14 @@ function Header({ locale }: Pick<LayoutProps, "locale">) {
   );
 }
 
-function Footer({ locale, path }: Pick<LayoutProps, "locale" | "path">) {
+function Footer({ locale, path, query = "" }: Pick<LayoutProps, "locale" | "path" | "query">) {
   const o = { locale };
   const other = locale === "en" ? "fr" : "en";
   return (
     <footer class={`${CONTAINER} text-muted-foreground space-y-4 pt-8 pb-6 text-sm`}>
       <nav aria-label={m.footer_label(undefined, o)} class="flex flex-wrap gap-x-6 gap-y-2">
         <a href={localizePath(PATHS.optOut, locale)} class={FOOTER_LINK}>
-          {m.nav_opt_out(undefined, o)}
+          {m.optout_title(undefined, o)}
         </a>
         <a href={localizePath(PATHS.privacy, locale)} class={FOOTER_LINK}>
           {m.privacy_title(undefined, o)}
@@ -66,7 +68,8 @@ function Footer({ locale, path }: Pick<LayoutProps, "locale" | "path">) {
           {m.terms_title(undefined, o)}
         </a>
         <a
-          href={localizePath(path ?? PATHS.home, other)}
+          href={`${localizePath(path ?? PATHS.home, other)}${query}`}
+          data-language
           hreflang={other}
           lang={other}
           class={FOOTER_LINK}
@@ -75,8 +78,8 @@ function Footer({ locale, path }: Pick<LayoutProps, "locale" | "path">) {
         </a>
       </nav>
       <div class="space-y-1 text-xs">
+        <p>{m.affiliation_notice(undefined, o)}</p>
         <p lang="en">{RIOT_DISCLAIMER}</p>
-        <p>{m.valve_disclaimer(undefined, o)}</p>
       </div>
     </footer>
   );
@@ -146,7 +149,7 @@ export function Layout(props: LayoutProps) {
         <main id="main" class="flex-1">
           {children}
         </main>
-        <Footer locale={locale} path={path} />
+        <Footer locale={locale} path={path} query={props.query} />
       </body>
     </html>
   );

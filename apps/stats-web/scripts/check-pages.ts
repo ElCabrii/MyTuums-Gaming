@@ -17,7 +17,7 @@ const { values: options } = parseArgs({
     screenshots: { type: "string" },
   },
 });
-const { origin } = new URL(options.origin);
+const { origin, port } = new URL(options.origin);
 
 /**
  * The narrowest phone, the usual Android one, then every width where the layout changes,
@@ -123,6 +123,20 @@ async function inspect({ isLight, minTarget }: { isLight: boolean; minTarget: nu
       problems.push(`the tooltip of ${name(trigger)} leaves the page`);
   }
 
+  // The weeks of a chart are closer than 24 px on a phone, so they may touch but not overlap.
+  const chart = document.querySelector(".tips")?.parentElement?.getBoundingClientRect();
+  const weeks = [...document.querySelectorAll(".tips > .tip > rect")].map((week) =>
+    week.getBoundingClientRect(),
+  );
+  for (const [index, week] of weeks.entries()) {
+    if (week.height < minTarget || week.width < 10)
+      problems.push(`week ${index} of the chart is only ${week.width} x ${week.height} px`);
+    if (chart && (week.left < chart.left - 0.5 || week.right > chart.right + 0.5))
+      problems.push(`week ${index} leaves the chart`);
+    if (week.right > (weeks[index + 1]?.left ?? Infinity) + 0.5)
+      problems.push(`week ${index} of the chart overlaps the next`);
+  }
+
   for (const target of document.querySelectorAll<HTMLElement>("a, button, summary")) {
     // Focus shows the "Skip to content" link.
     target.focus();
@@ -198,7 +212,7 @@ if (options.screenshots) mkdirSync(options.screenshots, { recursive: true });
 // One browser per width, side by side. All of them end before an error does, so all are closed.
 const runs = await Promise.allSettled(
   WIDTHS.map(async (width) => {
-    const session = `stats-web-pages-${width}`;
+    const session = `stats-web-pages-${port}-${width}`;
     let problems = 0;
     try {
       await browser(session, [["set", "viewport", `${width}`, "800"]]);

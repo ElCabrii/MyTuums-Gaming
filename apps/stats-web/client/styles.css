@@ -123,6 +123,10 @@
     visibility: visible;
     opacity: 1;
   }
+  /* A chart draws later weeks above an open tooltip: they let the pointer reach it. */
+  .tips:has(> .tip:hover) > .tip:not(:hover) > rect {
+    pointer-events: none;
+  }
   .tip-anchored {
     position: absolute;
     bottom: 100%;

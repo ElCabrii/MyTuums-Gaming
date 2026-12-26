@@ -22,13 +22,12 @@ export const LOGOS = {
   },
 } satisfies Record<RiotGame | "steam", { name: string; viewBox: string; d: string }>;
 
-/** Says the name to a screen reader, so no text next to it has to. */
+/** Hidden from screen readers: what it stands in must say the `name`. */
 export const Logo = ({ of, class: size }: { of: keyof typeof LOGOS; class: string }) => (
   <svg
     viewBox={LOGOS[of].viewBox}
     class={`${size} w-auto shrink-0 fill-current`}
-    role="img"
-    aria-label={LOGOS[of].name}
+    aria-hidden="true"
   >
     <path d={LOGOS[of].d} />
   </svg>

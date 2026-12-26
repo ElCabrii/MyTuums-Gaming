@@ -23,7 +23,7 @@ export function MatchRow({
 
   return (
     <li
-      class="hidden:hidden grid min-h-11 grid-cols-[3.5rem_1fr_auto] items-center gap-x-2 text-sm tabular-nums outline-none sm:grid-cols-[4.5rem_1fr_auto_3.5rem] sm:gap-x-3"
+      class="grid min-h-11 grid-cols-[3.5rem_1fr_auto] items-center gap-x-2 text-sm tabular-nums min-[30rem]:grid-cols-[4.5rem_1fr_auto_3.5rem] min-[30rem]:gap-x-3"
       id={more?.isFirst ? "more" : undefined}
       tabindex={more?.isFirst ? -1 : undefined}
       data-more={more ? "" : undefined}
@@ -51,7 +51,7 @@ export function MatchRow({
       ) : (
         <span />
       )}
-      <time class="text-muted-foreground text-right max-sm:hidden" dateTime={match.startedAt}>
+      <time class="text-muted-foreground text-right max-[30rem]:hidden" dateTime={match.startedAt}>
         {formatDay(match.startedAt, locale)}
       </time>
     </li>

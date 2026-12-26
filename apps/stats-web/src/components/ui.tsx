@@ -3,6 +3,7 @@ import { raw } from "hono/html";
 import { CONTACT_EMAIL } from "../site.js";
 
 // The classes below are those of MyTuums' own shadcn components (apps/web/src/components/ui).
+// It has no tooltip: ours is the official one of the same preset, base-maia.
 
 /** Every page, header and footer lines up on it. */
 export const CONTAINER = "mx-auto w-full max-w-6xl px-4 sm:px-6";
@@ -11,6 +12,7 @@ const FOCUS =
   "border border-transparent bg-clip-padding outline-none transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
 export const BUTTON = `${FOCUS} inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-4xl px-3 text-sm font-medium whitespace-nowrap select-none active:translate-y-px`;
 export const GHOST = "hover:bg-muted hover:text-foreground dark:hover:bg-muted/50";
+/** 24 px high, where the preset has 20, because ours opens a tooltip: WCAG 2.5.8. */
 const BADGE = `${FOCUS} bg-secondary text-secondary-foreground inline-flex h-6 w-fit shrink-0 items-center justify-center rounded-4xl px-2 text-xs font-medium whitespace-nowrap`;
 
 /** The one filled button of a page. */

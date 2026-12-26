@@ -83,8 +83,8 @@ it("keeps languages apart when both are rendered at once", async () => {
   );
   const rendered = await Promise.all(responses.map((response) => response.text()));
   rendered.forEach((page, index) => {
-    expect(page.includes("Partagez vos rangs")).toBe(index % 2 === 1);
-    expect(page.includes("Share your ranks")).toBe(index % 2 === 0);
+    expect(page.includes("Vos comptes de jeu")).toBe(index % 2 === 1);
+    expect(page.includes("Your gaming accounts")).toBe(index % 2 === 0);
   });
 });
 
@@ -108,8 +108,12 @@ describe.each([
   {
     status: "live",
     says: {
-      en: ["Link your account", "choose Unlink", "Steam is the only source in use"],
-      fr: ["Lier votre compte", "choisissez Délier", "Steam est la seule source en service"],
+      en: ["Show your Steam library", "choose Unlink", "Steam is the only source in use"],
+      fr: [
+        "Afficher votre bibliothèque Steam",
+        "choisissez Délier",
+        "Steam est la seule source en service",
+      ],
     },
   },
 ])("while Steam linking is $status", ({ status, says }) => {
@@ -123,7 +127,11 @@ describe.each([
       ),
     );
     texts.forEach((text, index) => expect(text).toContain(says[locale][index]));
-    expect(/Link your account|Lier votre compte/.test(texts.join())).toBe(isLive);
+    expect(/Show your Steam library|Afficher votre bibliothèque Steam/.test(texts.join())).toBe(
+      isLive,
+    );
+    // Nor does a page send anyone to settings that do not exist yet.
+    expect(texts.join().includes("/settings/account")).toBe(isLive);
     expect(/only source in use|seule source en service/.test(texts.join())).toBe(isLive);
     expect(/nothing to unlink today|rien à délier/.test(texts.join())).toBe(!isLive);
   });
@@ -166,18 +174,24 @@ it("lists five matches, and all of them at the address that Show more leads to",
     expect(short.match(/<li [^>]*data-more="" hidden=""/g)).toHaveLength(5);
     const long = await (await get(`${path}${link}`)).text();
     expect(long).toContain('id="more"');
+    expect(long).toContain(`href="/fr${path}${link}"`);
     expect(long).not.toMatch(/hidden=""|data-show-more/);
   }
 });
 
 it("draws a rank chart with straight lines and square marks, even for a single week", async () => {
   const { history } = SAMPLES.lol;
+  const draw = async (weeks: typeof history, isImage: boolean) =>
+    (await html`${RankChart({ history: weeks, locale: "en", isImage })}`).toString();
   for (const weeks of [history, history.slice(-1)]) {
-    const chart = (await html`${RankChart({ history: weeks, locale: "en" })}`).toString();
-    expect(chart).not.toMatch(/<(path|polyline|circle|linearGradient)/);
-    expect(chart.match(/<rect x="[\d.]+%"/g)).toHaveLength(weeks.length);
-    expect(chart.match(/stroke-width="2"/g) ?? []).toHaveLength(weeks.length - 1);
-    expect(chart).toContain("21 Dec 2026: Emerald II, 64 LP");
+    const image = await draw(weeks, true);
+    expect(image).not.toMatch(/<(path|polyline|circle|linearGradient)|tabindex/);
+    expect(image.match(/<rect x="[\d.]+%"/g)).toHaveLength(weeks.length);
+    expect(image.match(/stroke-width="2"/g) ?? []).toHaveLength(weeks.length - 1);
+    expect(image).toContain("to Emerald II, 64 LP on 21 Dec 2026");
+    const chart = await draw(weeks, false);
+    expect(chart.match(/tabindex="0"/g)).toHaveLength(weeks.length);
+    expect(chart).toContain('aria-label="21 Dec 2026: Emerald II, 64 LP"');
   }
 });
 

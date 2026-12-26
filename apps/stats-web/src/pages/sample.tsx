@@ -13,6 +13,7 @@ const PATH_OF = { lol: PATHS.sampleLol, tft: PATHS.sampleTft };
 const FIRST_MATCHES = 5;
 /** Lists every match, so that the longer list can be shared and survives a refresh. */
 export const ALL_MATCHES = { name: "matches", value: "all" };
+const ALL_QUERY = `?${ALL_MATCHES.name}=${ALL_MATCHES.value}`;
 
 export function SamplePage({
   game,
@@ -30,6 +31,7 @@ export function SamplePage({
       title={m.sample_title({ name: gameName, tag: tagLine, game: name }, o)}
       description={m.sample_description({ game: name }, o)}
       path={PATH_OF[game]}
+      query={showsAll ? ALL_QUERY : undefined}
       isIndexable={false}
     >
       <div class={`${CONTAINER} space-y-4 py-6`}>
@@ -55,6 +57,7 @@ export function SamplePage({
           {(["lol", "tft"] as const).map((item) => (
             <a
               href={localizePath(PATH_OF[item], locale)}
+              aria-label={LOGOS[item].name}
               aria-current={item === game ? "page" : undefined}
               class="text-muted-foreground hover:text-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-[current=page]:bg-background aria-[current=page]:text-foreground dark:aria-[current=page]:border-input dark:aria-[current=page]:bg-input/30 inline-flex h-10 items-center rounded-4xl border border-transparent px-4 transition-all outline-none focus-visible:ring-[3px]"
             >
@@ -100,11 +103,7 @@ export function SamplePage({
               ))}
             </ul>
             {!showsAll && matches.length > FIRST_MATCHES && (
-              <a
-                href={`?${ALL_MATCHES.name}=${ALL_MATCHES.value}#more`}
-                data-show-more
-                class={`${BUTTON} ${GHOST} mt-2 -ml-3`}
-              >
+              <a href={`${ALL_QUERY}#more`} data-show-more class={`${BUTTON} ${GHOST} mt-2 -ml-3`}>
                 {m.show_more(undefined, o)}
               </a>
             )}

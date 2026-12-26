@@ -6,6 +6,7 @@ import { MYTUUMS_SETTINGS, PATHS, type PageContext } from "../site.js";
 
 export function OptOutPage(context: PageContext) {
   const o = { locale: context.locale };
+  const { isSteamLive } = context;
   return (
     <Layout
       {...context}
@@ -13,15 +14,23 @@ export function OptOutPage(context: PageContext) {
       description={m.optout_description(undefined, o)}
       path={PATHS.optOut}
     >
-      <Document title={m.optout_title(undefined, o)} lead={m.optout_lead(undefined, o)}>
-        <Section title={m.optout_unlink_title(undefined, o)}>
-          {!context.isSteamLive && <p>{m.optout_unlink_soon(undefined, o)}</p>}
-          <p>{m.optout_unlink_text(undefined, o)}</p>
-          <PrimaryLink href={MYTUUMS_SETTINGS}>{m.optout_open_settings(undefined, o)}</PrimaryLink>
-        </Section>
-        <Section title={m.optout_hide_title(undefined, o)}>
-          <p>{m.optout_hide_text(undefined, o)}</p>
-        </Section>
+      <Document
+        title={m.optout_title(undefined, o)}
+        lead={isSteamLive ? m.optout_lead(undefined, o) : m.optout_unlink_soon(undefined, o)}
+      >
+        {isSteamLive && (
+          <>
+            <Section title={m.optout_unlink_title(undefined, o)}>
+              <p>{m.optout_unlink_text(undefined, o)}</p>
+              <PrimaryLink href={MYTUUMS_SETTINGS}>
+                {m.optout_open_settings(undefined, o)}
+              </PrimaryLink>
+            </Section>
+            <Section title={m.optout_hide_title(undefined, o)}>
+              <p>{m.optout_hide_text(undefined, o)}</p>
+            </Section>
+          </>
+        )}
         <Section title={m.optout_contact_title(undefined, o)}>
           <p>
             {m.optout_contact_before(undefined, o)} <ContactLink />{" "}

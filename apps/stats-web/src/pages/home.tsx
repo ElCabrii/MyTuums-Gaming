@@ -17,25 +17,38 @@ import {
 export function HomePage(context: PageContext) {
   const { locale, origin, isSteamLive } = context;
   const o = { locale };
-  const sample = m.home_see_sample(undefined, o);
-  const riotSoon = m.home_riot_soon(undefined, o);
-  /** `soon` is why the account cannot be linked yet, or null when it can. */
+  const description = isSteamLive
+    ? m.home_description(undefined, o)
+    : m.home_description_soon(undefined, o);
+  const riot = {
+    action: m.home_see_sample(undefined, o),
+    badge: m.home_awaiting(undefined, o),
+    reason: m.home_riot_soon(undefined, o),
+  };
+  /** `reason` is why the account cannot be linked yet. */
   const games = [
-    {
-      logo: "steam",
-      href: isSteamLive ? MYTUUMS_SETTINGS : null,
-      action: isSteamLive ? m.home_link_account(undefined, o) : null,
-      soon: isSteamLive ? null : m.home_steam_soon(undefined, o),
-    },
-    { logo: "lol", href: localizePath(PATHS.sampleLol, locale), action: sample, soon: riotSoon },
-    { logo: "tft", href: localizePath(PATHS.sampleTft, locale), action: sample, soon: riotSoon },
-  ] as const;
+    isSteamLive
+      ? { logo: "steam", href: MYTUUMS_SETTINGS, action: m.home_link_account(undefined, o) }
+      : {
+          logo: "steam",
+          badge: m.home_soon(undefined, o),
+          reason: m.home_steam_soon(undefined, o),
+        },
+    { logo: "lol", href: localizePath(PATHS.sampleLol, locale), ...riot },
+    { logo: "tft", href: localizePath(PATHS.sampleTft, locale), ...riot },
+  ] satisfies {
+    logo: keyof typeof LOGOS;
+    href?: string;
+    action?: string;
+    badge?: string;
+    reason?: string;
+  }[];
 
   return (
     <Layout
       {...context}
       title={SITE_NAME}
-      description={m.home_description(undefined, o)}
+      description={description}
       path={PATHS.home}
       // Google reads the name of a site from its root address, on the French page too.
       jsonLd={{
@@ -57,7 +70,7 @@ export function HomePage(context: PageContext) {
               {m.home_title(undefined, o)}
             </h1>
             <p class="text-muted-foreground mt-4 text-lg text-pretty">
-              {m.home_description(undefined, o)}{" "}
+              {description}{" "}
               <InfoTooltip id="tip-linking" label={m.home_linking_label(undefined, o)}>
                 {m.home_linking_text(undefined, o)}
               </InfoTooltip>
@@ -73,19 +86,20 @@ export function HomePage(context: PageContext) {
                 {m.sample_badge(undefined, o)}
               </Badge>
             </div>
-            <RankChart history={SAMPLES.lol.history} locale={locale} />
+            <RankChart isImage history={SAMPLES.lol.history} locale={locale} />
           </div>
         </section>
 
         <ul class="grid gap-3 lg:grid-cols-3">
-          {games.map(({ logo, href, action, soon }) => (
+          {games.map(({ logo, href, action, badge, reason }) => (
             <li class={`${CARD} relative flex min-h-24 flex-col justify-between gap-3 p-4`}>
-              <div class="flex items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <Logo of={logo} class="h-8" />
-                {soon && (
+                {!href && <span class="sr-only">{LOGOS[logo].name}</span>}
+                {reason && (
                   <span class="relative z-10">
-                    <Badge id={`tip-${logo}`} tooltip={soon}>
-                      {m.home_soon(undefined, o)}
+                    <Badge id={`tip-${logo}`} tooltip={reason}>
+                      {badge}
                     </Badge>
                   </span>
                 )}
@@ -94,8 +108,9 @@ export function HomePage(context: PageContext) {
                 // The link covers the whole card, and the badge stays above it.
                 <a
                   href={href}
-                  aria-label={`${LOGOS[logo].name}, ${action}`}
-                  class="text-muted-foreground hover:text-foreground focus-visible:after:ring-ring/50 flex min-h-6 items-center justify-between text-sm outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-[3px]"
+                  // The action of Steam already names it.
+                  aria-label={logo === "steam" ? undefined : `${LOGOS[logo].name}, ${action}`}
+                  class="text-muted-foreground hover:text-foreground focus-visible:after:ring-ring flex min-h-6 items-center justify-between text-sm outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-[3px]"
                 >
                   {action}
                   <Icon name="chevron" />

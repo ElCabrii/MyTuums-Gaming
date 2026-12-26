@@ -35,16 +35,24 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
   `!` and `?`, written as escapes in `fr.json` so that they stay visible. Text that code
   joins with `": "` breaks this: use a message.
 - **The look is that of MyTuums.** `client/styles.css` copies the tokens of its shadcn preset,
-  and `src/components/ui.tsx` the classes of its buttons, badges, cards and tooltip. Change
-  them there first. Only `--win` and `--loss` are ours.
+  and `src/components/ui.tsx` the classes of its buttons, badges and cards. Change them there
+  first. MyTuums has no tooltip, so ours is the official one of the same preset, `base-maia`.
+  Two things differ: `--win` and `--loss` are ours, and a badge is 24 px high instead of 20,
+  because it opens a tooltip and WCAG 2.5.8 wants that size.
 - **Secondary explanations go in a tooltip**, which CSS alone opens on hover, tap or focus.
 - **What a visitor opens stays in the address:** the game is in the path, and "Show more" is
   `?matches=all`. The script only saves the page load.
+- **The home page says only what is true today:** Steam works when `STEAM_LINKING_STATUS` is
+  `live`, and Riot's games wait for its approval. `public/og.svg` cannot follow that status.
+- **Every footer says that we are not affiliated with Riot Games or Valve**, before Riot's own
+  notice, which stays word for word.
 - **A rank chart has straight lines and square marks**, and a single week shows as one mark.
 - **The logos of Riot Games are in one file**, `src/components/logo.tsx`. Its
   [developer policy](https://developer.riotgames.com/policies/general) allows them only where
-  their use is "inevitable to serve the core value of the product". If Riot objects, show the
-  `name` of each instead.
+  their use is "inevitable to serve the core value of the product". The owner knows this and
+  decided on 2026-12-26 to keep them. If Riot objects, show the `name` of each instead. They
+  come from Wikimedia Commons (`League of Legends 2019 vector.svg`,
+  `Teamfight Tactics logo.svg`), and so does Steam's (`Steam logo.svg`).
 - **`public/og.png` is `public/og.svg`** drawn by a browser with the site's own font.
 - **`/live` names the version that answers**, by its tag or else its ID, so that a deploy
   can wait for its own.

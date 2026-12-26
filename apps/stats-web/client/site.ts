@@ -39,6 +39,8 @@
     const rows = document.querySelectorAll<HTMLElement>("[data-more][hidden]");
     for (const row of rows) row.hidden = false;
     history.replaceState(null, "", link.search);
+    const language = document.querySelector<HTMLAnchorElement>("a[data-language]");
+    if (language) language.search = link.search;
     rows[0]?.focus();
     link.remove();
   };
