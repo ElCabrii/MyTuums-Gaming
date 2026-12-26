@@ -49,6 +49,8 @@ export const MOCK_RIOT_ACCOUNTS = {
   master: mockPuuid("master"),
   /** Took another Riot ID after signing in: `accounts/me` still gives the old one. */
   renamed: mockPuuid("renamed"),
+  /** Played 130 matches of League of Legends, more than one request lists. */
+  veteran: mockPuuid("veteran"),
   rateLimitedApplication: mockPuuid("limited-application"),
   rateLimitedMethod: mockPuuid("limited-method"),
   rateLimitedService: mockPuuid("limited-service"),
@@ -408,7 +410,7 @@ function riotFailure(puuid: string): MockReply | null {
 }
 
 const PLAYERS = {
-  lol: ["lolOnly", "both", "friend", "unranked", "master", "renamed"],
+  lol: ["lolOnly", "both", "friend", "unranked", "master", "renamed", "veteran"],
   tft: ["tftOnly", "both", "friend", "unranked", "master"],
 } as const;
 const plays = (game: "lol" | "tft", puuid: string) =>
@@ -451,6 +453,12 @@ function riotLeague(game: "lol" | "tft", puuid: string): MockReply {
 }
 
 const RIOT_VERSION = "16.24.735.1420";
+/** Two a day, newest first. */
+const VETERAN_MATCHES = Array.from({ length: 130 }, (_, index) => ({
+  id: `EUW1_${6_999_999_999 - index}`,
+  at: Date.UTC(2026, 11, 16) - index * 12 * 60 * 60_000,
+  linked: ["veteran"] as const,
+}));
 /** Each match with who played it, newest first. `at` is when it was created. */
 const RIOT_MATCHES = {
   lol: [
@@ -466,6 +474,7 @@ const RIOT_MATCHES = {
       linked: ["both", "lolOnly"],
     },
     { id: MOCK_RIOT_MATCHES.lolTournament, at: Date.UTC(2026, 11, 17, 20), linked: ["both"] },
+    ...VETERAN_MATCHES,
   ],
   tft: [
     { id: MOCK_RIOT_MATCHES.tftShared, at: Date.UTC(2026, 11, 20, 21), linked: ["both", "friend"] },

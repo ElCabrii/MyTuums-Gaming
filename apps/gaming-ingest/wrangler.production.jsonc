@@ -1,0 +1,75 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "mytuums-gaming-production-ingest",
+  "account_id": "734f3b84571b1967e6940140a0b7d75f",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "minify": true,
+  "upload_source_maps": true,
+  "triggers": { "crons": ["* * * * *"] },
+  // One object per Riot host. The code puts each in the EU: no setting here can.
+  "durable_objects": {
+    "bindings": [{ "name": "RATE_LIMITS", "class_name": "RateLimitCoordinator" }],
+  },
+  "exports": {
+    "RateLimitCoordinator": { "type": "durable-object", "storage": "sqlite" },
+  },
+  "workflows": [
+    {
+      "binding": "RIOT_BACKFILL",
+      "name": "mytuums-gaming-production-riot-backfill",
+      "class_name": "RiotBackfill",
+      "jurisdiction": "eu",
+      // Its state names an account and its matches, so it goes as soon as nobody needs it.
+      "default_retention": { "success_retention": "1 hour", "error_retention": "1 day" },
+    },
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "INTERACTIVE_QUEUE", "queue": "mytuums-gaming-production-interactive" },
+      { "binding": "BACKGROUND_QUEUE", "queue": "mytuums-gaming-production-background" },
+    ],
+    "consumers": [
+      {
+        "queue": "mytuums-gaming-production-interactive",
+        "max_batch_size": 1,
+        "max_batch_timeout": 0,
+        "max_concurrency": 5,
+        "max_retries": 10,
+        "dead_letter_queue": "mytuums-gaming-production-interactive-dlq",
+      },
+      {
+        "queue": "mytuums-gaming-production-background",
+        // Handled one after the other, within the 15 minutes that a consumer has.
+        "max_batch_size": 5,
+        "max_batch_timeout": 5,
+        "max_concurrency": 2,
+        "max_retries": 10,
+        "dead_letter_queue": "mytuums-gaming-production-background-dlq",
+      },
+    ],
+  },
+  "vars": {
+    "ENVIRONMENT": "production",
+    // Deploy the live values instead of these two, the same as for gaming-api. Never run a raw
+    // `wrangler deploy`: it would write these over the live ones and end a freeze.
+    "MAINTENANCE_MODE": "off",
+    "INGEST_MODE": "on",
+  },
+  "secrets": { "required": ["DATABASE_URL", "RIOT_API_KEY"] },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "issues": { "enabled": true },
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": false,
+      "persist": true,
+    },
+    "traces": { "enabled": false },
+  },
+}

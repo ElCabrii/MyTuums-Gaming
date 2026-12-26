@@ -13,8 +13,8 @@ coverage. The rules are those of MyTuums.
 | `pnpm verify`      | `verify:ci`, the size of the Workers, the Postgres suites and the end-to-end test. Run it before finishing | Docker |
 
 `pnpm verify` starts the test databases itself. To run the Postgres suites alone, run
-`pnpm db:test:setup` once, then `pnpm test:integration`, which covers `packages/db`
-and `apps/gaming-api`, or `pnpm test:e2e`. Each test file creates and drops its own
+`pnpm db:test:setup` once, then `pnpm test:integration`, which covers `packages/db`,
+`apps/gaming-api` and `apps/gaming-ingest`, or `pnpm test:e2e`. Each test file creates and drops its own
 `*_test` database.
 
 They use Postgres on `55442` and PgBouncer on `55443`. To run two checkouts at the same
@@ -34,7 +34,8 @@ Use the cheapest layer that can catch the failure.
 2. **Integration** (`*.int.test.ts`): real Postgres 18, and PgBouncer where pooling
    is the point. Migrations, grants, transactions, races.
 3. **Artifact**: what the build produced. The `stats-web` tests run its handler over the
-   built assets: status codes, headers, CSP and refusals.
+   built assets: status codes, headers, CSP and refusals. The `gaming-ingest` tests run its
+   Durable Object, its queues and its Workflow in workerd.
 4. **End to end** (`e2e/two-workers.test.ts`): both built Workers in one workerd, bound as
    they are deployed, over real Postgres and PgBouncer. Only for what needs both Workers or
    workerd itself. It takes about eight seconds, five of them for the health check to expire.

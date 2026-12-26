@@ -10,13 +10,14 @@ design and its reasons. [CONTEXT.md](../CONTEXT.md) says where a change goes.
 ```text
 apps/stats-web          → contract, observability
 apps/gaming-api         → contract, observability, providers, db
+apps/gaming-ingest      → observability, providers, db
 packages/db, providers  → observability
 packages/contract       → no other package
 e2e                     → both built Workers, contract, providers, db
 ```
 
 Packages export TypeScript source, and wrangler bundles it into each Worker. ESLint keeps
-`db` and `providers` out of `stats-web`, and the test helpers out of both Workers.
+`db` and `providers` out of `stats-web`, and the test helpers out of every Worker.
 
 ## Topology
 
@@ -31,12 +32,20 @@ flowchart LR
   Core[MyTuums app and jobs] -- GamingInternalService --> Api
   Cron[Cron, every minute] --> Api
   Api --> Pool[PgBouncer] --> PG[(Postgres 18)]
+  Minute[Cron, every minute] --> Ingest[gaming-ingest]
+  Ingest <--> Queues[Two queues]
+  Ingest --> Limits[RateLimitCoordinator]
+  Ingest --> Backfill[RiotBackfill Workflow]
+  Ingest --> Pool
+  Ingest --> Riot
   Api --> Steam
   Api --> IGDB
 ```
 
 - **`gaming-api` has no address.** Only a Service Binding reaches it, and the props of that
   binding say who calls and from which environment.
+- **`gaming-ingest` has no address and no RPC service.** Its queues, its Cron and its Workflow
+  start it. Nothing sends to its interactive queue from outside yet.
 - **Placement sits on the caller.** Cloudflare runs a called Worker next to its caller and
   ignores `placement` on it. So `stats-web` carries `aws:eu-central-1`, next to the database
   in Frankfurt, and so does the MyTuums app.
@@ -121,3 +130,33 @@ Each minute runs three steps. One that fails does not stop the next.
    libraries once they have been private for seven days.
 
 No database connection stays open while Steam or IGDB is asked.
+
+## Reading Riot
+
+**Source of truth:** `apps/gaming-ingest/src/sync.ts`, `apps/gaming-ingest/src/limiter.ts`
+
+An account has one row in `account_sync` for itself, and one for each game it plays.
+
+1. **Something is due.** A message says so on the `interactive` queue when a person waits. Each
+   minute, the Cron sends up to 100 due rows to the `background` queue and marks them as queued
+   for 15 minutes.
+2. **The account, once a day.** Riot gives its name, and where it plays each game. A game that was
+   not known gets its row, and its first message on the same queue.
+3. **A game, twice a day.** The ranks replace the current ones and become the point of the day.
+   Then the matches since the last reading are listed, with a day more, because a match is listed
+   only once it has ended. Up to 20 new ones are read, five at a time.
+4. **The rest, in a backfill.** When more are left, as after a first sync, the `RiotBackfill`
+   Workflow reads them ten to a step, up to 100 in all. Until it has ended, the next sync looks for
+   them again.
+
+A match is stored once, with one row for each player. Riot's client orders the players by PUUID,
+so a player always has the same number. Whoever is linked gets their account on their row, and
+everyone else stays a number. When one of them links later, their own sync reads the match again
+and finds the row that waited.
+
+**Riot's limits are counted in one place.** Before each call, `RateLimitCoordinator` says whether
+it fits, for the whole key and for the method, on that host. After it, the coordinator learns what
+the answer said of the limits. A run waits up to a minute for its turn, and then goes back to its
+queue. A backfill sleeps instead.
+
+No database connection stays open while Riot is asked.

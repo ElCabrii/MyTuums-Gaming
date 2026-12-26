@@ -53,9 +53,9 @@ pnpm --filter @mytuums-gaming/stats-web dev         # http://localhost:3011
 | `pnpm test:unit`                                      | unit tests                                                                               |
 | `pnpm verify:fast` · `verify:ci` · `verify`           | narrowest to widest gate ([levels](TESTING_STRATEGY.md#verification-levels))             |
 | `pnpm db:test:setup`                                  | starts the test Postgres (`55442`) and PgBouncer (`55443`)                               |
-| `pnpm test:integration`                               | the Postgres suites of `packages/db` and `apps/gaming-api`                               |
+| `pnpm test:integration`                               | the Postgres suites of `packages/db`, `apps/gaming-api` and `apps/gaming-ingest`         |
 | `pnpm test:e2e`                                       | both built Workers together, over the test Postgres and PgBouncer                        |
-| `pnpm check:bundles`                                  | the size of both Workers, as preview and production get them                             |
+| `pnpm check:bundles`                                  | the size of each Worker, as preview and production get them                              |
 | `pnpm --filter @mytuums-gaming/stats-web check:pages` | every page in a real browser; [start the site first](apps/stats-web/CONTEXT.md#commands) |
 | `pnpm db:generate`                                    | writes a migration after a schema change                                                 |
 | `pnpm dev:db:reset`                                   | **deletes** the development data, then creates and migrates the database                 |
@@ -82,7 +82,7 @@ count.
 [roll back](docs/operations.md#roll-back).
 
 > [!WARNING]
-> **Never run a raw `wrangler deploy` of `gaming-api`.** It resets `MAINTENANCE_MODE` and
+> **Never run a raw `wrangler deploy` of `gaming-api` or `gaming-ingest`.** It resets `MAINTENANCE_MODE` and
 > `INGEST_MODE` to the `off` and `on` of the `wrangler.*.jsonc` file, which ends a freeze.
 
 ## Before the first deploy

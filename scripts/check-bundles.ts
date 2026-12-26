@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-// `pnpm check:bundles`: bundles both Workers as each hosted environment gets them, deploys
+// `pnpm check:bundles`: bundles every Worker as each hosted environment gets them, deploys
 // nothing, and fails if one has outgrown its limit. Run `pnpm build` first: it writes the
 // files stats-web serves.
 
 /** In KiB, before compression: what Cloudflare parses at every cold start. */
-const LIMITS = { "gaming-api": 400, "stats-web": 300 };
+const LIMITS = { "gaming-api": 400, "gaming-ingest": 400, "stats-web": 300 };
 
 const root = join(import.meta.dirname, "..");
 const run = promisify(execFile);

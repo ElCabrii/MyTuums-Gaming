@@ -1,7 +1,7 @@
 # `packages/observability`
 
 The only way to write a log line, and what a line may hold. It has no dependency, and
-both Workers bundle it.
+every Worker bundles it.
 
 | File              | Owns                                                                 |
 | ----------------- | -------------------------------------------------------------------- |

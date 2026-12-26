@@ -100,8 +100,9 @@ every 30 seconds. Anything else is a `403` that does not say why, and a missing 
 
 ## Secrets
 
-- Only the `gaming-api` Workers hold secrets, set with `wrangler secret put`. Local ones are
-  in `apps/gaming-api/.dev.vars`, which git ignores, and are fake.
+- Only the `gaming-api` and `gaming-ingest` Workers hold secrets, set with `wrangler secret put`.
+  Local ones are in the `.dev.vars` of each, which git ignores, and are fake.
+- `gaming-ingest` has the key of Riot's API and the database, and no key that signs anyone in.
 - CI has none. The deploy uses the owner's own `gh` and wrangler logins.
 - An error about a database URL says what is wrong with it, never what it is.
 - To change one, set the new value, which takes effect at once, and then end the old one at its

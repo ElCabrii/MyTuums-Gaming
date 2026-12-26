@@ -32,6 +32,7 @@ const REQUIRED = {
   "docs/postgres-design.md": ["Connections", "Indexes", "Locks", "Migrations", "Phase 1B"],
   ".github/CONTEXT.md": ["Invariants"],
   "apps/gaming-api/CONTEXT.md": ["Invariants"],
+  "apps/gaming-ingest/CONTEXT.md": ["Invariants"],
   "apps/stats-web/CONTEXT.md": ["Invariants"],
   "packages/contract/CONTEXT.md": ["Invariants"],
   "packages/db/CONTEXT.md": ["Invariants"],
@@ -51,8 +52,6 @@ const GENERATED = [
 const ELSEWHERE = new Set([
   ...GENERATED,
   "apps/gaming-api/.dev.vars",
-  // Phase 1B.
-  "apps/gaming-ingest",
   // In the MyTuums repository.
   "apps/server",
   "apps/jobs",
@@ -177,7 +176,7 @@ function testRules(): void {
       [
         "[ok](a.md) [ok](a.md#two-words-code) [ok](a.md#again-1) [ok](#here) [ok](https://a.b/#c)",
         "[no](missing.md) [no](a.md#again-2) [no](a.md#no-heading)",
-        "`src/b.ts` `src/*.ts` `../src/b.ts` `and/or` `apps/gaming-ingest`",
+        "`src/b.ts` `src/*.ts` `../src/b.ts` `and/or` `apps/server`",
         "`src/missing.ts` `missing/c.ts`",
         "`pnpm build` `pnpm exec x` `pnpm --filter @a/b run test` and pnpm nothing in prose",
         "   ```bash",

@@ -13,5 +13,5 @@ export { DeadlinePassed, withGamingDb } from "./gaming-db.js";
 export { lockLink } from "./link-lock.js";
 export { deleteExpiredHistory, detachMatches } from "./match-lifetime.js";
 export { DatabaseError, withDb, type Database, type Transaction } from "./request-database.js";
-export { newId } from "./values.js";
+export { newId, riotSearchKey } from "./values.js";
 export * as schema from "./schema/index.js";

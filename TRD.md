@@ -48,7 +48,7 @@ MyTuums-Gaming/
   apps/gaming-api/        Private Worker: GamingInternalService (for Core), StatsPublicService (for stats-web),
                           Steam Cron (Phase 1A), DB reads/writes, Steam OpenID & RSO verifiers
   apps/stats-web/         ONLY public Worker (stats.mytuums.com): Hono JSX SSR, islands, Cache API, legal/sample/profile pages
-  apps/gaming-ingest/     [Phase 1B] Private Worker: RateLimitCoordinator DO, 2 Queues + DLQs, Workflows, Riot Cron
+  apps/gaming-ingest/     [Phase 1B] Private Worker: RateLimitCoordinator DO, 2 Queues + DLQs, RiotBackfill Workflow, Riot Cron
   packages/db/            Drizzle schema, SQL migrations, grants, environment_identity, deploy CLI
   packages/providers/     Typed Steam / Riot / IGDB clients, parsers, fixtures, loopback mock server
   packages/contract/      Shared Zod schemas & RPC interfaces (vendored into MyTuums Core with CI hash check), publicationDecision()
@@ -83,6 +83,7 @@ Postgres 18 (`C.UTF-8`, `timestamptz(3)`, 16-char 96-bit base64url IDs, `CHECK` 
 - **Library sorted by last played:** `game_ownership_recent_idx` holds the expression `coalesce(last_played_at, to_timestamp(0))`, and queries must use exactly that one. Partial indexes serve the IGDB misses and the private libraries. The reasons are in [docs/postgres-design.md](docs/postgres-design.md).
 - **Phase 1B additions (6 tables, migration `0004`):** `current_rank`, `rank_snapshot`, `match` & `match_participant` (partition-ready, unpartitioned initially, `platform_account_id = NULL` for unlinked co-players in `opted-in` mode), `suppression` (HMAC-only, deleting `platform_account` on opt-out + 90-day ordered R2 `state` journal), `privacy_epoch`.
 - **One sync queue per provider:** `account_sync.scope` is `profile` or `library` for Steam, and `riot_account`, `lol` or `tft` for Riot. Each list has its own partial index, and each claim names its list, so Riot's queue never slows Steam's.
+- **Riot syncs:** the account (name, and the region of each game) once a day, and each game (ranks, then new matches) twice a day, so that a late sync leaves no gap in the rank chart. A sync reads up to 20 new matches itself; a `RiotBackfill` Workflow reads the rest, 100 in all at most. `account_sync` is the truth, and a queue message (`platform_account.id` and a scope, never a PUUID) only makes a due row happen sooner.
 - **The app login has only the rights it uses, table by table** ([the list](docs/postgres-design.md#rights-of-the-app-login)): it cannot change a stored `match`, nor add or delete a `privacy_epoch`.
 - **Unlinking or opting out of a Riot account (Phase 1B)** sets `platform_account_id = NULL` on its `match_participant` rows, which keep no PUUID and no name, and at once deletes each `match` that has no linked player left. An opt-out also records the link in `ended_link`, so a late `linkAccount` is refused and Core hears of it.
 - **Linking again after an opt-out (Phase 1B)** is allowed: a verified RSO sign-in, with a fresh consent for that link (a box that starts unticked), deletes the account's `suppression` row.
@@ -127,10 +128,10 @@ Same Cloudflare account (`734f3b84571b1967e6940140a0b7d75f`), zone `mytuums.com`
 - Bilingual `en` / `fr` via Paraglide.
 - Core summary RPC timeout 800 ms (degrades to `200 { status: "unavailable" }`), tabs 1,500 ms, `linkAccount` 12,000 ms (1 idempotent retry).
 - The caller's `deadline` bounds opening the connection and every database statement of a call. A call that is cut off answers `UNAVAILABLE`. A write verifies the deadline right before its `COMMIT`, so a commit that passes just in time can still land a moment after it.
-- Before compression, `gaming-api` is about 345 KiB and `stats-web` about 265 KiB. CI refuses more than 400 KiB and 300 KiB.
+- Before compression, `gaming-api` is about 345 KiB, `gaming-ingest` about 330 KiB and `stats-web` about 265 KiB. CI refuses more than 400, 400 and 300 KiB.
 - IGDB is asked for 250 apps at a time, up to 500 a run, and the Twitch token is kept for each isolate.
 - Phase 1A Steam Cron caps at ≤ 40 accounts/min (≤ 57,600/day vs Steam's 100k/day limit).
-- Phase 1B `RateLimitCoordinator` SQLite DO counts in memory with ~1 s SQLite checkpoints, a checkpoint also as soon as the grants since the last one reach 10% of the smallest bucket, no alarm and no timer (so an idle object is evicted and stops costing), conservative cold-start gap recovery, 50-slot end-of-slot expiry, and 2 Queues (`interactive`, `background`).
+- Phase 1B `RateLimitCoordinator` SQLite DO counts in memory with ~1 s SQLite checkpoints, a checkpoint also as soon as the grants since the last one reach 10% of the smallest bucket, no alarm and no timer (so an idle object is evicted and stops costing), conservative cold-start gap recovery, 50-slot end-of-slot expiry, and 2 Queues (`interactive`, `background`). Background work never uses the last 20% of a limit. The objects, the Workflow and the queues are in the EU jurisdiction.
 - Riot mandatory disclaimer on every Riot surface; Art. 14 privacy notice naming Valve & Riot; per-link consent (no global consent bump); full DPIA + legal review covering minors before ever enabling `official-public`.
 
 ## Testing & verification
@@ -165,6 +166,7 @@ Mirrors MyTuums `TESTING_STRATEGY.md` (`pnpm verify:fast`, `pnpm verify`, `pnpm 
 - **2026-12-26 — `stats-web` accepts two same-origin `POST` routes: the public refresh, and the opt-out after a confirmation page (owner approved)** — a link that a browser or a scanner opens by itself must change nothing — _rejected:_ redeeming the opt-out on `GET`, cookies for CSRF.
 - **2026-12-26 — `RateLimitCoordinator` has no alarm or timer, and saves its counts after about 1 s and whenever the grants reach 10% of the smallest bucket (owner approved)** — an idle object is evicted and stops costing, and a cold start has at most that many unsaved grants to allow for — _rejected:_ an alarm each second, a checkpoint by time alone.
 - **2026-12-26 — Contract `1.1.0` settles the Phase 1B methods, and `reconcileLinks` lists the links that ended (`endedLinkIds`)** — an opt-out happens on Gaming's side, and Core must tell it from a link that a restore lost before it deletes a link and its cards; the field is optional, so `1.0.0` callers ignore it — _rejected:_ a new error code on `updateLinkPreferences`, which `1.0.0` callers cannot read.
+- **2026-12-26 — `gaming-ingest` takes its work from `account_sync`, and a queue message is only a hint** — a lost, repeated or late message then does no harm, frozen modes can drop messages, and no message needs a PUUID — _rejected:_ messages that carry the work, which a freeze or a dead letter queue would lose.
 
 ## Open questions
 

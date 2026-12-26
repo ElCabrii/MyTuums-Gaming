@@ -1,0 +1,34 @@
+{
+  "name": "@mytuums-gaming/gaming-ingest",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./messages": {
+      "types": "./src/messages.ts",
+      "default": "./src/messages.ts"
+    }
+  },
+  "scripts": {
+    "build": "wrangler deploy --dry-run --outdir .wrangler/dist",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tests/tsconfig.json",
+    "test:unit": "vitest run --exclude \"**/*.int.test.ts\"",
+    "test:integration": "vitest run .int.test.ts"
+  },
+  "dependencies": {
+    "@mytuums-gaming/db": "workspace:*",
+    "@mytuums-gaming/observability": "workspace:*",
+    "@mytuums-gaming/providers": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@mytuums-gaming/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  }
+}

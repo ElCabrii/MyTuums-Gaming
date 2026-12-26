@@ -1,0 +1,47 @@
+import { fileURLToPath } from "node:url";
+import { expect, test } from "vitest";
+import { unstable_readConfig } from "wrangler";
+
+const read = (file: string) =>
+  unstable_readConfig({ config: fileURLToPath(new URL(`../${file}`, import.meta.url).href) });
+
+test.each([
+  ["wrangler.jsonc", "mytuums-gaming-build", "development"],
+  ["wrangler.preview.jsonc", "mytuums-gaming-preview", "preview"],
+  ["wrangler.production.jsonc", "mytuums-gaming-production", "production"],
+])("%s stays private, with two secrets and its own queues", (file, name, environment) => {
+  const config = read(file);
+  expect(config).toMatchObject({
+    name: `${name}-ingest`,
+    workers_dev: false,
+    preview_urls: false,
+    minify: true,
+    upload_source_maps: true,
+    triggers: { crons: ["* * * * *"] },
+    durable_objects: { bindings: [{ name: "RATE_LIMITS", class_name: "RateLimitCoordinator" }] },
+    exports: { RateLimitCoordinator: { type: "durable-object", storage: "sqlite" } },
+    workflows: [{ binding: "RIOT_BACKFILL", name: `${name}-riot-backfill`, jurisdiction: "eu" }],
+    // The code reads the priority from the end of a queue's name.
+    queues: {
+      producers: [
+        { binding: "INTERACTIVE_QUEUE", queue: `${name}-interactive` },
+        { binding: "BACKGROUND_QUEUE", queue: `${name}-background` },
+      ],
+      consumers: [
+        { queue: `${name}-interactive`, dead_letter_queue: `${name}-interactive-dlq` },
+        { queue: `${name}-background`, dead_letter_queue: `${name}-background-dlq` },
+      ],
+    },
+    vars: { ENVIRONMENT: environment, MAINTENANCE_MODE: "off", INGEST_MODE: "on" },
+    observability: {
+      redact_query_string: true,
+      logs: { head_sampling_rate: 1, invocation_logs: false },
+      traces: { enabled: false },
+    },
+  });
+  // No Steam key, no Riot sign-in key, no opt-out key and no bucket.
+  expect(config.secrets).toEqual({ required: ["DATABASE_URL", "RIOT_API_KEY"] });
+  expect(config.r2_buckets).toEqual([]);
+  expect(config.routes ?? []).toEqual([]);
+  if (environment !== "development") expect(Object.keys(config.vars)).toHaveLength(3);
+});

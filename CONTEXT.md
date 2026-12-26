@@ -6,20 +6,20 @@ PlanetScale Postgres. The design and its reasons are in [TRD.md](TRD.md), and ho
 work together is in [docs/architecture.md](docs/architecture.md). Read the context of the
 workspace you change: it has the invariants.
 
-| Workspace                                                               | Package                         | Owns                                                                    |
-| ----------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------- |
-| `apps/gaming-api` ([context](apps/gaming-api/CONTEXT.md))               | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, proof verification       |
-| `apps/stats-web` ([context](apps/stats-web/CONTEXT.md))                 | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                             |
-| `packages/db` ([context](packages/db/CONTEXT.md))                       | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI |
-| `packages/providers` ([context](packages/providers/CONTEXT.md))         | `@mytuums-gaming/providers`     | Steam, Riot and IGDB clients, the loopback mock                         |
-| `packages/contract` ([context](packages/contract/CONTEXT.md))           | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec     |
-| `packages/observability` ([context](packages/observability/CONTEXT.md)) | `@mytuums-gaming/observability` | what may be logged                                                      |
-| `packages/tsconfig`                                                     | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                          |
-| `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of both built Workers together                                 |
+| Workspace                                                               | Package                         | Owns                                                                       |
+| ----------------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------- |
+| `apps/gaming-api` ([context](apps/gaming-api/CONTEXT.md))               | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, Steam Cron, proof verification          |
+| `apps/gaming-ingest` ([context](apps/gaming-ingest/CONTEXT.md))         | `@mytuums-gaming/gaming-ingest` | private Worker: Riot syncs, their queues, Cron and backfill, Riot's limits |
+| `apps/stats-web` ([context](apps/stats-web/CONTEXT.md))                 | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                                |
+| `packages/db` ([context](packages/db/CONTEXT.md))                       | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI    |
+| `packages/providers` ([context](packages/providers/CONTEXT.md))         | `@mytuums-gaming/providers`     | Steam, Riot and IGDB clients, the loopback mock                            |
+| `packages/contract` ([context](packages/contract/CONTEXT.md))           | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec        |
+| `packages/observability` ([context](packages/observability/CONTEXT.md)) | `@mytuums-gaming/observability` | what may be logged                                                         |
+| `packages/tsconfig`                                                     | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                             |
+| `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of both built Workers together                                    |
 
-Phase 1A is implemented and not deployed. Phase 1B adds `apps/gaming-ingest`; its
-Riot clients exist and nothing calls them yet
-([what it needs first](docs/phase-1b.md)). Only the owner deploys
+Phase 1A is implemented and not deployed. Of Phase 1B, `apps/gaming-ingest` reads Riot, and
+nobody can link a Riot account yet ([what it still needs](docs/phase-1b.md)). Only the owner deploys
 ([how](docs/operations.md#deploy)). CI runs the same checks as `pnpm verify` and deploys
 nothing ([context](.github/CONTEXT.md)).
 
@@ -35,6 +35,8 @@ nothing ([context](.github/CONTEXT.md)).
 | Who may call, and what each call logs     | `apps/gaming-api/src/rpc.ts`                                                                                                                  |
 | How a library is sorted                   | `librarySorts` in `apps/gaming-api/src/internal-service.ts`, with an index for it                                                             |
 | Steam sync, IGDB matching, cleanup        | `apps/gaming-api/src/cron.ts`                                                                                                                 |
+| Riot syncs, their queues and the backfill | `apps/gaming-ingest/src`, by [its context](apps/gaming-ingest/CONTEXT.md)                                                                     |
+| A message that asks for a Riot sync       | `apps/gaming-ingest/src/messages.ts`                                                                                                          |
 | A table, an index or a constraint         | `packages/db/src/schema/gaming.ts`, then `pnpm db:generate`                                                                                   |
 | A provider call or its parsing            | `packages/providers/src`, and the same answer in `mock-server.ts`                                                                             |
 | A public page                             | `apps/stats-web/src/pages`, its path in `apps/stats-web/src/site.ts` (`INDEXED_PATHS` too, if search engines may list it), then `check:pages` |
@@ -64,11 +66,11 @@ nothing ([context](.github/CONTEXT.md)).
   import of `db`, `providers` or `gaming-api`.
 - **Import Zod as `import * as z from "zod"`.** `import { z }` puts all of Zod in the Worker.
   ESLint refuses it, and it refuses test helpers in a Worker's source.
-- **The two Workers must name each other exactly.** `stats-web` binds
+- **`gaming-api` and `stats-web` must name each other exactly.** `stats-web` binds
   `mytuums-gaming-<environment>-api`, entrypoint `StatsPublicService`, with props
   `{ caller: "stats-web", environment }`; `gaming-api` refuses any other caller or
   environment. Tests in both apps pin these names.
-- **Never run a raw `wrangler deploy` of `gaming-api`.** It writes the configured
+- **Never run a raw `wrangler deploy` of `gaming-api` or `gaming-ingest`.** It writes the configured
   `MAINTENANCE_MODE=off` and `INGEST_MODE=on` over the live values, which ends a freeze.
   The deploy CLI keeps the live ones and stops while writes are frozen. `wrangler rollback`
   brings back those of the older version ([how to roll back](docs/operations.md#roll-back)).

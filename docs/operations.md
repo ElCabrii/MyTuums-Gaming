@@ -23,22 +23,23 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 
 <!-- docs:check=worker-variables -->
 
-| Name                   | Worker       | What it does                                                                |
-| ---------------------- | ------------ | --------------------------------------------------------------------------- |
-| `ENVIRONMENT`          | both         | `development`, `test`, `preview` or `production`                            |
-| `MAINTENANCE_MODE`     | `gaming-api` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers)) |
-| `INGEST_MODE`          | `gaming-api` | `on` or `paused`                                                            |
-| `DATABASE_URL`         | `gaming-api` | secret: the app login on the pooled port `6432`, with `sslmode=require`     |
-| `STEAM_WEB_API_KEY`    | `gaming-api` | secret                                                                      |
-| `IGDB_CLIENT_ID`       | `gaming-api` | secret, from a Twitch application of its own, not the one MyTuums uses      |
-| `IGDB_CLIENT_SECRET`   | `gaming-api` | secret, from the same application                                           |
-| `STATS_ORIGIN`         | `stats-web`  | the only address the site answers on                                        |
-| `ACCESS_MODE`          | `stats-web`  | `access` in preview, `public` in production                                 |
-| `ACCESS_TEAM_DOMAIN`   | `stats-web`  | preview only: the Access team                                               |
-| `ACCESS_AUDIENCE`      | `stats-web`  | preview only: the audience tag of the Access application                    |
-| `PUBLIC_PROFILE_SCOPE` | `stats-web`  | which profiles can be public at most: `sample` or `opted-in`                |
-| `STEAM_LINKING_STATUS` | `stats-web`  | `coming-soon` or `live` ([when to change it](#open-steam-linking))          |
-| `RIOT_VERIFY_TOKEN`    | `stats-web`  | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))       |
+| Name                   | Worker                        | What it does                                                                |
+| ---------------------- | ----------------------------- | --------------------------------------------------------------------------- |
+| `ENVIRONMENT`          | all                           | `development`, `test`, `preview` or `production`                            |
+| `MAINTENANCE_MODE`     | `gaming-api`, `gaming-ingest` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers)) |
+| `INGEST_MODE`          | `gaming-api`, `gaming-ingest` | `on` or `paused`                                                            |
+| `DATABASE_URL`         | `gaming-api`, `gaming-ingest` | secret: the app login on the pooled port `6432`, with `sslmode=require`     |
+| `STEAM_WEB_API_KEY`    | `gaming-api`                  | secret                                                                      |
+| `IGDB_CLIENT_ID`       | `gaming-api`                  | secret, from a Twitch application of its own, not the one MyTuums uses      |
+| `IGDB_CLIENT_SECRET`   | `gaming-api`                  | secret, from the same application                                           |
+| `RIOT_API_KEY`         | `gaming-ingest`               | secret: Riot's Personal key in preview, the Production key in production    |
+| `STATS_ORIGIN`         | `stats-web`                   | the only address the site answers on                                        |
+| `ACCESS_MODE`          | `stats-web`                   | `access` in preview, `public` in production                                 |
+| `ACCESS_TEAM_DOMAIN`   | `stats-web`                   | preview only: the Access team                                               |
+| `ACCESS_AUDIENCE`      | `stats-web`                   | preview only: the audience tag of the Access application                    |
+| `PUBLIC_PROFILE_SCOPE` | `stats-web`                   | which profiles can be public at most: `sample` or `opted-in`                |
+| `STEAM_LINKING_STATUS` | `stats-web`                   | `coming-soon` or `live` ([when to change it](#open-steam-linking))          |
+| `RIOT_VERIFY_TOKEN`    | `stats-web`                   | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))       |
 
 `stats-web` takes no secret. A value typed in the Cloudflare dashboard is lost at the next
 deploy, except for a secret.
@@ -179,7 +180,7 @@ table waits behind it. The deploy then stops with `lock timeout`, and the databa
 A deploy that stops halfway can be run again. When the new version still does not answer after
 two minutes, it fails, and the old one may need to [come back](#roll-back).
 
-**Never run a raw `wrangler deploy` of `gaming-api`.** It writes the `off` and `on` of the
+**Never run a raw `wrangler deploy` of `gaming-api` or `gaming-ingest`.** It writes the `off` and `on` of the
 wrangler file over the live modes, which ends a freeze.
 
 ### Freeze writes or pause the providers
@@ -254,14 +255,17 @@ Once MyTuums lets people link Steam, set `STEAM_LINKING_STATUS` to `live` in
 
 ## Logs
 
-Both Workers write one line per request to Cloudflare Workers Logs. No line holds an ID, a
+Each Worker writes one line per request, message or run to Cloudflare Workers Logs. No line holds an ID, a
 name, an address with its query, SQL or a secret ([why](security.md#logs)).
 
-| Event                                       | What it tells                                                                              |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `steam_cron_completed`                      | the Cron is alive: one line a minute, with its failures. None while writes are frozen      |
-| `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which |
-| `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                             |
-| `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day |
-| `riot_ingest_failed`, `riot_rate_limited`   | Phase 1B, not written yet: Riot refused, was too slow, or its limit was reached            |
-| `db_query_failed`, `db_slow_query`          | a query that failed, or took half a second or more                                         |
+| Event                                       | What it tells                                                                                                                                     |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `steam_cron_completed`                      | the Cron is alive: one line a minute, with its failures. None while writes are frozen                                                             |
+| `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which                                                        |
+| `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                                                                                    |
+| `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day                                                        |
+| `riot_ingest_completed`                     | a sync ended, with how many matches it stored. With `operation` `schedule`, Riot's Cron is alive: one line a minute, with how many rows it queued |
+| `riot_ingest_failed`                        | Riot refused or was too slow, or something unexpected. The sync is tried again, later each time, up to a day                                      |
+| `riot_rate_limited`                         | Riot answered 429. `outcome` says whose limit it was. Often, it means that something else uses the key                                            |
+| `riot_backfill_step`                        | one step of a backfill: `ok`, `limited` or `stopped`                                                                                              |
+| `db_query_failed`, `db_slow_query`          | a query that failed, or took half a second or more                                                                                                |

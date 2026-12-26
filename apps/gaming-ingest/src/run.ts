@@ -1,0 +1,171 @@
+import { EnvironmentMismatchError, withGamingDb, type Database } from "@mytuums-gaming/db";
+import { emitStructuredEvent, reportBackendFailure } from "@mytuums-gaming/observability";
+import {
+  createRiotApiClient,
+  ProviderError,
+  type RiotAnswer,
+  type RiotApiClient,
+  type RiotPlatform,
+} from "@mytuums-gaming/providers";
+import type { IngestConfig } from "./config.js";
+import type { Lease, LeaseRequest, LimitReport, Priority } from "./limiter.js";
+import type { RiotBackfillParams, RiotSyncMessage } from "./messages.js";
+
+/** How long one run waits for Riot's limits before it goes back to its queue. */
+const PATIENCE_MS = 60_000;
+/** For the statements of one connection together. */
+const DATABASE_MS = 15_000;
+
+/** A queue holds a message back for a day at most. */
+const MAX_DELAY_SECONDS = 86_400;
+
+/** What this Worker is bound to, as far as it is used, so that a test can stand in for it. */
+export interface IngestBindings {
+  limiterOf(host: string): {
+    acquire(request: LeaseRequest): Promise<Lease> | Lease;
+    report(report: LimitReport): Promise<void> | void;
+  };
+  queues: Record<
+    Priority,
+    { sendBatch(messages: { body: RiotSyncMessage }[]): Promise<object | void> }
+  >;
+  backfills: {
+    createBatch(batch: {
+      instances: { id: string; params: RiotBackfillParams }[];
+    }): Promise<{ errors: { code: number }[] }>;
+  };
+}
+
+/** One message, one step of a backfill or one minute of the Cron. */
+export interface Run {
+  config: IngestConfig;
+  bindings: IngestBindings;
+  riot: RiotApiClient;
+  priority: Priority;
+  requestId: string;
+  patientUntil: number;
+}
+
+export function startRun(config: IngestConfig, bindings: IngestBindings, priority: Priority): Run {
+  return {
+    config,
+    bindings,
+    riot: createRiotApiClient({
+      apiKey: config.RIOT_API_KEY,
+      baseUrl: config.RIOT_API_BASE_URL,
+    }),
+    priority,
+    requestId: crypto.randomUUID(),
+    patientUntil: Date.now() + PATIENCE_MS,
+  };
+}
+
+/** Frozen writes and paused providers both stop everything here: each reading ends in a write. */
+export const isStopped = ({ MAINTENANCE_MODE, INGEST_MODE }: IngestConfig) =>
+  MAINTENANCE_MODE === "writes-blocked" || INGEST_MODE === "paused";
+
+/** One connection for one piece of work. Never ask Riot inside `work`. */
+export function inDb<T>(
+  { config }: Pick<Run, "config">,
+  work: (db: Database) => Promise<T>,
+): Promise<T> {
+  const deadline = new Date(Date.now() + DATABASE_MS).toISOString();
+  return withGamingDb({ config, call: { deadline }, service: "gaming-ingest" }, work);
+}
+
+/** Riot's limits leave no room for as long as this run may wait. Not a failure: try again later. */
+export class RiotLimited extends Error {
+  readonly retryAfterSeconds: number;
+
+  constructor(retryAfterMs: number) {
+    super("Riot's rate limits leave no room now.");
+    this.name = "RiotLimited";
+    this.retryAfterSeconds = Math.min(Math.ceil(retryAfterMs / 1000), MAX_DELAY_SECONDS);
+  }
+}
+
+/** The client's own names for its requests: what the limits are counted by, and what is logged. */
+export type RiotMethod =
+  "account" | "active_region" | `${"lol" | "tft"}_${"league" | "match_ids" | "match"}`;
+
+type RiotHost = RiotPlatform | Parameters<RiotApiClient["getLolMatch"]>[0];
+
+/**
+ * Asks Riot one thing once the limits of `host` allow it, and reports what the answer says of them.
+ * A 429 is tried again when it may be. Any other failure leaves as the client's `ProviderError`.
+ */
+export async function askRiot<T>(
+  run: Run,
+  host: RiotHost,
+  method: RiotMethod,
+  call: () => Promise<RiotAnswer<T>>,
+): Promise<T> {
+  const limiter = run.bindings.limiterOf(host);
+  while (true) {
+    const lease = await limiter.acquire({ method, priority: run.priority });
+    if (!lease.granted) {
+      const { retryAfterMs } = lease;
+      if (Date.now() + retryAfterMs > run.patientUntil) throw new RiotLimited(retryAfterMs);
+      await new Promise((resolve) => setTimeout(resolve, retryAfterMs));
+      continue;
+    }
+    let answer: RiotAnswer<T>;
+    try {
+      answer = await call();
+    } catch (error) {
+      if (!(error instanceof ProviderError)) throw error;
+      const { appRateLimit, appRateLimitCount, methodRateLimit, methodRateLimitCount } = error;
+      const { rateLimitType: type, retryAfterSeconds } = error;
+      await limiter.report({
+        method,
+        appRateLimit,
+        appRateLimitCount,
+        methodRateLimit,
+        methodRateLimitCount,
+        refused: type && { type, retryAfterSeconds },
+      });
+      if (type === undefined) throw error;
+      emitStructuredEvent({
+        event: "riot_rate_limited",
+        level: "warn",
+        service: "gaming-ingest",
+        provider: "riot",
+        operation: method,
+        outcome: type,
+        status: error.status,
+        requestId: run.requestId,
+      });
+      continue;
+    }
+    await limiter.report({ method, ...answer.rateLimits });
+    return answer.data;
+  }
+}
+
+/** Logs why something failed, without what it was about. */
+export function reportFailure(
+  cause: unknown,
+  {
+    requestId,
+    scope,
+    operation,
+  }: { requestId?: string; scope?: RiotSyncMessage["scope"]; operation: string },
+): void {
+  const event = { service: "gaming-ingest", requestId, scope } as const;
+  if (cause instanceof EnvironmentMismatchError) {
+    const { check } = cause;
+    emitStructuredEvent({ ...event, event: "environment_mismatch", level: "error", check });
+  } else if (cause instanceof ProviderError) {
+    emitStructuredEvent({
+      ...event,
+      event: "riot_ingest_failed",
+      level: "warn",
+      provider: "riot",
+      operation: cause.operation,
+      outcome: cause.code,
+      status: cause.status,
+    });
+  } else {
+    reportBackendFailure({ ...event, event: "riot_ingest_failed", operation }, cause);
+  }
+}

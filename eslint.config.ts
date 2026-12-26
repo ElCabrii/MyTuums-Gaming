@@ -76,7 +76,7 @@ export default tseslint.config(
   },
   // The block below refuses the same two to stats-web, with the packages they belong to.
   {
-    files: ["apps/gaming-api/src/**/*.ts"],
+    files: ["apps/{gaming-api,gaming-ingest}/src/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
       "@typescript-eslint/no-restricted-imports": [
@@ -101,7 +101,7 @@ export default tseslint.config(
         {
           patterns: [
             {
-              regex: "^@mytuums-gaming/(db|providers|gaming-api)(/|$)",
+              regex: "^@mytuums-gaming/(db|providers|gaming-api|gaming-ingest)(/|$)",
               message: "stats-web is public: it reaches data only through StatsPublicService.",
             },
           ],

@@ -1,9 +1,9 @@
 # Before Phase 1B
 
 What Riot accounts need first. It was found on 2026-12-24, by testing Phase 1A under load and
-comparing it with the design in [TRD.md](../TRD.md). Only the contract, the
-tables, the Riot clients with their mock and the pages of `stats-web` are built, and nothing
-calls the clients or serves the pages. Remove a point once it is done, and this
+comparing it with the design in [TRD.md](../TRD.md). The contract, the tables, the Riot clients
+with their mock, `apps/gaming-ingest` and the pages of `stats-web` are built. Nothing links a Riot
+account, asks for its sync or serves the pages. Remove a point once it is done, and this
 file with the last one.
 
 ## Settle first
@@ -22,10 +22,7 @@ file with the last one.
 ## Database
 
 - **A resume queues every sync row of the account**, because an empty `next_sync_at` means
-  "paused" and nothing else. The row of a game that the person never plays would be read too.
-  The wait is also Steam's day, whatever the provider.
-- **`search_key` needs one JavaScript function**, for writing it and for looking it up.
-  JavaScript and Postgres do not lower-case every letter alike, `İ` for one.
+  "paused" and nothing else. The wait is also Steam's day, whatever the provider.
 - **Two accounts can have the same `search_key`**, when a player takes a name that another has
   just given up. The lookup must choose.
 - **`unlinkAccount` does not call `detachMatches` yet.** Postgres refuses to delete a Riot account
@@ -38,9 +35,12 @@ file with the last one.
 
 - **The sync status and the refresh look at the `library` scope only.** A Riot link would say
   `never`, and its refresh would answer `NOT_FOUND`.
-- **The leases are in `apps/gaming-api/src`.** `apps/gaming-ingest` needs them too, so they move to
-  a package, as `withGamingDb` did. Give that one `service: "gaming-ingest"`, or its failed queries
-  are logged under `gaming-api`.
+- **A new Riot link needs one sync row**, `riot_account`, due now. After the commit, send it to the
+  interactive queue ([the message](../apps/gaming-ingest/src/messages.ts)). The rows of the games
+  come from that sync. A refresh makes the rows due in the same way, and then sends one message for
+  each.
+- **A row that waits in the background queue has a lease too**, `QUEUED_LEASE`. Show it as queued,
+  not as running, and let a refresh take it over.
 
 ## Contract
 
@@ -67,13 +67,16 @@ file with the last one.
 
 ## The third Worker
 
-- **Four files name the Workers, and need this one**: `packages/db/scripts/deploy.ts`,
-  `scripts/check-bundles.ts`, `scripts/check-docs.ts` and `eslint.config.ts`.
-- **It deploys before `gaming-api`** if that one binds its Durable Object: Cloudflare refuses a
-  binding to a Worker that does not exist yet.
+- **`packages/db/scripts/deploy.ts` does not deploy it yet.** It has two secrets of its own, and
+  needs both live modes, like `gaming-api`.
+- **Create its four queues before the first deploy**, each with `--jurisdiction eu`, which can never
+  be changed: `interactive`, `background` and the `-dlq` of each. A dead letter queue must be in the
+  same jurisdiction as its queue, and nobody reads it: it is there to be looked at for four days.
+- **It deploys before `gaming-api`**, which sends to its interactive queue.
 - **No rollback crosses a change of its Durable Object classes**, so
-  [the steps](operations.md#roll-back) need a line. A Worker declares those classes with
-  [`exports` or `migrations`, never both](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/).
+  [the steps](operations.md#roll-back) need a line. It declares the
+  class with [`exports`](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/),
+  and can never go back to `migrations`. `wrangler versions upload` refuses such a Worker.
 
 ## TFT's own data
 

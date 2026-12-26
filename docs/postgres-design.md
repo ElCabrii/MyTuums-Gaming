@@ -91,6 +91,8 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
   (`STEAM_SYNC_SCOPES`), and `riot_account`, `lol` or `tft` for Riot (`RIOT_SYNC_SCOPES`). Each
   list has its own index, and a claim names its list, even when it filters on the provider too.
   Without that, 20,000 due Riot rows are all read before the first one of Steam.
+- **A Riot row that waits in a queue has the lease `queued`**, for 15 minutes. The consumer that
+  takes it puts a lease of its own there.
 - **It is null while an account is paused or its sync is off**, which keeps the row out of the
   index and out of the queue.
 - **Resuming sets it to a day after the last success**, or to now if there was none. When the
@@ -105,7 +107,7 @@ Two writers that take the same rows in a different order can block each other fo
 there is one order:
 
 1. the lock of the `linkId` (`lockLink`), when linking or unlinking;
-2. `platform_account`, then its `account_sync` rows;
+2. `platform_account`, by ID when there are several, then its `account_sync` rows;
 3. `game_external_id` rows in the text order of their IDs, and `game_title` rows by IGDB ID.
 
 If Postgres still has to stop one of them, `withDb` runs the transaction again, up to three
@@ -154,7 +156,7 @@ either.
 
 ## Phase 1B: the tables of Riot
 
-The tables exist, and nothing writes them yet.
+`apps/gaming-ingest` writes the first four. Nothing writes the last two yet.
 
 - **`match` and `match_participant`** hold each match once, and one row per player.
   `platform_account_id` is null for a player who is not linked. No column can hold their PUUID or
