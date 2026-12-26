@@ -3,7 +3,7 @@ import type { Environment, Locale } from "@mytuums-gaming/contract";
 export const SITE_NAME = "MyTuums Gaming Stats";
 export const MYTUUMS_ORIGIN = "https://mytuums.com";
 export const CONTACT_EMAIL = "contact@mytuums.com";
-export const LEGAL_UPDATED = "2026-12-24T00:00:00.000Z";
+export const LEGAL_UPDATED = "2026-12-26T00:00:00.000Z";
 
 /**
  * Riot's required notice, word for word from developer.riotgames.com/policies/general

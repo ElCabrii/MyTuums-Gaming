@@ -19,7 +19,7 @@ describe.each([
     host: "stats.mytuums.com",
     access: "public",
     scope: "sample",
-    steam: "coming-soon",
+    steam: "live",
     // Files skip the Worker in Frankfurt and take their headers from public/_headers.
     isWorkerFirst: false,
   },
