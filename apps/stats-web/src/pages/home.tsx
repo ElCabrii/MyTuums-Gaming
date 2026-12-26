@@ -1,8 +1,9 @@
 import { localizePath } from "@mytuums-gaming/contract";
 import { Layout } from "../components/layout.js";
-import { Logo, LOGOS } from "../components/logo.js";
+import { SteamLogo } from "../components/logo.js";
 import { RankChart } from "../components/rank-chart.js";
 import { Badge, CARD, CONTAINER, Icon, InfoTooltip, PrimaryLink } from "../components/ui.js";
+import { GAME_NAMES } from "../format.js";
 import { m } from "../paraglide/messages.js";
 import { SAMPLES } from "../sample-data.js";
 import {
@@ -30,23 +31,30 @@ export function HomePage(context: PageContext) {
     }),
   };
   /** `reason` is why the account cannot be linked yet. */
-  const games = [
-    isSteamLive
-      ? { logo: "steam", href: MYTUUMS_SETTINGS, action: m.home_link_account(undefined, o) }
-      : {
-          logo: "steam",
-          badge: m.home_soon(undefined, o),
-          reason: m.home_steam_soon(undefined, o),
-        },
-    { logo: "lol", href: localizePath(PATHS.sampleLol, locale), ...riot },
-    { logo: "tft", href: localizePath(PATHS.sampleTft, locale), ...riot },
-  ] satisfies {
-    logo: keyof typeof LOGOS;
+  const games: {
+    id: string;
+    name: string;
     href?: string;
     action?: string;
     badge?: string;
     reason?: string;
-  }[];
+  }[] = [
+    isSteamLive
+      ? {
+          id: "steam",
+          name: "Steam",
+          href: MYTUUMS_SETTINGS,
+          action: m.home_link_account(undefined, o),
+        }
+      : {
+          id: "steam",
+          name: "Steam",
+          badge: m.home_soon(undefined, o),
+          reason: m.home_steam_soon(undefined, o),
+        },
+    { id: "lol", name: GAME_NAMES.lol, href: localizePath(PATHS.sampleLol, locale), ...riot },
+    { id: "tft", name: GAME_NAMES.tft, href: localizePath(PATHS.sampleTft, locale), ...riot },
+  ];
 
   return (
     <Layout
@@ -97,14 +105,20 @@ export function HomePage(context: PageContext) {
         </section>
 
         <ul class="grid gap-3 lg:grid-cols-3">
-          {games.map(({ logo, href, action, badge, reason }) => (
+          {games.map(({ id, name, href, action, badge, reason }) => (
             <li class={`${CARD} relative flex min-h-24 flex-col justify-between gap-3 p-4`}>
               <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                <Logo of={logo} class="h-8" />
-                {!href && <span class="sr-only">{LOGOS[logo].name}</span>}
+                {id === "steam" ? (
+                  <>
+                    <SteamLogo class="h-8" />
+                    {!href && <span class="sr-only">{name}</span>}
+                  </>
+                ) : (
+                  <span class="text-lg/8 font-semibold tracking-tight">{name}</span>
+                )}
                 {reason && (
                   <span class="relative z-10">
-                    <Badge id={`tip-${logo}`} tooltip={reason}>
+                    <Badge id={`tip-${id}`} tooltip={reason}>
                       {badge}
                     </Badge>
                   </span>
@@ -115,7 +129,7 @@ export function HomePage(context: PageContext) {
                 <a
                   href={href}
                   // The action of Steam already names it.
-                  aria-label={logo === "steam" ? undefined : `${LOGOS[logo].name}, ${action}`}
+                  aria-label={id === "steam" ? undefined : `${name}, ${action}`}
                   class="text-muted-foreground hover:text-foreground focus-visible:after:ring-ring flex min-h-6 items-center justify-between text-sm outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-[3px]"
                 >
                   {action}

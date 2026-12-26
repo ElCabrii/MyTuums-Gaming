@@ -5,7 +5,6 @@ import {
 } from "@mytuums-gaming/contract";
 import type { Child } from "hono/jsx";
 import { Layout } from "../components/layout.js";
-import { Logo, LOGOS } from "../components/logo.js";
 import { matchResult } from "../components/match-row.js";
 import { RiotIdText } from "../components/riot-id.js";
 import { Badge, CARD, CONTAINER, Icon } from "../components/ui.js";
@@ -16,6 +15,7 @@ import {
   formatName,
   formatQueue,
   formatTime,
+  GAME_NAMES,
 } from "../format.js";
 import { m } from "../paraglide/messages.js";
 import type { PageContext } from "../site.js";
@@ -44,7 +44,7 @@ export function MatchPage({ page, ...context }: PageContext & { page: MatchPageD
   const o = { locale };
   const { game, gameName, tagLine, match } = page;
   const { unit, stats } = match;
-  const { name: gameTitle } = LOGOS[game];
+  const gameTitle = GAME_NAMES[game];
   const mode = formatQueue(match.queue, locale);
   const date = formatDate(match.startedAt, locale);
   const player = { name: gameName, tag: tagLine };
@@ -79,8 +79,7 @@ export function MatchPage({ page, ...context }: PageContext & { page: MatchPageD
             )}
           </div>
           <div class="text-muted-foreground flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
-            <Logo of={game} class="text-foreground h-6" />
-            <span class="sr-only">{gameTitle}</span>
+            <span class="text-foreground font-medium">{gameTitle}</span>
             <time dateTime={match.startedAt}>{formatTime(match.startedAt, locale)}</time>
             <span>{formatMinutes(match.durationSeconds, locale)}</span>
             {match.patch && <span>{m.match_patch({ patch: match.patch }, o)}</span>}

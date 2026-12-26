@@ -337,6 +337,14 @@ it("caches hashed assets for good and serves the social image", async () => {
   expect((await get("/manifest.json")).status).toBe(404);
 });
 
+it("names Riot's games in text, because Riot does not allow its logos", async () => {
+  for (const path of [PATHS.home, ...SAMPLE_PATHS]) {
+    const page = await (await get(path)).text();
+    for (const name of ["League of Legends", "Teamfight Tactics"])
+      expect(page, path).toMatch(new RegExp(`<(span|a)[^>]*>${name}</`));
+  }
+});
+
 it("hosts the logo for Riot's sign-in as a PNG of 60 by 60", async () => {
   // Cloudflare's asset binding names the type of a file; the one in support.ts does not.
   const ASSETS: typeof PRODUCTION.ASSETS = {

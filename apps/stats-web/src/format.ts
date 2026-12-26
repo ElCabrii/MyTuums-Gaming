@@ -19,6 +19,12 @@ const MINUTES = perLocale(
   (language) => new Intl.NumberFormat(language, { style: "unit", unit: "minute" }),
 );
 
+/** Plain text, because Riot does not allow its logos. */
+export const GAME_NAMES = {
+  lol: "League of Legends",
+  tft: "Teamfight Tactics",
+} satisfies Record<RiotGame, string>;
+
 export const formatDate = (iso: string, locale: Locale, style: keyof typeof DATES = "medium") =>
   DATES[style][locale].format(new Date(iso));
 /** Without the year, for a list of recent days. */

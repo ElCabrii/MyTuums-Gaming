@@ -1,10 +1,9 @@
 import { localizePath, type RiotGame } from "@mytuums-gaming/contract";
 import { Layout } from "../components/layout.js";
-import { Logo, LOGOS } from "../components/logo.js";
 import { MatchRow } from "../components/match-row.js";
 import { RankChart } from "../components/rank-chart.js";
 import { Badge, BUTTON, CARD, CONTAINER, GHOST, PrimaryLink } from "../components/ui.js";
-import { formatRecord, formatTier } from "../format.js";
+import { formatRecord, formatTier, GAME_NAMES } from "../format.js";
 import { m } from "../paraglide/messages.js";
 import { SAMPLES } from "../sample-data.js";
 import { MYTUUMS_REGISTER, PATHS, type PageContext } from "../site.js";
@@ -23,7 +22,7 @@ export function SamplePage({
   const { locale, isRiotLive } = context;
   const o = { locale };
   const { gameName, tagLine, rank, history, matches } = SAMPLES[game];
-  const { name } = LOGOS[game];
+  const name = GAME_NAMES[game];
 
   return (
     <Layout
@@ -60,11 +59,10 @@ export function SamplePage({
           {(["lol", "tft"] as const).map((item) => (
             <a
               href={localizePath(PATH_OF[item], locale)}
-              aria-label={LOGOS[item].name}
               aria-current={item === game ? "page" : undefined}
-              class="text-muted-foreground hover:text-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-[current=page]:bg-background aria-[current=page]:text-foreground dark:aria-[current=page]:border-input dark:aria-[current=page]:bg-input/30 inline-flex h-10 items-center rounded-4xl border border-transparent px-4 transition-all outline-none focus-visible:ring-[3px]"
+              class="text-muted-foreground hover:text-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-[current=page]:bg-background aria-[current=page]:text-foreground dark:aria-[current=page]:border-input dark:aria-[current=page]:bg-input/30 inline-flex h-10 items-center rounded-4xl border border-transparent px-2.5 text-sm font-medium transition-all outline-none focus-visible:ring-[3px] max-[22rem]:text-xs sm:px-4"
             >
-              <Logo of={item} class="h-6" />
+              {GAME_NAMES[item]}
             </a>
           ))}
         </nav>

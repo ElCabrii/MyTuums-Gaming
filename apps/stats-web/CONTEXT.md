@@ -74,12 +74,10 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
   It has twelve weeks at most, which is what a phone can hold. From Master up, its lines are points,
   100 apart, because Riot has no divisions there.
   Its tooltips open above the plot: over it, they would cover the weeks beside them.
-- **The logos of Riot Games are in one file**, `src/components/logo.tsx`. Its
-  [developer policy](https://developer.riotgames.com/policies/general) allows them only where
-  their use is "inevitable to serve the core value of the product". The owner knows this and
-  decided on 2026-12-26 to keep them. If Riot objects, show the `name` of each instead. They
-  come from Wikimedia Commons (`League of Legends 2019 vector.svg`,
-  `Teamfight Tactics logo.svg`), and so does Steam's (`Steam logo.svg`).
+- **No logo of Riot Games, League of Legends or Teamfight Tactics is ever shown**, only their names
+  in plain text. The agreement of Riot's developer portal lists "Use any of our official logos"
+  under "Please Don't", so the owner had them removed on 2026-12-26. Steam's logo stays, in
+  `src/components/logo.tsx`. It comes from Wikimedia Commons (`Steam logo.svg`).
 - **`public/og.png` is `public/og.svg`** drawn by a browser with the site's own font.
 - **`public/mytuums-60.png` is `public/icon.svg`** at 60 by 60, the logo that Riot shows on its sign-in.
 - **`/live` names the version that answers**, by its tag or else its ID, so that a deploy

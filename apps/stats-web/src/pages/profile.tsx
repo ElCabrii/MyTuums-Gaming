@@ -4,7 +4,6 @@ import {
   type ProfilePageDto,
 } from "@mytuums-gaming/contract";
 import { Layout } from "../components/layout.js";
-import { Logo, LOGOS } from "../components/logo.js";
 import { MatchRow } from "../components/match-row.js";
 import { RankChart, weeklyHistory } from "../components/rank-chart.js";
 import { RiotIdText } from "../components/riot-id.js";
@@ -18,7 +17,14 @@ import {
   SECONDARY,
   TooltipBox,
 } from "../components/ui.js";
-import { formatQueue, formatRecord, formatTier, formatTime, MAIN_QUEUE } from "../format.js";
+import {
+  formatQueue,
+  formatRecord,
+  formatTier,
+  formatTime,
+  GAME_NAMES,
+  MAIN_QUEUE,
+} from "../format.js";
 import { m } from "../paraglide/messages.js";
 import { MYTUUMS_REGISTER, type PageContext } from "../site.js";
 
@@ -113,7 +119,7 @@ export function ProfilePage({ profile, cursor, now, ...context }: ProfileProps) 
   const { locale } = context;
   const o = { locale };
   const { game, region, gameName, tagLine, recentMatches, nextCursor, sync } = profile;
-  const { name: gameTitle } = LOGOS[game];
+  const gameTitle = GAME_NAMES[game];
   const player = { name: gameName, tag: tagLine, game: gameTitle };
   const path = canonicalStatsPath(profile);
 
@@ -134,9 +140,8 @@ export function ProfilePage({ profile, cursor, now, ...context }: ProfileProps) 
               <RiotIdText {...{ gameName, tagLine }} />
             </h1>
             <p class="flex items-center gap-x-3 font-medium">
-              <Logo of={game} class="h-6" />
-              <span class="sr-only">{gameTitle}</span>
-              {region.toUpperCase()}
+              {gameTitle}
+              <span class="text-muted-foreground">{region.toUpperCase()}</span>
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
