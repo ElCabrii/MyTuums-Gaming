@@ -4,9 +4,13 @@ import { m } from "../paraglide/messages.js";
 import type { RankPoint } from "../sample-data.js";
 
 /** The same for every player, so that nothing moves from one game to the other. */
-const HEIGHT = 216;
+const HEIGHT = 200;
 const MARK = 8;
-const TIP_WIDTH = 152;
+const TIP_WIDTH = 232;
+const TIP_HEIGHT = 28;
+const TIP_GAP = 4;
+/** How far the first tooltip reaches over the names of the divisions, which are 88 px wide. */
+const TIP_LEFT = 64;
 
 /** Divisions counted from the lowest tier shown: where a point sits, never a score we display. */
 const rungOf = (point: RankPoint) =>
@@ -23,7 +27,10 @@ export function RankChart({
 }: {
   history: RankPoint[];
   locale: Locale;
-  /** One image with one label. Without it, each week opens a tooltip and takes the focus. */
+  /**
+   * One image with one label. Without it, each week takes the focus and opens a tooltip above
+   * the chart, which needs 32 px there.
+   */
   isImage?: boolean;
 }) {
   const o = { locale };
@@ -110,8 +117,11 @@ export function RankChart({
           {!isImage && (
             <g class="tips">
               {points.map(({ x, y, date, rank }) => {
-                // As wide as a week, so that two of them touch and never overlap.
+                // A column as wide as a week, so that two of them touch and never overlap.
                 const left = Math.max(0, x - step / 2);
+                const column = { x: `${left}%`, width: `${Math.min(100, x + step / 2) - left}%` };
+                // Along the chart from 0 to 1: the tooltip slides with it, and never leaves it.
+                const along = (x - 3) / 94;
                 return (
                   <g
                     class="tip group outline-none"
@@ -119,12 +129,14 @@ export function RankChart({
                     role="img"
                     aria-label={m.chart_point({ date, rank }, o)}
                   >
+                    <rect {...column} height={HEIGHT} class="fill-transparent" />
+                    {/* While it is open, the column goes on up to the top of the tooltip, so
+                        that the pointer never falls beside it on the way. */}
                     <rect
-                      x={`${left}%`}
-                      y={y - 12}
-                      width={`${Math.min(100, x + step / 2) - left}%`}
-                      height="24"
-                      class="fill-transparent"
+                      {...column}
+                      y={-TIP_GAP - TIP_HEIGHT}
+                      height={TIP_GAP + TIP_HEIGHT}
+                      class="tip-content fill-transparent"
                     />
                     <svg x={`${x}%`} y={y} class="overflow-visible">
                       <rect
@@ -135,20 +147,35 @@ export function RankChart({
                         class="group-focus-visible:stroke-ring pointer-events-none fill-none"
                         stroke-width="2"
                       />
-                      {/* Shifted along the chart, so that it never leaves it. */}
+                      <line
+                        y1={-MARK / 2}
+                        y2={-y - TIP_GAP}
+                        class="tip-content stroke-muted-foreground pointer-events-none"
+                      />
+                    </svg>
+                    {/* Above the plot, so that it covers no week. */}
+                    <svg x={`${along * 100}%`} class="overflow-visible">
                       <g
                         class="tip-content"
-                        transform={`translate(${Math.round((-TIP_WIDTH * x) / 100)} -56)`}
+                        transform={`translate(${Math.round(-TIP_LEFT - (TIP_WIDTH - TIP_LEFT) * along)} ${-TIP_GAP - TIP_HEIGHT})`}
                       >
-                        <rect width={TIP_WIDTH} height="44" rx="16" class="fill-foreground" />
-                        <g class="fill-background text-xs" text-anchor="middle">
-                          <text x={TIP_WIDTH / 2} y="18">
-                            {date}
-                          </text>
-                          <text x={TIP_WIDTH / 2} y="34" class="font-medium">
+                        <rect
+                          width={TIP_WIDTH}
+                          height={TIP_HEIGHT}
+                          rx={TIP_HEIGHT / 2}
+                          class="fill-foreground"
+                        />
+                        <text
+                          x={TIP_WIDTH / 2}
+                          y="18"
+                          class="fill-background text-xs tabular-nums"
+                          text-anchor="middle"
+                        >
+                          {date}
+                          <tspan dx="8" class="font-medium">
                             {rank}
-                          </text>
-                        </g>
+                          </tspan>
+                        </text>
                       </g>
                     </svg>
                   </g>

@@ -47,6 +47,7 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 - **Every footer says that we are not affiliated with Riot Games or Valve**, before Riot's own
   notice, which stays word for word.
 - **A rank chart has straight lines and square marks**, and a single week shows as one mark.
+  Its tooltips open above the plot: over it, they would cover the weeks beside them.
 - **The logos of Riot Games are in one file**, `src/components/logo.tsx`. Its
   [developer policy](https://developer.riotgames.com/policies/general) allows them only where
   their use is "inevitable to serve the core value of the product". The owner knows this and
@@ -71,7 +72,7 @@ writes, so build first.
 `check:pages` needs `agent-browser`. Run it after a visual change. In both languages, both
 themes and seven widths, it looks for sideways scrolling, text wider than its box, a word
 cut in two, a header on two rows, a box with a border inside another, a tooltip that stays
-closed or leaves the page, targets under 24 px, console errors, failed or foreign requests,
+closed, leaves the page or covers a week of a chart, targets under 24 px, console errors, failed or foreign requests,
 cookies and axe violations.
 
 The steps for Riot's domain check, `RIOT_VERIFY_TOKEN`, are in

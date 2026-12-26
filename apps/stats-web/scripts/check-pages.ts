@@ -112,21 +112,21 @@ async function inspect({ isLight, minTarget }: { isLight: boolean; minTarget: nu
   // On keyboard focus, each tooltip opens inside the window.
   for (const tip of document.querySelectorAll<HTMLElement>(".tip")) {
     const trigger = tip.matches("[tabindex]") ? tip : tip.querySelector("button");
-    const box = tip.querySelector(".tip-content");
-    if (!trigger?.checkVisibility() || !box) continue;
+    const boxes = [...tip.querySelectorAll(".tip-content")];
+    if (!trigger?.checkVisibility() || !boxes.length) continue;
     trigger.focus({ focusVisible: true });
-    await Promise.all(box.getAnimations().map(({ finished }) => finished));
-    const { left, right, top } = box.getBoundingClientRect();
-    if (getComputedStyle(box).visibility !== "visible")
+    await Promise.all(boxes.flatMap((box) => box.getAnimations()).map(({ finished }) => finished));
+    if (boxes.some((box) => getComputedStyle(box).visibility !== "visible"))
       problems.push(`the tooltip of ${name(trigger)} stays closed`);
-    if (left < 0 || right > innerWidth || top + scrollY < 0)
+    const rects = boxes.map((box) => box.getBoundingClientRect());
+    if (rects.some(({ left, right, top }) => left < 0 || right > innerWidth || top + scrollY < 0))
       problems.push(`the tooltip of ${name(trigger)} leaves the page`);
   }
 
   // The weeks of a chart are closer than 24 px on a phone, so they may touch but not overlap.
   const chart = document.querySelector(".tips")?.parentElement?.getBoundingClientRect();
-  const weeks = [...document.querySelectorAll(".tips > .tip > rect")].map((week) =>
-    week.getBoundingClientRect(),
+  const weeks = [...document.querySelectorAll(".tips > .tip > rect:not(.tip-content)")].map(
+    (week) => week.getBoundingClientRect(),
   );
   for (const [index, week] of weeks.entries()) {
     if (week.height < minTarget || week.width < 10)
@@ -135,6 +135,29 @@ async function inspect({ isLight, minTarget }: { isLight: boolean; minTarget: nu
       problems.push(`week ${index} leaves the chart`);
     if (week.right > (weeks[index + 1]?.left ?? Infinity) + 0.5)
       problems.push(`week ${index} of the chart overlaps the next`);
+  }
+  // An open tooltip covers no week, and nothing lies between it and its own week.
+  const tips = [...document.querySelectorAll<SVGElement>(".tips > .tip")];
+  for (const [index, tip] of tips.entries()) {
+    tip.focus({ focusVisible: true });
+    await Promise.all(tip.getAnimations({ subtree: true }).map(({ finished }) => finished));
+    tip.scrollIntoView({ block: "center", behavior: "instant" });
+    const isOver = (x: number, y: number, wanted: Element) =>
+      document.elementFromPoint(x, y)?.closest(".tip") === wanted;
+    for (const [other, target] of tips.entries()) {
+      const { left, right, top, bottom } = (
+        target.querySelector("rect") ?? target
+      ).getBoundingClientRect();
+      const x = (left + right) / 2;
+      for (const y of [top + 5, (top + bottom) / 2, bottom - 5])
+        if (!isOver(x, y, target))
+          problems.push(`the tooltip of week ${index} covers week ${other}`);
+      if (other !== index) continue;
+      for (const side of [left + 1, x, right - 1])
+        for (let y = top - 14; y < bottom; y += 2)
+          if (!isOver(side, y, tip))
+            problems.push(`the pointer loses the tooltip of week ${index} on its way up`);
+    }
   }
 
   for (const target of document.querySelectorAll<HTMLElement>("a, button, summary")) {

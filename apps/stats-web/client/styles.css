@@ -123,9 +123,9 @@
     visibility: visible;
     opacity: 1;
   }
-  /* A chart draws later weeks above an open tooltip: they let the pointer reach it. */
-  .tips:has(> .tip:hover) > .tip:not(:hover) > rect {
-    pointer-events: none;
+  /* The weeks of a chart open their tooltip in the same place: keyboard focus comes first. */
+  :root .tips:has(> .tip:focus-visible) > .tip:not(:focus-visible) .tip-content {
+    visibility: hidden;
   }
   .tip-anchored {
     position: absolute;

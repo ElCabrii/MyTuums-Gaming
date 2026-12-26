@@ -122,7 +122,7 @@ Same Cloudflare account (`734f3b84571b1967e6940140a0b7d75f`), zone `mytuums.com`
 - Bilingual `en` / `fr` via Paraglide.
 - Core summary RPC timeout 800 ms (degrades to `200 { status: "unavailable" }`), tabs 1,500 ms, `linkAccount` 12,000 ms (1 idempotent retry).
 - The caller's `deadline` bounds opening the connection and every database statement of a call. A call that is cut off answers `UNAVAILABLE`. A write verifies the deadline right before its `COMMIT`, so a commit that passes just in time can still land a moment after it.
-- Before compression, `gaming-api` is about 345 KiB and `stats-web` about 249 KiB. CI refuses more than 400 KiB and 300 KiB.
+- Before compression, `gaming-api` is about 345 KiB and `stats-web` about 251 KiB. CI refuses more than 400 KiB and 300 KiB.
 - IGDB is asked for 250 apps at a time, up to 500 a run, and the Twitch token is kept for each isolate.
 - Phase 1A Steam Cron caps at ≤ 40 accounts/min (≤ 57,600/day vs Steam's 100k/day limit).
 - Phase 1B `RateLimitCoordinator` SQLite DO counts in memory with ~1 s SQLite checkpoints, conservative cold-start gap recovery, 50-slot end-of-slot expiry, and 2 Queues (`interactive`, `background`).

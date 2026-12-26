@@ -68,7 +68,7 @@ export function SamplePage({
 
         <div class="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
           <section class={`${CARD} p-4 sm:p-5`}>
-            <div class="mb-5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <div class="mb-9 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <h2 class="flex flex-wrap items-baseline gap-x-3 text-3xl font-bold tracking-tight">
                 {formatTier(rank.tier, rank.division, locale)}
                 <span class="text-muted-foreground text-xl font-medium tracking-normal tabular-nums">

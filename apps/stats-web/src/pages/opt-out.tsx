@@ -11,7 +11,9 @@ export function OptOutPage(context: PageContext) {
     <Layout
       {...context}
       title={m.optout_page_title(undefined, o)}
-      description={m.optout_description(undefined, o)}
+      description={
+        isSteamLive ? m.optout_description(undefined, o) : m.optout_description_soon(undefined, o)
+      }
       path={PATHS.optOut}
     >
       <Document

@@ -97,22 +97,30 @@ describe.each([
         "Steam accounts cannot be linked yet",
         "nothing to unlink today",
         "No gaming account can be linked yet",
+        "None can be linked yet",
       ],
       fr: [
         "Les comptes Steam ne peuvent pas encore être liés",
         "rien à délier aujourd’hui",
         "Aucun compte de jeu ne peut encore",
+        "Aucun ne peut encore l’être",
       ],
     },
   },
   {
     status: "live",
     says: {
-      en: ["Show your Steam library", "choose Unlink", "Steam is the only source in use"],
+      en: [
+        "Show your Steam library",
+        "choose Unlink",
+        "Steam is the only source in use",
+        "Today that is Steam only",
+      ],
       fr: [
         "Afficher votre bibliothèque Steam",
         "choisissez Délier",
         "Steam est la seule source en service",
+        "il s’agit uniquement de Steam",
       ],
     },
   },
@@ -122,7 +130,7 @@ describe.each([
 
   it.each(["en", "fr"] as const)("the %s pages say so, and never the opposite", async (locale) => {
     const texts = await Promise.all(
-      [PATHS.home, PATHS.optOut, PATHS.privacy].map(async (path) =>
+      [PATHS.home, PATHS.optOut, PATHS.privacy, PATHS.terms].map(async (path) =>
         (await site(new Request(`${ORIGIN}${localizePath(path, locale)}`))).text(),
       ),
     );
@@ -134,6 +142,7 @@ describe.each([
     expect(texts.join().includes("/settings/account")).toBe(isLive);
     expect(/only source in use|seule source en service/.test(texts.join())).toBe(isLive);
     expect(/nothing to unlink today|rien à délier/.test(texts.join())).toBe(!isLive);
+    expect(/How to unlink|Comment délier/.test(texts.join())).toBe(isLive);
   });
 });
 
