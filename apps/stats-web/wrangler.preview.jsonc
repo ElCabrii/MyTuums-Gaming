@@ -30,6 +30,11 @@
       "props": { "caller": "stats-web", "environment": "preview" },
     },
   ],
+  // The public refresh, for each IP address and Cloudflare location. The ID is one of a kind in the
+  // account: two Workers with the same one would share their counts.
+  "ratelimits": [
+    { "name": "REFRESH_LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+  ],
   "vars": {
     "ENVIRONMENT": "preview",
     "STATS_ORIGIN": "https://preview-stats.mytuums.com",
@@ -40,6 +45,8 @@
     "ACCESS_AUDIENCE": "69bbce8df4a146721ac9a7ddeb5b311d3063d375350554dc637b231aa613ad64",
     "PUBLIC_PROFILE_SCOPE": "opted-in",
     "STEAM_LINKING_STATUS": "live",
+    // Set it to "live" together with that of gaming-api, and move LEGAL_UPDATED in src/site.ts.
+    "RIOT_LINKING_STATUS": "coming-soon",
     "RIOT_VERIFY_TOKEN": "",
   },
   "observability": {

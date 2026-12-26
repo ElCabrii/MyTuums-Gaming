@@ -21,12 +21,13 @@ import {
 import { filledButtons, joinedWords, PRODUCTION } from "./support.js";
 
 const LOCALES = ["en", "fr"] as const;
-const context = (locale: Locale) =>
+const context = (locale: Locale, isRiotLive = true) =>
   ({
     locale,
     origin: PRODUCTION.STATS_ORIGIN,
     environment: "production",
     isSteamLive: true,
+    isRiotLive,
   }) as const;
 const draw = async (page: Parameters<typeof html>[1]) =>
   (await html`${page}`).toString().replaceAll("&#39;", "'").replaceAll("&quot;", '"');
@@ -61,7 +62,7 @@ it.each(LOCALES)("keeps the rules of every page of the site, in %s", async (loca
     result("expired", locale),
     result("invalid", locale),
     result("unavailable", locale),
-    draw(OptOutPage({ ...context(locale), isRiotLive: true })),
+    draw(OptOutPage(context(locale))),
   ]);
   for (const page of pages) {
     expect(page).toContain(`<html lang="${locale}">`);
@@ -122,15 +123,13 @@ describe("a profile", () => {
     },
   );
 
-  it("walks through the older matches by address, and lets only the first page be indexed", async () => {
+  it("walks through the older matches by address", async () => {
     const first = await profile(lolProfile());
     expect(first).toContain('href="?cursor=b2xkZXI"');
     expect(first).not.toContain("Latest matches");
-    expect(first).toContain('content="index, follow"');
     const last = await profile(lolProfile({ nextCursor: null }), "fr", "b2xkZXI");
     expect(last).not.toContain("Parties plus anciennes");
     expect(last).toContain("Dernières parties");
-    expect(last).toContain('content="noindex, nofollow"');
     // The other language opens the same matches.
     expect(last).toContain(`href="/lol/euw/${SLUG}?cursor=b2xkZXI"`);
   });
@@ -209,10 +208,10 @@ describe("an opt-out", () => {
     ["en", "/opt-out/start", "Riot accounts cannot be linked yet"],
     ["fr", "/fr/opt-out/start", "Les comptes Riot ne peuvent pas encore"],
   ] as const)("offers Riot's sign-in in %s only once it works", async (locale, start, notYet) => {
-    const closed = await draw(OptOutPage(context(locale)));
+    const closed = await draw(OptOutPage(context(locale, false)));
     expect(closed).toContain(notYet);
     expect(closed).not.toContain(start);
-    const open = await draw(OptOutPage({ ...context(locale), isRiotLive: true }));
+    const open = await draw(OptOutPage(context(locale)));
     expect(open).not.toContain(notYet);
     // A link: the CSP stops a form that is redirected to Riot.
     expect(open).toContain(`<a href="${start}"`);

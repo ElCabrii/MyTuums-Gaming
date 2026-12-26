@@ -15,15 +15,19 @@ import {
 } from "../site.js";
 
 export function HomePage(context: PageContext) {
-  const { locale, origin, isSteamLive } = context;
+  const { locale, origin, isSteamLive, isRiotLive } = context;
   const o = { locale };
-  const description = isSteamLive
-    ? m.home_description(undefined, o)
-    : m.home_description_soon(undefined, o);
+  const description = isRiotLive
+    ? m.home_description_riot(undefined, o)
+    : isSteamLive
+      ? m.home_description(undefined, o)
+      : m.home_description_soon(undefined, o);
   const riot = {
     action: m.home_see_sample(undefined, o),
-    badge: m.home_awaiting(undefined, o),
-    reason: m.home_riot_soon(undefined, o),
+    ...(!isRiotLive && {
+      badge: m.home_awaiting(undefined, o),
+      reason: m.home_riot_soon(undefined, o),
+    }),
   };
   /** `reason` is why the account cannot be linked yet. */
   const games = [
@@ -72,7 +76,9 @@ export function HomePage(context: PageContext) {
             <p class="text-muted-foreground mt-4 text-lg text-pretty">
               {description}{" "}
               <InfoTooltip id="tip-linking" label={m.home_linking_label(undefined, o)}>
-                {m.home_linking_text(undefined, o)}
+                {isRiotLive
+                  ? m.home_linking_text_riot(undefined, o)
+                  : m.home_linking_text(undefined, o)}
               </InfoTooltip>
             </p>
             <p class="mt-6">

@@ -221,5 +221,11 @@
   "optout_invalid_title": "La connexion n’a pas abouti",
   "optout_unavailable_title": "La connexion Riot est indisponible",
   "optout_unavailable_text": "Vos données n’ont peut-être pas été retirées. Réessayez dans quelques minutes.",
-  "optout_retry": "Revenir en arrière et réessayer"
+  "optout_retry": "Revenir en arrière et réessayer",
+  "home_description_riot": "Liez Steam pour afficher votre bibliothèque et votre temps de jeu, et Riot Games pour afficher vos rangs et parties League of Legends et Teamfight Tactics.",
+  "home_linking_text_riot": "Vous vous connectez sur le site de Steam ou de Riot, donc MyTuums ne voit jamais votre mot de passe. Un compte que vous venez de lier n’est visible que par vous. Le délier supprime ses données.",
+  "privacy_today_riot_text": "Steam et Riot Games sont tous deux en service. Nous ne collectons des données auprès de l’un ou de l’autre qu’une fois que vous y avez lié votre compte. Les profils signalés comme exemples sur ce site sont inventés.",
+  "terms_service_riot_text": "MyTuums Gaming Stats présente les comptes de jeu que les joueurs lient sur MyTuums\u00a0: Steam, pour sa bibliothèque et son temps de jeu, et Riot Games, pour les rangs et parties League of Legends et Teamfight Tactics. Un profil League of Legends ou Teamfight Tactics n’est public ici que si son joueur l’a choisi.",
+  "unavailable_title": "Réessayez dans une minute",
+  "unavailable_text": "Nous ne pouvons pas ouvrir ou actualiser cette page pour le moment."
 }

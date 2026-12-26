@@ -8,7 +8,7 @@ import { LEGAL_UPDATED, MYTUUMS_ORIGIN, PATHS, type PageContext } from "../site.
 
 /** The Article 14 GDPR notice. Keep it in step with TRD.md: retention, sources, scope. */
 export function PrivacyPage(context: PageContext) {
-  const { locale, isSteamLive } = context;
+  const { locale, isSteamLive, isRiotLive } = context;
   const o = { locale };
   const title = m.privacy_title(undefined, o);
   return (
@@ -33,9 +33,11 @@ export function PrivacyPage(context: PageContext) {
       >
         <Section title={m.privacy_today_title(undefined, o)}>
           <p>
-            {isSteamLive
-              ? m.privacy_today_text(undefined, o)
-              : m.privacy_today_soon_text(undefined, o)}
+            {isRiotLive
+              ? m.privacy_today_riot_text(undefined, o)
+              : isSteamLive
+                ? m.privacy_today_text(undefined, o)
+                : m.privacy_today_soon_text(undefined, o)}
           </p>
         </Section>
 

@@ -19,8 +19,8 @@ workspace you change: it has the invariants.
 | `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of both built Workers together                                    |
 
 Phase 1A is implemented. Of Phase 1B, `apps/gaming-ingest` reads Riot and `apps/gaming-api` links,
-serves and opts out Riot accounts, but `RIOT_LINKING_STATUS` keeps both closed and `stats-web` does
-not show them yet ([what is left](docs/phase-1b.md)). Only the owner deploys
+serves and opts out Riot accounts, and `stats-web` shows them, but `RIOT_LINKING_STATUS` and
+`PUBLIC_PROFILE_SCOPE` keep that closed in production ([what is left](docs/phase-1b.md)). Only the owner deploys
 ([how](docs/operations.md#deploy)). CI runs the same checks as `pnpm verify` and deploys
 nothing ([context](.github/CONTEXT.md)).
 
@@ -45,6 +45,7 @@ nothing ([context](.github/CONTEXT.md)).
 | A public page                             | `apps/stats-web/src/pages`, its path in `apps/stats-web/src/site.ts` (`INDEXED_PATHS` too, if search engines may list it), then `check:pages` |
 | A public file, or a header of one         | `apps/stats-web/public`, its rule in `_headers` there, and its route in `apps/stats-web/src/app.tsx`                                          |
 | Text on a public page                     | `apps/stats-web/messages/en.json` and `fr.json`                                                                                               |
+| How a real player's page is found or kept | `apps/stats-web/src/profiles.tsx`                                                                                                             |
 | Host, Access check, security headers      | `apps/stats-web/src/handler.ts` and `access.ts`; the headers also in `apps/stats-web/public/_headers`                                         |
 | A Worker variable, binding or secret name | all three `wrangler*.jsonc` of that app, and the list in `docs/operations.md`                                                                 |
 | A new logged event or field               | `packages/observability/src/events.ts`; a new field needs its own check there                                                                 |
@@ -85,7 +86,8 @@ nothing ([context](.github/CONTEXT.md)).
 - **While the Cron runs, no private library outlives its eighth day.** Only a public reading or the
   deletion clears `private_since`; pausing, resuming or a failing Steam does not.
 - **`RIOT_LINKING_STATUS` of `gaming-api` opens Riot's sign-in**, for links and opt-outs. While it is
-  `coming-soon`, `beginLink` and `beginOptOut` answer `PROVIDER_DISABLED`.
+  `coming-soon`, `beginLink` and `beginOptOut` answer `PROVIDER_DISABLED`. The one of `stats-web` opens
+  the opt-out there and changes what the pages say. Change both together.
 - **`STEAM_LINKING_STATUS` tells the public what is true.** It stays `coming-soon` in
   production until MyTuums lets people link Steam.
 - **Placement belongs on `stats-web`.** Cloudflare ignores it on an RPC callee.

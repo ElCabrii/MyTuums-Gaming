@@ -6,7 +6,7 @@ import { m } from "../paraglide/messages.js";
 import { LEGAL_UPDATED, MYTUUMS_ORIGIN, PATHS, type PageContext } from "../site.js";
 
 export function TermsPage(context: PageContext) {
-  const { locale, isSteamLive } = context;
+  const { locale, isSteamLive, isRiotLive } = context;
   const o = { locale };
   const title = m.terms_title(undefined, o);
   return (
@@ -28,9 +28,11 @@ export function TermsPage(context: PageContext) {
       >
         <Section title={m.terms_service_title(undefined, o)}>
           <p>
-            {isSteamLive
-              ? m.terms_service_text(undefined, o)
-              : m.terms_service_soon_text(undefined, o)}
+            {isRiotLive
+              ? m.terms_service_riot_text(undefined, o)
+              : isSteamLive
+                ? m.terms_service_text(undefined, o)
+                : m.terms_service_soon_text(undefined, o)}
           </p>
           <p>{m.terms_service_basis(undefined, o)}</p>
         </Section>

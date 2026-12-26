@@ -21,6 +21,8 @@ export type PageContext = {
   environment: Environment;
   /** Whether MyTuums lets people link Steam yet. No page may claim it before. */
   isSteamLive: boolean;
+  /** The same for Riot's sign-in, for links and opt-outs. */
+  isRiotLive: boolean;
 };
 
 /** English paths; `localizePath` adds `/fr`. */

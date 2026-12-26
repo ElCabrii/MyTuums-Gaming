@@ -5,15 +5,9 @@ import { BUTTON, ContactLink, PrimaryLink, SECONDARY } from "../components/ui.js
 import { m } from "../paraglide/messages.js";
 import { MYTUUMS_SETTINGS, PATHS, type PageContext } from "../site.js";
 
-export function OptOutPage({
-  isRiotLive = false,
-  ...context
-}: PageContext & {
-  /** Whether Riot's sign-in works. Until then the page says that we hold nothing from Riot. */
-  isRiotLive?: boolean;
-}) {
+export function OptOutPage(context: PageContext) {
   const o = { locale: context.locale };
-  const { isSteamLive } = context;
+  const { isSteamLive, isRiotLive } = context;
   return (
     <Layout
       {...context}

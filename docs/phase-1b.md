@@ -2,9 +2,8 @@
 
 What Riot accounts need first. It was found on 2026-12-24, by testing Phase 1A under load and
 comparing it with the design in [TRD.md](../TRD.md). The contract, the tables, the Riot clients
-with their mock, `apps/gaming-ingest`, both services of `apps/gaming-api` and the pages of
-`stats-web` are built. The pages do not ask `gaming-api` yet, and no hosted environment lets anyone
-sign in at Riot. Remove a point once it is done, and this
+with their mock, `apps/gaming-ingest`, both services of `apps/gaming-api` and `stats-web` are built.
+No hosted environment lets anyone sign in at Riot yet. Remove a point once it is done, and this
 file with the last one.
 
 ## Settle first
@@ -43,22 +42,14 @@ file with the last one.
 
 ## stats-web
 
-- **Call `resolveProfile` before the cache, on every request.** Its `accountId`, `rev` and
-  `privacyEpoch` are the key of the page. A failed sync does not raise `rev`, so a page whose sync
-  is queued or running must expire within a minute or so.
-- **`gaming-api` does not know `PUBLIC_PROFILE_SCOPE`.** While it is `sample`, do not ask.
-- **The refresh button closes at `nextRefreshAt`**, by the `now` that the page was drawn with. A
-  cached profile must expire by then, or the button stays closed.
-- **The refresh posts to the address of the profile.** Answer with a redirect to the same address,
-  so that a reload does not send it again.
-- **The home, privacy and terms pages still say that Riot accounts cannot be linked.** Change them
-  together with `isRiotLive` of the opt-out page.
-- **An opt-out cannot start from a form.** The Worker answers `405` to a `POST`, and in Chrome
-  `form-action 'self'` also stops the redirect to Riot. Start from a link
-  to `/opt-out/start`.
-- **The page that confirms an opt-out has Riot's code in its address.** Give it
-  `referrer-policy: same-origin`. Under `no-referrer`, a browser sends `Origin: null` with the
-  form, which the check of the origin refuses.
+- **Should search engines list a public profile?** `publicationDecision()` of the contract says yes in
+  production, and `stats-web` says `noindex` everywhere, which is the safe side. Decide, then make
+  the two agree.
+- **Two variables open it**, `PUBLIC_PROFILE_SCOPE` and `RIOT_LINKING_STATUS`
+  ([when](operations.md#open-riot-linking)). Preview already has `opted-in`, so its profiles ask
+  `gaming-api`: deploy `gaming-api` first, as the deploy does.
+- **Check the cache on preview.** Cloudflare's documentation does not say whether the Cache API works
+  behind Access. Without it, a page is only slower. `cacheHit` of `public_profile_served` tells.
 
 ## The third Worker
 

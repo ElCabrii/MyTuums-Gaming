@@ -4,7 +4,9 @@ import type { StatsPublicService } from "@mytuums-gaming/contract";
 export interface StatsEnv {
   ASSETS: Pick<Fetcher, "fetch">;
   /** Absent only where the Worker runs alone, as in tests. */
-  GAMING_PUBLIC?: Pick<StatsPublicService, "health">;
+  GAMING_PUBLIC?: StatsPublicService;
+  /** Counts the public refreshes of each IP address. Without it, all of them are refused. */
+  REFRESH_LIMIT?: Pick<RateLimit, "limit">;
   ENVIRONMENT: string;
   STATS_ORIGIN: string;
   ACCESS_MODE: string;
@@ -13,6 +15,11 @@ export interface StatsEnv {
   PUBLIC_PROFILE_SCOPE: string;
   /** "coming-soon" until MyTuums lets people link Steam, then "live". Only the wording changes. */
   STEAM_LINKING_STATUS: string;
+  /**
+   * "coming-soon" until Riot approves its sign-in, then "live", like that of gaming-api. It opens the
+   * opt-out through Riot, and changes the wording.
+   */
+  RIOT_LINKING_STATUS: string;
   /** What /riot.txt answers, to prove to Riot who owns the domain. Empty means a 404. */
   RIOT_VERIFY_TOKEN?: string;
   /** Absent only in tests. */

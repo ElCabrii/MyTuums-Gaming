@@ -33,7 +33,7 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 | `IGDB_CLIENT_ID`       | `gaming-api`                  | secret, from a Twitch application of its own, not the one MyTuums uses                  |
 | `IGDB_CLIENT_SECRET`   | `gaming-api`                  | secret, from the same application                                                       |
 | `RIOT_API_KEY`         | `gaming-ingest`               | secret: Riot's Personal key in preview, the Production key in production                |
-| `RIOT_LINKING_STATUS`  | `gaming-api`                  | `coming-soon` or `live` ([when to change it](#open-riot-linking))                       |
+| `RIOT_LINKING_STATUS`  | `gaming-api`, `stats-web`     | `coming-soon` or `live` ([when to change it](#open-riot-linking))                       |
 | `STATS_ORIGIN`         | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot sends people back after an opt-out |
 | `ACCESS_MODE`          | `stats-web`                   | `access` in preview, `public` in production                                             |
 | `ACCESS_TEAM_DOMAIN`   | `stats-web`                   | preview only: the Access team                                                           |
@@ -45,8 +45,11 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 `gaming-api` takes three more secrets once Riot linking is open: `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY`
 and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)).
 
-`stats-web` takes no secret. A value typed in the Cloudflare dashboard is lost at the next
-deploy, except for a secret.
+`stats-web` takes no secret. Its binding `REFRESH_LIMIT` lets each IP address refresh 20 profiles a
+minute, counted by each Cloudflare location. Its `namespace_id`, `1001` in preview and `1002` in
+production, must be one of a kind in the Cloudflare account.
+
+A value typed in the Cloudflare dashboard is lost at the next deploy, except for a secret.
 
 ## Set up an environment
 
@@ -275,10 +278,14 @@ Riot gives its sign-in to Production keys only. Once it has approved ours, for e
    [the other secrets](#4-the-secrets). Keep a copy of the last one:
    [it cannot simply be changed](security.md#opting-out).
 3. In the wrangler file of `gaming-api`, set `RIOT_LINKING_STATUS` to `live` and add the three names
-   to `secrets.required`, and deploy. Without one of them the Worker refuses to run.
+   to `secrets.required`. Without one of them the Worker refuses to run.
+4. In that of `stats-web`, set `RIOT_LINKING_STATUS` to `live`, which changes what the pages say and
+   opens the opt-out, and `PUBLIC_PROFILE_SCOPE` to `opted-in`, which opens the public profiles.
+   Move `LEGAL_UPDATED` in `apps/stats-web/src/site.ts`, and deploy both Workers together.
 
-Back to `coming-soon` stops new links and opt-outs. Accounts that are linked stay. The Cron still
-finishes the journal as long as `PRIVACY_HMAC_KEY` is there.
+Back to `coming-soon` stops new links and opt-outs, so a person can then only write to us to opt out.
+`PUBLIC_PROFILE_SCOPE` back to `sample` closes every public profile. Accounts that are linked stay.
+The Cron still finishes the journal as long as `PRIVACY_HMAC_KEY` is there.
 
 ## Logs
 
@@ -291,6 +298,7 @@ name, an address with its query, SQL or a secret ([why](security.md#logs)).
 | `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which                                                        |
 | `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                                                                                    |
 | `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day                                                        |
+| `public_profile_served`                     | a page of a real player was served. `cacheHit` says whether it came from the cache                                                                |
 | `opt_out_completed`                         | someone came back from Riot to opt out. `outcome` is `done`, `expired` or `unavailable`. It never says whether the account was known              |
 | `riot_ingest_completed`                     | a sync ended, with how many matches it stored. With `operation` `schedule`, Riot's Cron is alive: one line a minute, with how many rows it queued |
 | `riot_ingest_failed`                        | Riot refused or was too slow, or something unexpected. The sync is tried again, later each time, up to a day                                      |

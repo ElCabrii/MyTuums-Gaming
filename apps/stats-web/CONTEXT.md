@@ -7,6 +7,10 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 | -------------------------------------- | ----------------------------------------------------------------- |
 | `src/handler.ts`, `src/access.ts`      | what every request passes: host, Access, method, headers, the log |
 | `src/app.tsx`                          | the routes, the health checks, the text files                     |
+| `src/profiles.tsx`                     | the pages of real players: the gate, the cache, the refresh       |
+| `src/opt-out.tsx`                      | the opt-out through Riot's sign-in, and its form                  |
+| `src/gaming.ts`                        | one call to `gaming-api`: its deadline, and its answer parsed     |
+| `src/routes.ts`                        | what those pages share: never listed, same-origin forms           |
 | `src/site.ts`                          | the paths, which of them are indexed, the site's name and contact |
 | `src/search.ts`                        | the language links of a page, and the sitemap                     |
 | `src/pages/`, `src/components/`        | the pages; `layout.tsx` has the `<head>`, the header, the footer  |
@@ -23,9 +27,22 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 - **The sample player can never be a real one.** A Riot tag line has three to five
   characters and `#SAMPLE` has six. A sample is `noindex`, stays out of the sitemap and
   has no structured data. No text offers to claim a profile: profiles are opt-in.
-- **The pages of real players are built and not served yet**: `src/pages/profile.tsx`, `match.tsx`
-  and `opt-out-callback.tsx`. They draw what `StatsPublicService` answers, and
-  `tests/riot-fixtures.ts` has invented answers. [What serving them needs](../../docs/phase-1b.md#stats-web).
+- **Two variables open what Riot must approve first.** Without `PUBLIC_PROFILE_SCOPE=opted-in`, the
+  address of a player is a 404 and `gaming-api` is never asked. Without `RIOT_LINKING_STATUS=live`,
+  the opt-out through Riot has no address, and every page says that Riot waits.
+- **`resolveProfile` answers before the cache is read, on every request.** So an opt-out or a pause
+  shows at once, whatever is cached. Never move the cache in front of it.
+- **The key of a cached page has the release, the address, the cursor, `accountId`, `rev` and
+  `privacyEpoch`.** It lives 5 minutes at most, 30 seconds while a sync waits or runs, because a sync
+  that fails does not raise `rev`, and never past `nextRefreshAt`, or the refresh button would stay closed.
+- **A page about one person is `noindex` and `no-store`**, in production too, and never in the sitemap.
+  Browsers keep no copy: only the Worker's own cache does.
+- **Only two addresses take a `POST`**: a profile, to refresh it, and `/opt-out/callback`. `Origin` must
+  be this site. There is no cookie, so nothing else protects a form.
+- **`GET /opt-out/callback` changes nothing.** It has `referrer-policy: same-origin`, because Riot's
+  code is in its address, and under `no-referrer` its form would send `Origin: null` and be refused.
+- **The opt-out starts from a link.** `form-action 'self'` stops a form that is redirected to Riot.
+- **When `gaming-api` does not answer, the page is a 503**, never a 404 and never an older copy.
 - **A match page shows the profile's own side and nobody else**, not even without a name. The
   contract carries no other player.
 - **A page never says how long ago something was**, because it can wait in a cache: write the date.

@@ -8,6 +8,7 @@ What protects the service, and where each check lives. To report a problem, see
 | Who sends it                        | What is checked                                                        | Where                                                                        |
 | ----------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | a visitor of the public site        | the address, the method and, in preview, Access                        | `apps/stats-web/src/handler.ts`                                              |
+| a form of the public site           | that it comes from this site, its size and, for a refresh, how often   | `apps/stats-web/src/routes.ts`, `profiles.tsx` and `opt-out.tsx`             |
 | another Worker, over its binding    | who it is, its environment, the method it may use, and its input       | `apps/gaming-api/src/rpc.ts`                                                 |
 | Steam, through the person's browser | the sign-in proof, below                                               | `packages/providers/src/steam-openid.ts`                                     |
 | Riot, through the person's browser  | the sign-in code, below                                                | `packages/providers/src/riot-rso.ts`, `apps/gaming-api/src/opt-out.ts`       |
@@ -82,6 +83,10 @@ ends, and the journal no longer finds its accounts after a restore. `KEY_VERSION
   compares the two lists.
 - **A profile that is unknown, private, paused or opted out is the same 404**, so nobody can
   tell that a person opted out. The reason stays in `publicationDecision()`.
+- **That is asked of the database on every request**, before the cache, so a page that is still cached
+  is never shown after an opt-out.
+- **Two forms change something**: the refresh of a profile and the end of an opt-out. The browser's
+  `Origin` must be this site. The refresh is also limited, for each IP address and each account.
 - **`/health` opens a connection at most once every five seconds** for each running copy of
   the Worker while all is well, however often it is asked.
 

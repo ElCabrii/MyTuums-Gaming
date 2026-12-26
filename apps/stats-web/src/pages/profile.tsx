@@ -124,8 +124,8 @@ export function ProfilePage({ profile, cursor, now, ...context }: ProfileProps) 
       description={m.profile_description({ ...player, region: region.toUpperCase() }, o)}
       path={path}
       query={cursor && `?cursor=${cursor}`}
-      // Its address changes with every match, so only the first page is one to find.
-      isIndexable={cursor === undefined}
+      // Its owner made it public, not something to find by a search for their name.
+      isIndexable={false}
     >
       <div class={`${CONTAINER} space-y-4 py-6`}>
         <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">

@@ -45,6 +45,8 @@ describe.each([
       ACCESS_MODE: access,
       PUBLIC_PROFILE_SCOPE: scope,
       STEAM_LINKING_STATUS: steam,
+      // Until Riot approves its sign-in.
+      RIOT_LINKING_STATUS: "coming-soon",
     });
   });
 
@@ -59,7 +61,7 @@ describe.each([
     ]);
     expect(config.hyperdrive).toEqual([]);
     expect(JSON.stringify(config)).not.toMatch(
-      /DATABASE_URL|postgres|STEAM_(?!LINKING_STATUS)|RIOT_(?!VERIFY_TOKEN)|TWITCH_|IGDB_|API_KEY|CLIENT_SECRET/,
+      /DATABASE_URL|postgres|STEAM_(?!LINKING_STATUS)|RIOT_(?!VERIFY_TOKEN|LINKING_STATUS)|TWITCH_|IGDB_|API_KEY|CLIENT_SECRET/,
     );
   });
 
@@ -72,4 +74,13 @@ describe.each([
       traces: { enabled: false },
     });
   });
+});
+
+it("counts the public refreshes of each environment apart", () => {
+  const simple = { limit: 20, period: 60 };
+  const files = ["wrangler.jsonc", "wrangler.preview.jsonc", "wrangler.production.jsonc"];
+  expect(files.flatMap((file) => read(file).ratelimits)).toEqual(
+    // Cloudflare adds up the counts of two Workers that have the same ID.
+    ["1000", "1001", "1002"].map((id) => ({ name: "REFRESH_LIMIT", namespace_id: id, simple })),
+  );
 });

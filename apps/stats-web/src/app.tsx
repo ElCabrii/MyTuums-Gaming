@@ -5,17 +5,20 @@ import {
   type Environment,
   type Locale,
   type PublicProfileScope,
-  type StatsPublicService,
 } from "@mytuums-gaming/contract";
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { html } from "hono/html";
 import type { StatsEnv } from "./env.js";
+import { ask } from "./gaming.js";
+import { addOptOut } from "./opt-out.js";
 import { HomePage } from "./pages/home.js";
-import { NotFoundPage } from "./pages/not-found.js";
+import { NotFoundPage, UnavailablePage } from "./pages/not-found.js";
 import { OptOutPage } from "./pages/opt-out.js";
 import { PrivacyPage } from "./pages/privacy.js";
 import { ALL_MATCHES, SamplePage } from "./pages/sample.js";
 import { TermsPage } from "./pages/terms.js";
+import { addProfiles } from "./profiles.js";
+import type { AppContext, AppEnv, LiveSite, Page } from "./routes.js";
 import { sitemap } from "./search.js";
 import { CONTACT_EMAIL, PATHS } from "./site.js";
 
@@ -29,50 +32,38 @@ type Site = {
   scope: PublicProfileScope;
   origin: string;
   isSteamLive: boolean;
+  isRiotLive: boolean;
   assets: StatsEnv["ASSETS"];
   gaming: StatsEnv["GAMING_PUBLIC"];
+  refreshLimit: StatsEnv["REFRESH_LIMIT"];
   riotToken: StatsEnv["RIOT_VERIFY_TOKEN"];
   version: StatsEnv["CF_VERSION_METADATA"];
 };
-type AppEnv = { Bindings: { requestId: string } };
-
-type Page = Parameters<Context["html"]>[0];
-
-async function isGamingHealthy(
-  gaming: Pick<StatsPublicService, "health">,
-  requestId: string,
-): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), HEALTH_TIMEOUT_MS);
-  });
-  try {
-    const deadline = new Date(Date.now() + HEALTH_TIMEOUT_MS).toISOString();
-    const result = await Promise.race([gaming.health({ requestId, deadline }), timeout]);
-    return healthResultSchema.safeParse(result).data?.ok === true;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 export function createApp(site: Site) {
-  const { environment, scope, origin, isSteamLive, assets, gaming, riotToken, version } = site;
+  const { environment, scope, origin, assets, gaming, refreshLimit, riotToken, version } = site;
+  const { isSteamLive, isRiotLive } = site;
   const app = new Hono<AppEnv>();
   const isProduction = environment === "production";
 
-  const send = (c: Context<AppEnv>, page: Page, status: 200 | 404 = 200) => {
+  const send = (c: AppContext, page: Page, status: 200 | 404 | 429 | 503 = 200) => {
     c.header("cache-control", "private, no-cache");
     return c.html(html`<!doctype html>${page}`, status);
   };
+  const contextOf = (locale: Locale) => ({
+    locale,
+    origin,
+    environment,
+    isSteamLive,
+    isRiotLive,
+  });
   /** The one 404. It never says why, and never echoes the address. */
-  const notFound = (c: Context<AppEnv>, locale: Locale) =>
-    send(c, <NotFoundPage {...{ locale, origin, environment, isSteamLive }} />, 404);
+  const notFound = (c: AppContext, locale: Locale) =>
+    send(c, <NotFoundPage {...contextOf(locale)} />, 404);
 
   // The path alone picks the locale: no cookie and no Accept-Language is ever read.
   for (const locale of ["en", "fr"] as const) {
-    const context = { locale, origin, environment, isSteamLive };
+    const context = contextOf(locale);
     const pages = new Hono<AppEnv>();
 
     // Known pages only: on a profile address a redirect would differ from the one 404.
@@ -98,25 +89,25 @@ export function createApp(site: Site) {
         return send(c, <SamplePage {...context} game={game} showsAll={showsAll} />);
       });
 
-    const profile = (c: Context<AppEnv>) => {
-      // No profile can be looked up before Phase 1B, so the gate always sees an unknown one.
-      const { status } = publicationDecision({
-        environment,
-        scope,
-        page: { kind: "profile", profile: null },
-      });
-      if (status !== 404) throw new Error("Profile pages are not served yet.");
-      return notFound(c, locale);
+    const live: LiveSite = {
+      context,
+      gaming,
+      send,
+      notFound: (c) => notFound(c, locale),
+      unavailable: (c, status = 503) => {
+        c.header("retry-after", "60");
+        return send(c, <UnavailablePage {...context} />, status);
+      },
     };
-    pages.get("/lol/*", profile);
-    pages.get("/tft/*", profile);
-    pages.get("/p/*", profile);
+    const release = version?.id ?? "local";
+    addProfiles(pages, { ...live, scope, release, refreshLimit });
+    addOptOut(pages, live);
 
     if (locale === "fr") pages.get("*", (c) => notFound(c, locale));
     app.route(locale === "en" ? "/" : "/fr", pages);
   }
 
-  const asset = (cacheControl: string) => async (c: Context<AppEnv>) => {
+  const asset = (cacheControl: string) => async (c: AppContext) => {
     const response = await assets.fetch(c.req.raw);
     if (response.status === 404) return notFound(c, "en");
     const headers = new Headers(response.headers);
@@ -166,7 +157,13 @@ Canonical: ${origin}/.well-known/security.txt
     let isHealthy = Date.now() < healthyUntil;
     if (!isHealthy) {
       isHealthy = gaming
-        ? await isGamingHealthy(gaming, c.env.requestId)
+        ? (
+            await ask(
+              { method: "health", requestId: c.env.requestId, timeoutMs: HEALTH_TIMEOUT_MS },
+              healthResultSchema,
+              (call) => gaming.health(call),
+            )
+          ).ok
         : environment === "development" || environment === "test";
       if (isHealthy) healthyUntil = Date.now() + HEALTH_CACHE_MS;
     }
@@ -175,7 +172,11 @@ Canonical: ${origin}/.well-known/security.txt
     });
   });
 
-  app.notFound((c) => notFound(c, "en"));
+  app.notFound((c) =>
+    c.req.method === "POST"
+      ? c.text("Method not allowed", 405, { allow: "GET, HEAD" })
+      : notFound(c, "en"),
+  );
   // Hono would print the whole error; the handler logs its safe details instead.
   app.onError((error) => {
     throw error;

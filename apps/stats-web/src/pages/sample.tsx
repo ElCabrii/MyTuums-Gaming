@@ -20,7 +20,7 @@ export function SamplePage({
   showsAll,
   ...context
 }: PageContext & { game: RiotGame; showsAll: boolean }) {
-  const { locale } = context;
+  const { locale, isRiotLive } = context;
   const o = { locale };
   const { gameName, tagLine, rank, history, matches } = SAMPLES[game];
   const { name } = LOGOS[game];
@@ -42,7 +42,10 @@ export function SamplePage({
             </h1>
             <Badge
               id="tip-sample"
-              tooltip={`${m.sample_note(undefined, o)} ${m.home_riot_soon(undefined, o)}`}
+              tooltip={[
+                m.sample_note(undefined, o),
+                ...(isRiotLive ? [] : [m.home_riot_soon(undefined, o)]),
+              ].join(" ")}
             >
               {m.sample_badge(undefined, o)}
             </Badge>

@@ -32,6 +32,12 @@ function configure(env: StatsEnv, fetchKeys?: typeof fetch) {
   const steamLinking = env.STEAM_LINKING_STATUS;
   if (steamLinking !== "coming-soon" && steamLinking !== "live")
     throw new Error("STEAM_LINKING_STATUS must be coming-soon or live.");
+  const riotLinking = env.RIOT_LINKING_STATUS;
+  if (riotLinking !== "coming-soon" && riotLinking !== "live")
+    throw new Error("RIOT_LINKING_STATUS must be coming-soon or live.");
+  // No text says that Riot works and Steam does not.
+  if (riotLinking === "live" && steamLinking !== "live")
+    throw new Error("Riot linking cannot open before Steam linking.");
   return {
     environment,
     authorize: isOpen
@@ -46,8 +52,10 @@ function configure(env: StatsEnv, fetchKeys?: typeof fetch) {
       scope: publicProfileScopeSchema.parse(env.PUBLIC_PROFILE_SCOPE),
       origin: env.STATS_ORIGIN,
       isSteamLive: steamLinking === "live",
+      isRiotLive: riotLinking === "live",
       assets: env.ASSETS,
       gaming: env.GAMING_PUBLIC,
+      refreshLimit: env.REFRESH_LIMIT,
       riotToken: env.RIOT_VERIFY_TOKEN,
       version: env.CF_VERSION_METADATA,
     }),
@@ -61,23 +69,31 @@ const refuse = (status: number, text: string, headers?: HeadersInit) =>
 export function createHandler(env: StatsEnv, fetchKeys?: typeof fetch) {
   let site: ReturnType<typeof configure> | undefined;
 
-  async function respond(request: Request, requestId: string): Promise<Response> {
+  async function respond(
+    request: Request,
+    bindings: Parameters<ReturnType<typeof createApp>["fetch"]>[1],
+  ): Promise<Response> {
     if (new URL(request.url).origin !== env.STATS_ORIGIN) return refuse(404, "Not found");
     site ??= configure(env, fetchKeys);
     if (!(await site.authorize(request))) return refuse(403, "Forbidden");
-    if (request.method !== "GET" && request.method !== "HEAD")
+    // The app knows the two addresses that take a POST, and refuses it anywhere else.
+    if (!["GET", "HEAD", "POST"].includes(request.method))
       return refuse(405, "Method not allowed", { allow: "GET, HEAD" });
-    return site.app.fetch(request, { requestId });
+    return site.app.fetch(request, bindings);
   }
 
-  return async (request: Request): Promise<Response> => {
+  /** `ctx` is absent only in tests. */
+  return async (request: Request, ctx?: Pick<ExecutionContext, "waitUntil">): Promise<Response> => {
     const requestId = crypto.randomUUID();
     const startedAt = Date.now();
     const seen = { service: "stats-web", requestId, route: request.url } as const;
 
     let response: Response;
     try {
-      response = await respond(request, requestId);
+      response = await respond(request, {
+        requestId,
+        waitUntil: (work: Promise<unknown>) => ctx?.waitUntil(work),
+      });
       emitStructuredEvent({
         ...seen,
         event: "stats_request_completed",
@@ -92,7 +108,9 @@ export function createHandler(env: StatsEnv, fetchKeys?: typeof fetch) {
     }
 
     const headers = new Headers(response.headers);
-    for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);
+    for (const [name, value] of Object.entries(SECURITY_HEADERS))
+      // The one header that a page may choose: an address with Riot's code needs a stricter one.
+      if (name !== "referrer-policy" || !headers.has(name)) headers.set(name, value);
     headers.set("x-request-id", requestId);
     if (env.ENVIRONMENT !== "production" || response.status >= 400)
       headers.set("x-robots-tag", "noindex, nofollow");

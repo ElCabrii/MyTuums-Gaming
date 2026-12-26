@@ -131,13 +131,21 @@ nobody can ask again for 15 minutes.
 
 ## A page of the public site
 
-**Source of truth:** `apps/stats-web/src/handler.ts`, `apps/stats-web/src/app.tsx`
+**Source of truth:** `apps/stats-web/src/handler.ts`, `apps/stats-web/src/app.tsx`,
+`apps/stats-web/src/profiles.tsx`
 
 1. The address must be `STATS_ORIGIN`. Any other gets a 404.
 2. Preview verifies [Access](security.md#access-on-preview).
-3. Only `GET` and `HEAD` pass.
+3. Only `GET` and `HEAD` pass, and a `POST` to the two addresses that have a form.
 4. The route answers. The path alone picks the language: `/fr` is French, the rest English.
 5. The security headers are added, and one line is logged.
+
+The page of a real player, or of one of their matches, goes on:
+
+1. `resolveProfile` says whether it is public now. If not, the answer is the 404 of every other
+   address, whatever is cached. Another spelling is redirected to the right one.
+2. The cache is read, with a key that changes at each sync, each opt-out and each deploy.
+3. On a miss, `gaming-api` checks again that the profile is public and sends the page's data.
 
 `/live` answers from the Worker alone and names its version. `/health` goes through
 `gaming-api` to Postgres. A success is remembered for five seconds, a failure never.

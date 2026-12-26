@@ -146,9 +146,33 @@ describe.each([
   });
 });
 
-it("serves nothing when it does not know whether Steam linking is live", async () => {
-  const unsure = createHandler({ ...PRODUCTION, STEAM_LINKING_STATUS: "" });
+it.each([
+  { STEAM_LINKING_STATUS: "" },
+  { RIOT_LINKING_STATUS: "" },
+  // No text of the site says this.
+  { STEAM_LINKING_STATUS: "coming-soon", RIOT_LINKING_STATUS: "live" },
+])("serves nothing when it cannot say what is live: %o", async (change) => {
+  const unsure = createHandler({ ...PRODUCTION, ...change });
   expect((await unsure(new Request(`${ORIGIN}/`))).status).toBe(500);
+});
+
+it.each([
+  {
+    locale: "en",
+    waits: /if Riot Games approves|not approved|cannot be linked yet|Steam only|only source/,
+  },
+  { locale: "fr", waits: /si Riot Games donne|pas encore|uniquement de Steam|seule source/ },
+] as const)("once Riot linking is live, no page in $locale says that it waits", async (run) => {
+  const texts = async (RIOT_LINKING_STATUS: string) => {
+    const change = { STEAM_LINKING_STATUS: "live", RIOT_LINKING_STATUS };
+    const site = createHandler({ ...PRODUCTION, ...change });
+    const answers = pages
+      .filter(({ locale }) => locale === run.locale)
+      .map(async ({ url }) => (await site(new Request(`${ORIGIN}${url}`))).text());
+    return Promise.all(answers);
+  };
+  for (const text of await texts("coming-soon")) expect(text).toMatch(run.waits);
+  for (const text of await texts("live")) expect(text).not.toMatch(run.waits);
 });
 
 it.each(pages.filter(({ url }) => url !== "/"))(

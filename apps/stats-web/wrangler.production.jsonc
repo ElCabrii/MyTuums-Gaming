@@ -31,6 +31,11 @@
       "props": { "caller": "stats-web", "environment": "production" },
     },
   ],
+  // The public refresh, for each IP address and Cloudflare location. The ID is one of a kind in the
+  // account: two Workers with the same one would share their counts.
+  "ratelimits": [
+    { "name": "REFRESH_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } },
+  ],
   "vars": {
     "ENVIRONMENT": "production",
     "STATS_ORIGIN": "https://stats.mytuums.com",
@@ -38,6 +43,8 @@
     "PUBLIC_PROFILE_SCOPE": "sample",
     // Steam linking is live in MyTuums Core 0.11.1+ (LEGAL_UPDATED moved in src/site.ts).
     "STEAM_LINKING_STATUS": "live",
+    // Set it to "live" together with that of gaming-api, and move LEGAL_UPDATED in src/site.ts.
+    "RIOT_LINKING_STATUS": "coming-soon",
     // The text Riot asks for at /riot.txt to prove who owns this domain. It is public. Riot says
     // to remove it once verified: while it is empty, /riot.txt is a 404.
     "RIOT_VERIFY_TOKEN": "",

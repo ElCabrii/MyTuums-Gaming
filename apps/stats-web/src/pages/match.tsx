@@ -57,6 +57,7 @@ export function MatchPage({ page, ...context }: PageContext & { page: MatchPageD
       title={m.match_page_title({ ...player, mode, date }, o)}
       description={m.match_page_description({ ...player, game: gameTitle, date }, o)}
       path={canonicalMatchPath(page, match.matchId)}
+      isIndexable={false}
     >
       <div class={`${CONTAINER} space-y-4 py-6`}>
         <a

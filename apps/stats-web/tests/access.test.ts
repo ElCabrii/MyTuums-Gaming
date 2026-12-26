@@ -100,8 +100,8 @@ it("guards every preview route and asset, and marks what it serves as private", 
   const robots = await handle(withToken(jwt, "/robots.txt"));
   expect(await robots.text()).toBe("User-agent: *\nDisallow: /\n");
   expect((await handle(withToken(jwt, "/sitemap.xml"))).status).toBe(404);
-  // Scope "opted-in" opens no profile either: none can be looked up yet.
-  expect((await handle(withToken(jwt, "/lol/euw/a-b"))).status).toBe(404);
+  // Scope "opted-in" asks gaming-api, which is not here.
+  expect((await handle(withToken(jwt, "/lol/euw/a-b"))).status).toBe(503);
 });
 
 it("serves nothing when preview is misconfigured", async () => {

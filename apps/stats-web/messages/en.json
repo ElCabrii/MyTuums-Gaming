@@ -221,5 +221,11 @@
   "optout_invalid_title": "The sign-in was not completed",
   "optout_unavailable_title": "Riot sign-in is unavailable",
   "optout_unavailable_text": "Your data may not have been removed. Try again in a few minutes.",
-  "optout_retry": "Go back and try again"
+  "optout_retry": "Go back and try again",
+  "home_description_riot": "Link Steam to show your library and playtime, and Riot Games to show your League of Legends and Teamfight Tactics ranks and matches.",
+  "home_linking_text_riot": "You sign in on Steam's or Riot's own site, so MyTuums never sees your password. Only you can see a newly linked account. Unlinking deletes its data.",
+  "privacy_today_riot_text": "Steam and Riot Games are both in use. We collect data from either one only after you link your account there. The profiles marked as samples on this site are invented.",
+  "terms_service_riot_text": "MyTuums Gaming Stats presents the gaming accounts that players link on MyTuums: Steam, for its library and playtime, and Riot Games, for League of Legends and Teamfight Tactics ranks and matches. A League of Legends or Teamfight Tactics profile is public here only if its player chooses so.",
+  "unavailable_title": "Try again in a minute",
+  "unavailable_text": "We cannot open or refresh this page right now."
 }
