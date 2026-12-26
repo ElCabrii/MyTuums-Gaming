@@ -263,4 +263,5 @@ name, an address with its query, SQL or a secret ([why](security.md#logs)).
 | `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which |
 | `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                             |
 | `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day |
+| `riot_ingest_failed`, `riot_rate_limited`   | Phase 1B, not written yet: Riot refused, was too slow, or its limit was reached            |
 | `db_query_failed`, `db_slow_query`          | a query that failed, or took half a second or more                                         |

@@ -90,7 +90,7 @@ someone else has linked answers `ALREADY_LINKED`: it is never moved.
 
 ## A call to gaming-api
 
-**Source of truth:** `apps/gaming-api/src/rpc.ts`, `apps/gaming-api/src/db-guard.ts`
+**Source of truth:** `apps/gaming-api/src/rpc.ts`, `packages/db/src/gaming-db.ts`
 
 1. The binding must name this environment, or the answer is `UNAVAILABLE`.
 2. The caller must be allowed to use the method, and the input must parse, or the answer is

@@ -2,6 +2,7 @@ import {
   EnvironmentMismatchError,
   newId,
   schema,
+  withGamingDb,
   type Database,
   type Transaction,
 } from "@mytuums-gaming/db";
@@ -25,11 +26,10 @@ import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "driz
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import * as z from "zod";
 import { readConfig, type GamingConfig, type GamingEnv } from "./config.js";
-import { withGamingDb } from "./db-guard.js";
 import { reportMismatch, reportProviderFailure } from "./rpc.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
-const { platformAccount } = schema;
+const { platformAccount, STEAM_SYNC_SCOPES } = schema;
 
 /** At one run a minute this stays well below Steam's 100,000 calls a day. */
 const CLAIMS_PER_RUN = 40;
@@ -75,35 +75,44 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
 const steamApps = (appIds: string[]) =>
   and(eq(gameExternalId.provider, "steam"), inArray(gameExternalId.externalId, appIds));
 
-/** Leases the most urgent due rows, so an overlapping run cannot take them too. */
+/**
+ * The most urgent due rows of Steam. It names Steam's scopes although the provider says the same:
+ * `account_sync_steam_due_idx` serves only that, and without it Riot's queue is read as well.
+ */
+export function findDueSyncs(db: Pick<Database, "select">) {
+  return db
+    .select({
+      accountId: platformAccount.id,
+      steamId64: platformAccount.providerAccountId,
+      scope: accountSync.scope,
+      priorityTier: accountSync.priorityTier,
+      sourceState: accountSync.sourceState,
+      cursor: accountSync.cursor,
+      failures: accountSync.failures,
+    })
+    .from(accountSync)
+    .innerJoin(platformAccount, eq(platformAccount.id, accountSync.platformAccountId))
+    .where(
+      and(
+        lte(accountSync.nextSyncAt, sql`now()`),
+        or(isNull(accountSync.leaseUntil), lt(accountSync.leaseUntil, sql`now()`)),
+        inArray(accountSync.scope, STEAM_SYNC_SCOPES),
+        eq(platformAccount.provider, "steam"),
+        eq(platformAccount.paused, false),
+        eq(platformAccount.syncLibrary, true),
+      ),
+    )
+    .orderBy(asc(accountSync.priorityTier), asc(accountSync.nextSyncAt))
+    .limit(CLAIMS_PER_RUN)
+    .for("update", { of: accountSync, skipLocked: true });
+}
+
+/** Leases the rows, so an overlapping run cannot take them too. */
 function claimDueSyncs(db: Database) {
   const leaseId = newId();
   return db.transaction(async (tx) => {
-    const due = await tx
-      .select({
-        accountId: platformAccount.id,
-        steamId64: platformAccount.providerAccountId,
-        scope: accountSync.scope,
-        priorityTier: accountSync.priorityTier,
-        sourceState: accountSync.sourceState,
-        cursor: accountSync.cursor,
-        failures: accountSync.failures,
-      })
-      .from(accountSync)
-      .innerJoin(platformAccount, eq(platformAccount.id, accountSync.platformAccountId))
-      .where(
-        and(
-          lte(accountSync.nextSyncAt, sql`now()`),
-          or(isNull(accountSync.leaseUntil), lt(accountSync.leaseUntil, sql`now()`)),
-          eq(platformAccount.provider, "steam"),
-          eq(platformAccount.paused, false),
-          eq(platformAccount.syncLibrary, true),
-        ),
-      )
-      .orderBy(asc(accountSync.priorityTier), asc(accountSync.nextSyncAt))
-      .limit(CLAIMS_PER_RUN)
-      .for("update", { of: accountSync, skipLocked: true });
-    for (const scope of ["profile", "library"]) {
+    const due = await findDueSyncs(tx);
+    for (const scope of STEAM_SYNC_SCOPES) {
       const accountIds = due.filter((row) => row.scope === scope).map((row) => row.accountId);
       if (accountIds.length === 0) continue;
       await tx

@@ -109,7 +109,8 @@ test("a deadline covers all the statements together, not each one", async () => 
 });
 
 test("both sides of a deadlock commit, because the loser runs again", async () => {
-  await withDb(database.appUrl, (db) =>
+  // As the owner: the app login may not update a title.
+  await withDb(database.migratorUrl, (db) =>
     db.insert(gameTitle).values([
       { id: "left", name: "" },
       { id: "right", name: "" },
@@ -125,7 +126,7 @@ test("both sides of a deadlock commit, because the loser runs again", async () =
       .set({ name: sql`${gameTitle.name} || 'x'` })
       .where(eq(gameTitle.id, id));
   const lockBoth = (first: string, second: string) =>
-    withDb(database.appUrl, (db) =>
+    withDb(database.migratorUrl, (db) =>
       db.transaction(async (tx) => {
         attempts += 1;
         await append(tx, first);
@@ -136,7 +137,7 @@ test("both sides of a deadlock commit, because the loser runs again", async () =
     );
   await Promise.all([lockBoth("left", "right"), lockBoth("right", "left")]);
   expect(attempts).toBe(3);
-  const names = await withDb(database.appUrl, (db) =>
+  const names = await withDb(database.migratorUrl, (db) =>
     db
       .select({ name: gameTitle.name })
       .from(gameTitle)

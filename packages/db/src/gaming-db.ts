@@ -1,15 +1,9 @@
-import type { Call } from "@mytuums-gaming/contract";
-import {
-  assertEnvironmentIdentity,
-  DatabaseError,
-  EnvironmentMismatchError,
-  readDatabaseUrl,
-  withDb,
-  type Database,
-} from "@mytuums-gaming/db";
-import type { GamingConfig } from "./config.js";
+import type { ObservabilityService } from "@mytuums-gaming/observability";
+import { EnvironmentMismatchError, readDatabaseUrl, type Environment } from "./database-url.js";
+import { assertEnvironmentIdentity } from "./environment-identity.js";
+import { DatabaseError, withDb, type Database } from "./request-database.js";
 
-/** The caller has given up, or is about to. `runRpc` answers it with UNAVAILABLE. */
+/** The caller has given up, or is about to. gaming-api answers it with UNAVAILABLE. */
 export class DeadlinePassed extends Error {}
 
 /** Per isolate. An outage is not a verdict, so it is never remembered. */
@@ -20,10 +14,19 @@ const verdicts = new Map<string, "ok" | EnvironmentMismatchError>();
  * provider inside `work`: it holds the connection.
  *
  * With a `call`, no connection is opened after its deadline, and one still opening
- * or a statement still running then is cut off. The Cron has no caller and passes none.
+ * or a statement still running then is cut off. A Cron has no caller and passes none.
+ * `service` is the Worker that a failed or slow query is logged under.
  */
 export async function withGamingDb<T>(
-  { config, call }: { config: GamingConfig; call?: Call },
+  {
+    config,
+    call,
+    service,
+  }: {
+    config: { DATABASE_URL: string; ENVIRONMENT: Environment };
+    call?: { deadline: string };
+    service?: ObservabilityService;
+  },
   work: (db: Database) => Promise<T>,
 ): Promise<T> {
   const deadline = call && Date.parse(call.deadline);
@@ -46,7 +49,7 @@ export async function withGamingDb<T>(
     return work(db);
   };
   try {
-    return await withDb(url, checked, { deadline });
+    return await withDb(url, checked, { deadline, service });
   } catch (error) {
     // `withDb` has logged what was cut off.
     if (call && error instanceof DatabaseError && error.code === "ETIMEDOUT") {

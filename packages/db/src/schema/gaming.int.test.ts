@@ -152,6 +152,23 @@ test.each<[string, string, (db: Database) => Promise<object | void>]>([
     },
   ],
   [
+    "a sync scope that no queue reads",
+    CHECK,
+    (db) =>
+      db.execute(`
+        with owner as (
+          insert into platform_account
+            (id, link_id, provider, provider_account_id, display_name, linked_at)
+          values ('no-queue', 'no-queue', 'riot', 'no-queue', '', now()) returning id
+        )
+        insert into account_sync (platform_account_id, scope) select id, 'valorant' from owner`),
+  ],
+  [
+    "a second privacy epoch",
+    CHECK,
+    (db) => db.execute("insert into privacy_epoch (id) values (false)"),
+  ],
+  [
     "a lease without an end",
     CHECK,
     async (db) => {
@@ -163,5 +180,6 @@ test.each<[string, string, (db: Database) => Promise<object | void>]>([
     },
   ],
 ])("the database refuses %s", async (_name, code, write) => {
-  await expect(withDb(database.appUrl, write)).rejects.toMatchObject({ code });
+  // As the owner, so that no missing grant refuses it first.
+  await expect(withDb(database.migratorUrl, write)).rejects.toMatchObject({ code });
 });

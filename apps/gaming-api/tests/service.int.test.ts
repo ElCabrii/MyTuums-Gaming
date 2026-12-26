@@ -10,7 +10,7 @@ import { and, eq, isNull, sql, type SQLWrapper } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { startProviders } from "./providers.js";
 import type { GamingEnv } from "../src/config.js";
-import { findUnreadPrivateLibraries, runCron } from "../src/cron.js";
+import { findDueSyncs, findUnreadPrivateLibraries, runCron } from "../src/cron.js";
 import { createInternalService, findLibraryPage } from "../src/internal-service.js";
 import { createPublicService } from "../src/public-service.js";
 
@@ -47,11 +47,13 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   providers.requests.length = 0;
-  await inDb((db) =>
-    db.execute(sql`delete from platform_account`).then(() => db.delete(gameExternalId)),
-  );
-  await inDb((db) => db.delete(gameTitle));
-  await inDb((db) => db.delete(openidNonce));
+  // As the owner: the app login may not delete games.
+  await withDb(database.migratorUrl, async (db) => {
+    await db.execute(sql`delete from platform_account`);
+    await db.delete(gameExternalId);
+    await db.delete(gameTitle);
+    await db.delete(openidNonce);
+  });
 });
 afterEach(() => providers.during.clear());
 
@@ -699,7 +701,7 @@ describe("the library", () => {
       await db.insert(accountSync).values(
         accounts.map(({ id }, index) => ({
           platformAccountId: id,
-          scope: "library",
+          scope: "library" as const,
           nextSyncAt: new Date(index),
         })),
       );
@@ -800,7 +802,7 @@ describe("the library", () => {
     ],
     // The mock has no such account, so its answer lists nobody.
     ["profile", "found nobody", "76561190000000099", { failures: 0, sourceState: "not_found" }],
-  ])(
+  ] as const)(
     "waits a day after a resume when its last %s sync %s, however old its last success",
     async (scope, _name, steamId, state) => {
       const update = preferences(await linked(MOCK_STEAM_IDS.publicLibrary));
@@ -1029,6 +1031,49 @@ describe("the library", () => {
   });
 });
 
+const explain = async (build: (db: Database) => SQLWrapper) => {
+  const { rows } = await inDb((db) =>
+    db.execute<{ "QUERY PLAN": string }>(sql`explain analyze ${build(db).getSQL()}`),
+  );
+  return rows.map((row) => row["QUERY PLAN"]).join("\n");
+};
+
+test("20,000 due Riot rows cost the Steam queue nothing", async () => {
+  await withDb(database.migratorUrl, async (db) => {
+    // Three of 5,000 Steam accounts are due. Riot's rows are more urgent and older, so one shared
+    // queue would read them all first.
+    await db.execute(sql`
+      insert into platform_account
+        (id, link_id, provider_account_id, provider, display_name, linked_at)
+      select id, id, id, case when n <= 5000 then 'steam' else 'riot' end, '', now()
+      from generate_series(1, 15000) as n, lpad(n::text, 16, '0') as id`);
+    await db.execute(sql`
+      insert into account_sync (platform_account_id, scope, priority_tier, next_sync_at)
+      select id, scope, case provider when 'steam' then 1 else 0 end,
+        case when provider = 'riot' then now() - interval '1 day'
+          when id <= lpad('3', 16, '0') then now() - interval '1 minute'
+          else now() + interval '1 hour' end
+      from platform_account
+      join (values ('steam', 'profile'), ('steam', 'library'), ('riot', 'lol'), ('riot', 'tft'))
+        as part (provider, scope) using (provider)`);
+    await db.execute(sql`analyze platform_account, account_sync`);
+  });
+  const plan = await explain(findDueSyncs);
+  expect(plan).toContain("using account_sync_steam_due_idx");
+  expect(plan).not.toMatch(/Seq Scan on (account_sync|platform_account)/);
+  // Not one row of Riot is read and thrown away.
+  const [, rows, loops] =
+    /account_sync_steam_due_idx on account_sync .*actual .*rows=(\S+) loops=(\d+)/.exec(plan) ?? [];
+  expect(Number(rows) * Number(loops)).toBe(6);
+  expect(plan).not.toContain("Rows Removed by Filter");
+
+  const due = await inDb(findDueSyncs);
+  expect(due.map((row) => row.scope).sort()).toEqual([
+    ...Array<string>(3).fill("library"),
+    ...Array<string>(3).fill("profile"),
+  ]);
+});
+
 test("a library page and the private sweep read only what they need, whatever the size", async () => {
   await withDb(database.migratorUrl, async (db) => {
     await db.execute(sql`
@@ -1056,13 +1101,6 @@ test("a library page and the private sweep read only what they need, whatever th
       sql`analyze platform_account, account_sync, game_title, game_external_id, game_ownership`,
     );
   });
-  const explain = async (build: (db: Database) => SQLWrapper) => {
-    const { rows } = await inDb((db) =>
-      db.execute<{ "QUERY PLAN": string }>(sql`explain analyze ${build(db).getSQL()}`),
-    );
-    return rows.map((row) => row["QUERY PLAN"]).join("\n");
-  };
-
   const accountId = "1".padStart(16, "0");
   const query = { linkId: accountId, sort: "recent" as const, limit: 50 };
   for (const after of [null, { key: 1.7e9, externalId: "570" }]) {

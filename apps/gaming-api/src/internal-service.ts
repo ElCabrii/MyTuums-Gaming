@@ -5,7 +5,14 @@ import {
   type GamingInternalService,
   type SyncDto,
 } from "@mytuums-gaming/contract";
-import { lockLink, schema, type Database, type Transaction } from "@mytuums-gaming/db";
+import {
+  DeadlinePassed,
+  lockLink,
+  schema,
+  withGamingDb,
+  type Database,
+  type Transaction,
+} from "@mytuums-gaming/db";
 import { emitStructuredEvent } from "@mytuums-gaming/observability";
 import {
   buildSteamAuthorizeUrl,
@@ -30,7 +37,6 @@ import {
 import type * as z from "zod";
 import type { GamingEnv } from "./config.js";
 import { decodeLibraryCursor, encodeLibraryCursor, type LibraryPosition } from "./cursor.js";
-import { DeadlinePassed, withGamingDb } from "./db-guard.js";
 import { failure, reportProviderFailure, runRpc, success, type RpcContext } from "./rpc.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
@@ -183,7 +189,7 @@ async function linkSteamAccount(
       return success({ displayName: currentName, created: false, reusedLinkId });
     }
     await tx.insert(accountSync).values(
-      ["profile", "library"].map((scope) => ({
+      schema.STEAM_SYNC_SCOPES.map((scope) => ({
         platformAccountId: account.id,
         scope,
         priorityTier: 0,

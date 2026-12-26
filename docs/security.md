@@ -67,7 +67,7 @@ every 30 seconds. Anything else is a `403` that does not say why, and a missing 
 
 - **The Worker's login can only read and write rows.** It owns nothing and inherits nothing,
   not even `pg_read_all_data`. Each deploy takes back every right and grants exactly the ones
-  it needs, table by table (`packages/db/src/grants.ts`).
+  it needs, [table by table](postgres-design.md#rights-of-the-app-login).
 - **The Worker checks that itself** on the first connection of each copy: the right service,
   the right environment, and a login that can do no more. If not, it answers `UNAVAILABLE`.
 - **`PUBLIC` loses `TEMPORARY`** on this database at every deploy. Postgres would otherwise

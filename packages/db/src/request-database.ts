@@ -1,4 +1,8 @@
-import { createDatabaseQueryTracer, safeErrorDetails } from "@mytuums-gaming/observability";
+import {
+  createDatabaseQueryTracer,
+  safeErrorDetails,
+  type ObservabilityService,
+} from "@mytuums-gaming/observability";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
@@ -38,8 +42,6 @@ function operationOf(text: string): string {
   return SQL_VERB.exec(text)?.[1]?.toLowerCase() ?? "query";
 }
 
-const trace = createDatabaseQueryTracer({ service: "gaming-api" });
-
 /**
  * One unit of database work on one connection, closed when `work` settles. Never
  * call a provider inside `work`: finish, call the provider, then open another.
@@ -59,8 +61,10 @@ export async function withDb<T>(
   {
     queryTimeoutMillis = 10_000,
     deadline = Infinity,
-  }: { queryTimeoutMillis?: number; deadline?: number } = {},
+    service = "gaming-api",
+  }: { queryTimeoutMillis?: number; deadline?: number; service?: ObservabilityService } = {},
 ): Promise<T> {
+  const trace = createDatabaseQueryTracer({ service });
   const timeLeft = () =>
     Math.min(queryTimeoutMillis, Math.max(MIN_QUERY_MS, deadline - Date.now()));
   // No setting is sent to the server: PgBouncer lends the same server connection to other clients.

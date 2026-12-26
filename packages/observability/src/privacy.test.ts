@@ -22,6 +22,12 @@ const SECRETS = {
   email: "planted.person@example.com",
   steamUrl:
     "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=0123456789ABCDEF0123456789ABCDEF",
+  riotUrl:
+    "https://europe.api.riotgames.com/riot/account/v1/accounts/by-riot-id/Planted%20Player/EUW?api_key=RGAPI-0b9f6a52-6f0e-4c8e-9d2f-3a1c5e7b9d10",
+  riotApiKey: "RGAPI-0b9f6a52-6f0e-4c8e-9d2f-3a1c5e7b9d10",
+  riotMatchId: "EUW1_7012345678",
+  rsoCode: "dXJuOnBsYW50ZWQ6Y29kZTphYmNkZWZnaGlqa2xtbm9w",
+  rsoToken: "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJwbGFudGVkIn0.c2lnbmF0dXJlLXBsYW50ZWQ",
   databaseUrl: "postgresql://gaming_app:planted-password@db.example:6432/mytuums_gaming",
   sql: `select "display_name" from "platform_account" where "link_id" = $1`,
 };
@@ -136,10 +142,21 @@ describe("emitStructuredEvent", () => {
     ]);
   });
 
-  it.each(secrets)("never writes a planted %s", (kind, secret) => {
+  const EVENTS = [
+    undefined,
+    "riot_ingest_completed",
+    "riot_ingest_failed",
+    "riot_rate_limited",
+    "riot_backfill_step",
+    "opt_out_completed",
+    "public_profile_served",
+  ];
+  it.each(
+    secrets.flatMap(([kind, secret]) => EVENTS.map((event) => [kind, event, secret] as const)),
+  )("never writes a planted %s in %s", (kind, event, secret) => {
     const { lines, sink } = capture();
     const planted = {
-      event: secret,
+      event: event ?? secret,
       level: "error",
       service: secret,
       route: `/lol/euw/${secret}?q=${secret}`,
@@ -166,9 +183,33 @@ describe("emitStructuredEvent", () => {
     emitStructuredEvent(planted as never, sink);
     expect(lines).toHaveLength(1);
     expect(JSON.stringify(lines)).not.toContain(secret);
+    expect(lines[0]?.event.event).toBe(event ?? "[redacted]");
     expect(Object.keys(lines[0]?.event ?? {})).not.toContain("displayName");
     // JavaScript rounds a numeric SteamID, so the text check above would miss it.
     expect(lines[0]?.event.count).toBe("[redacted]");
+  });
+
+  it("keeps what the Riot events have to say", () => {
+    const { lines, sink } = capture();
+    const step: ObservabilityEvent = {
+      event: "riot_backfill_step",
+      level: "info",
+      service: "gaming-ingest",
+      provider: "riot",
+      scope: "riot_account",
+      outcome: "ok",
+      count: 20,
+    };
+    const served: ObservabilityEvent = {
+      event: "public_profile_served",
+      level: "info",
+      service: "stats-web",
+      route: `/lol/euw/${SECRETS.riotId}`,
+      cacheHit: true,
+    };
+    emitStructuredEvent(step, sink);
+    emitStructuredEvent(served, sink);
+    expect(lines.map(({ event }) => event)).toEqual([step, { ...served, route: "/lol/euw/*" }]);
   });
 
   it("reports a failure's safe details", () => {

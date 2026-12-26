@@ -1,4 +1,4 @@
-// The Phase 1A tables. TRD.md, "Data model", holds the reasons.
+// The tables. TRD.md, "Data model", holds the reasons.
 //
 // - IDs are text. Instants are `timestamptz(3)`.
 // - CHECK constraints, not Postgres enums.
@@ -6,8 +6,10 @@
 // - Text from a provider goes through `stripNul` of packages/providers before it is written.
 import { sql, type SQLWrapper } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
@@ -31,6 +33,13 @@ const ts = (name: string) => timestamp(name, { withTimezone: true, precision: 3,
  */
 export const lastPlayedOrNever = (lastPlayedAt: SQLWrapper) =>
   sql`coalesce(${lastPlayedAt}, to_timestamp(0))`;
+
+/**
+ * What `account_sync.scope` can be, by who reads it. Each list has a due index of its own, so
+ * that one queue never slows the other. A claim must name its list, or Postgres can use neither.
+ */
+export const STEAM_SYNC_SCOPES = ["profile", "library"] as const;
+export const RIOT_SYNC_SCOPES = ["riot_account", "lol", "tft"] as const;
 
 /** One row saying whose database this is. Only a migration writes it; the app login reads it. */
 export const environmentIdentity = pgTable(
@@ -166,7 +175,7 @@ export const accountSync = pgTable(
     platformAccountId: text("platform_account_id")
       .notNull()
       .references(() => platformAccount.id, { onDelete: "cascade" }),
-    scope: text("scope").notNull(),
+    scope: text("scope", { enum: [...STEAM_SYNC_SCOPES, ...RIOT_SYNC_SCOPES] }).notNull(),
     region: text("region"),
     platformRouting: text("platform_routing"),
     priorityTier: smallint("priority_tier").notNull().default(1),
@@ -190,12 +199,19 @@ export const accountSync = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.platformAccountId, t.scope] }),
-    index("account_sync_due_idx")
+    index("account_sync_steam_due_idx")
       .on(t.priorityTier, t.nextSyncAt)
-      .where(sql`${t.nextSyncAt} is not null`),
+      .where(sql`${t.nextSyncAt} is not null and ${t.scope} in ('profile', 'library')`),
+    index("account_sync_riot_due_idx")
+      .on(t.priorityTier, t.nextSyncAt)
+      .where(sql`${t.nextSyncAt} is not null and ${t.scope} in ('riot_account', 'lol', 'tft')`),
     index("account_sync_private_since_idx")
       .on(t.privateSince)
       .where(sql`${t.privateSince} is not null`),
+    check(
+      "account_sync_scope",
+      sql`${t.scope} in ('profile', 'library', 'riot_account', 'lol', 'tft')`,
+    ),
     check("account_sync_priority_tier", sql`${t.priorityTier} between 0 and 3`),
     check(
       "account_sync_source_state",
@@ -242,4 +258,139 @@ export const gameOwnership = pgTable(
       sql`${t.playtimeMinutes} >= 0 and ${t.playtime2wMinutes} >= 0`,
     ),
   ],
+);
+
+const riotGame = () => text("game", { enum: ["lol", "tft"] }).notNull();
+
+/**
+ * A match that at least one linked player played. Its start is in every key, so that the table
+ * can become one partition per month. Nothing changes a match once it is stored.
+ */
+export const match = pgTable(
+  "match",
+  {
+    id: text("id").notNull().$defaultFn(newId),
+    startedAt: ts("started_at").notNull(),
+    game: riotGame(),
+    platform: text("platform").notNull(),
+    providerMatchId: text("provider_match_id").notNull(),
+    queueId: integer("queue_id").notNull(),
+    patch: text("patch").notNull(),
+    durationSeconds: integer("duration_seconds").notNull(),
+    /** TFT only. */
+    setNumber: smallint("set_number"),
+    isRemake: boolean("is_remake").notNull().default(false),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.id, t.startedAt] }),
+    unique("match_provider_match_unique").on(t.providerMatchId, t.startedAt),
+    index("match_started_at_idx").on(t.startedAt, t.id),
+    check("match_game", sql`${t.game} in ('lol', 'tft')`),
+  ],
+);
+
+/**
+ * One player's side of a match. `platformAccountId` is null for everyone who is not linked, and
+ * nothing else here says who they are: never add a PUUID or a name.
+ */
+export const matchParticipant = pgTable(
+  "match_participant",
+  {
+    matchId: text("match_id").notNull(),
+    startedAt: ts("started_at").notNull(),
+    participantNo: smallint("participant_no").notNull(),
+    /** No cascade: whoever deletes an account calls `detachMatches` first, or Postgres refuses. */
+    platformAccountId: text("platform_account_id").references(() => platformAccount.id),
+    teamNo: smallint("team_no"),
+    result: text("result", { enum: ["win", "loss", "remake"] }),
+    placement: smallint("placement"),
+    unitId: text("unit_id"),
+    kills: integer("kills"),
+    deaths: integer("deaths"),
+    assists: integer("assists"),
+    cs: integer("cs"),
+    traits: jsonb("traits").$type<{ id: string; tier: number }[]>().notNull().default([]),
+  },
+  (t) => [
+    primaryKey({ columns: [t.matchId, t.startedAt, t.participantNo] }),
+    foreignKey({
+      name: "match_participant_match_fk",
+      columns: [t.matchId, t.startedAt],
+      foreignColumns: [match.id, match.startedAt],
+    }).onDelete("cascade"),
+    index("match_participant_account_idx")
+      .on(t.platformAccountId, t.startedAt, t.matchId)
+      .where(sql`${t.platformAccountId} is not null`),
+    check(
+      "match_participant_result",
+      sql`${t.result} is null or ${t.result} in ('win', 'loss', 'remake')`,
+    ),
+    check(
+      "match_participant_placement",
+      sql`${t.placement} is null or ${t.placement} between 1 and 8`,
+    ),
+  ],
+);
+
+/** Riot's own rank, never a computed one. */
+const rankColumns = () => ({
+  platformAccountId: text("platform_account_id")
+    .notNull()
+    .references(() => platformAccount.id, { onDelete: "cascade" }),
+  game: riotGame(),
+  queue: text("queue").notNull(),
+  region: text("region").notNull(),
+  tier: text("tier").notNull(),
+  division: text("division"),
+  leaguePoints: integer("league_points").notNull(),
+  wins: integer("wins").notNull(),
+  losses: integer("losses").notNull(),
+});
+
+export const currentRank = pgTable(
+  "current_rank",
+  { ...rankColumns(), capturedAt: ts("captured_at").notNull() },
+  (t) => [
+    primaryKey({ columns: [t.platformAccountId, t.game, t.queue] }),
+    check("current_rank_game", sql`${t.game} in ('lol', 'tft')`),
+  ],
+);
+
+/** The rank chart: the last rank read on each day, in UTC. */
+export const rankSnapshot = pgTable(
+  "rank_snapshot",
+  { ...rankColumns(), capturedOn: date("captured_on", { mode: "string" }).notNull() },
+  (t) => [
+    primaryKey({ columns: [t.platformAccountId, t.game, t.queue, t.capturedOn] }),
+    index("rank_snapshot_captured_on_idx").on(t.capturedOn),
+    check("rank_snapshot_game", sql`${t.game} in ('lol', 'tft')`),
+  ],
+);
+
+/** Accounts whose owner opted out, as a keyed hash. `keyVersion` says which key made it. */
+export const suppression = pgTable(
+  "suppression",
+  {
+    provider: text("provider", { enum: ["steam", "riot"] }).notNull(),
+    /** As in `platform_account`: whose IDs these are. */
+    idNamespace: text("id_namespace").notNull(),
+    keyVersion: smallint("key_version").notNull(),
+    accountHmac: text("account_hmac").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.provider, t.idNamespace, t.keyVersion, t.accountHmac] }),
+    check("suppression_provider", sql`${t.provider} in ('steam', 'riot')`),
+  ],
+);
+
+/** One row, in the key of every cached page: raising `epoch` makes all of them unreachable. */
+export const privacyEpoch = pgTable(
+  "privacy_epoch",
+  {
+    id: boolean("id").primaryKey().default(true),
+    epoch: bigint("epoch", { mode: "number" }).notNull().default(1),
+  },
+  (t) => [check("privacy_epoch_single_row", sql`${t.id}`)],
 );

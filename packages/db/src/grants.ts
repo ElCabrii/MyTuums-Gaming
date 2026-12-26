@@ -4,10 +4,33 @@ import pg from "pg";
 import * as schema from "./schema/index.js";
 
 const quote = pg.escapeIdentifier;
-const tables = Object.values(schema).filter((value) => is(value, PgTable));
-/** Named one by one, so nothing else that lands in `public` is ever shared. */
-const writableTables = tables.filter((table) => table !== schema.environmentIdentity);
-const list = (names: PgTable[]) => names.map((table) => quote(getTableName(table))).join(", ");
+
+type Schema = typeof schema;
+type TableName = {
+  [Name in keyof Schema]: Schema[Name] extends PgTable ? Name : never;
+}[keyof Schema];
+
+/**
+ * What the app login may do, table by table: a new table does not compile until it is here.
+ * `select ... for update` needs `update`, and a cascade needs nothing, because Postgres runs it
+ * as the owner of the table.
+ */
+const APP_PRIVILEGES = {
+  environmentIdentity: "select",
+  gameTitle: "select, insert",
+  gameExternalId: "select, insert, update",
+  platformAccount: "select, insert, update, delete",
+  endedLink: "select, insert, delete",
+  openidNonce: "select, insert, delete",
+  accountSync: "select, insert, update",
+  gameOwnership: "select, insert, update, delete",
+  match: "select, insert, delete",
+  matchParticipant: "select, insert, update, delete",
+  currentRank: "select, insert, update, delete",
+  rankSnapshot: "select, insert, update, delete",
+  suppression: "select, insert, delete",
+  privacyEpoch: "select, update",
+} satisfies Record<TableName, string>;
 
 /**
  * Gives the app login exactly what a request needs and takes back everything
@@ -36,10 +59,12 @@ export async function applyAppGrants(
     }
     await client.query(`grant connect on database ${database} to ${role}`);
     await client.query(`grant usage on schema public to ${role}`);
-    await client.query(`grant select on ${list([schema.environmentIdentity])} to ${role}`);
-    await client.query(
-      `grant select, insert, update, delete on ${list(writableTables)} to ${role}`,
-    );
+    for (const [name, table] of Object.entries(schema)) {
+      if (!is(table, PgTable)) continue;
+      // SAFETY: every table of the schema is a key of APP_PRIVILEGES, or this file does not compile.
+      const privileges = APP_PRIVILEGES[name as TableName];
+      await client.query(`grant ${privileges} on ${quote(getTableName(table))} to ${role}`);
+    }
     await client.query("commit");
   } catch (error) {
     await client.query("rollback").catch(() => {});

@@ -29,6 +29,13 @@
       "when": 1798105641412,
       "tag": "0003_sync-queue-and-indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798305806041,
+      "tag": "0004_riot-tables-and-sync-queues",
+      "breakpoints": true
     }
   ]
 }

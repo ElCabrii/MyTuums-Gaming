@@ -9,28 +9,56 @@ const tables = Object.values(schema)
   .filter((value) => is(value, PgTable))
   .map((table) => getTableConfig(table));
 
-test("the tables are those of Phase 1A", () => {
+test("the tables are those of Phase 1A and 1B", () => {
   expect(tables.map((table) => table.name).sort()).toEqual([
     "account_sync",
+    "current_rank",
     "ended_link",
     "environment_identity",
     "game_external_id",
     "game_ownership",
     "game_title",
+    "match",
+    "match_participant",
     "openid_nonce",
     "platform_account",
+    "privacy_epoch",
+    "rank_snapshot",
+    "suppression",
   ]);
 });
 
 test("columns use plain types: no enum, and every instant is timestamptz(3)", () => {
   const types = new Set(tables.flatMap(({ columns }) => columns.map((c) => c.getSQLType())));
   expect([...types].sort()).toEqual([
+    "bigint",
     "boolean",
+    "date",
     "integer",
     "jsonb",
     "smallint",
     "text",
     "timestamp (3) with time zone",
+  ]);
+});
+
+test("a match holds nothing that names a player who is not linked", () => {
+  const columnsOf = (name: string) =>
+    tables.find((table) => table.name === name)?.columns.map((column) => column.name);
+  expect(columnsOf("match_participant")).toEqual([
+    "match_id",
+    "started_at",
+    "participant_no",
+    "platform_account_id",
+    "team_no",
+    "result",
+    "placement",
+    "unit_id",
+    "kills",
+    "deaths",
+    "assists",
+    "cs",
+    "traits",
   ]);
 });
 

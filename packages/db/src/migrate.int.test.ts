@@ -31,7 +31,7 @@ test("an empty database is migrated once, however many runs start together", asy
         (select datlocale from pg_database where datname = current_database()) as locale`);
     return rows[0];
   }, database.migratorUrl);
-  expect(found).toEqual({ tables: 8, applied: 4, locale: "C.UTF-8" });
+  expect(found).toEqual({ tables: 14, applied: 5, locale: "C.UTF-8" });
   await check(database.appUrl);
 });
 
@@ -151,6 +151,11 @@ test("the app login can use the tables and nothing more", async () => {
     "update environment_identity set environment = 'preview'",
     "delete from environment_identity",
     "select * from drizzle.__drizzle_migrations",
+    // What only a migration may do, or nobody: a stored match never changes.
+    "update match set patch = ''",
+    "delete from privacy_epoch",
+    "insert into privacy_epoch (id) values (true)",
+    "update suppression set key_version = 2",
   ]) {
     await expect(
       withDb(appUrl, (db) => db.execute(statement)),
@@ -158,13 +163,34 @@ test("the app login can use the tables and nothing more", async () => {
     ).rejects.toMatchObject({ code: "42501" });
   }
   const { rows } = await withDb(appUrl, (db) =>
-    db.execute(`
-      select from pg_class
-      where relnamespace = 'public'::regnamespace and relkind = 'r'
-        and has_table_privilege(oid, 'SELECT') and has_table_privilege(oid, 'INSERT')
-        and has_table_privilege(oid, 'UPDATE') and has_table_privilege(oid, 'DELETE')`),
+    db.execute<{ name: string; privileges: string }>(`
+      select relname as name, string_agg(privilege, ' ' order by privilege) as privileges
+      from pg_class, unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE',
+        'REFERENCES', 'TRIGGER', 'MAINTAIN']) as privilege
+      where relnamespace = 'public'::regnamespace and relkind in ('r', 'p', 'v', 'm')
+        and has_table_privilege(oid, privilege)
+      group by relname`),
   );
-  expect(rows).toHaveLength(7);
+  expect(Object.fromEntries(rows.map(({ name, privileges }) => [name, privileges]))).toEqual({
+    account_sync: "INSERT SELECT UPDATE",
+    current_rank: "DELETE INSERT SELECT UPDATE",
+    ended_link: "DELETE INSERT SELECT",
+    environment_identity: "SELECT",
+    game_external_id: "INSERT SELECT UPDATE",
+    game_ownership: "DELETE INSERT SELECT UPDATE",
+    game_title: "INSERT SELECT",
+    match: "DELETE INSERT SELECT",
+    match_participant: "DELETE INSERT SELECT UPDATE",
+    openid_nonce: "DELETE INSERT SELECT",
+    platform_account: "DELETE INSERT SELECT UPDATE",
+    privacy_epoch: "SELECT UPDATE",
+    rank_snapshot: "DELETE INSERT SELECT UPDATE",
+    suppression: "DELETE INSERT SELECT",
+  });
+  const epoch = await withDb(appUrl, (db) =>
+    db.execute("update privacy_epoch set epoch = epoch + 1 returning id, epoch::int"),
+  );
+  expect(epoch.rows).toEqual([{ id: true, epoch: 2 }]);
 });
 
 test("a login that can do more than the app needs is refused", async () => {

@@ -12,15 +12,21 @@ const EVENTS = [
   "provider_call_failed",
   "stats_request_completed",
   "stats_request_failed",
+  "riot_ingest_completed",
+  "riot_ingest_failed",
+  "riot_rate_limited",
+  "riot_backfill_step",
+  "opt_out_completed",
+  "public_profile_served",
   "environment_mismatch",
   "db_query_failed",
   "db_slow_query",
 ] as const;
 const LEVELS = ["info", "warn", "error"] as const;
-const SERVICES = ["gaming-api", "stats-web"] as const;
+const SERVICES = ["gaming-api", "gaming-ingest", "stats-web"] as const;
 const CALLERS = ["core-app", "core-jobs", "stats-web"] as const;
 const PROVIDERS = ["steam", "riot", "igdb"] as const;
-const SYNC_SCOPES = ["profile", "library"] as const;
+const SYNC_SCOPES = ["profile", "library", "riot_account", "lol", "tft"] as const;
 
 export type ObservabilityEventName = (typeof EVENTS)[number];
 export type ObservabilityService = (typeof SERVICES)[number];

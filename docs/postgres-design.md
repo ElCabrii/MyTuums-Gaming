@@ -47,8 +47,12 @@ transaction, and its locks would stay ([set them once](operations.md#2-the-time-
 | `game_ownership_external_id_idx`                      | the foreign key to the game                     |
 | `game_external_id_pending_idx`, only `pending`        | games that wait for their IGDB match            |
 | `game_external_id_miss_idx`, only `miss`              | games that IGDB did not know, longest ago first |
-| `account_sync_due_idx`, only with a next sync         | the queue of the Cron                           |
+| `account_sync_steam_due_idx`, only due Steam scopes   | the queue of Steam's Cron                       |
+| `account_sync_riot_due_idx`, only due Riot scopes     | the queue of Riot's Cron                        |
 | `account_sync_private_since_idx`, only private ones   | libraries whose seven days may be over          |
+| `match_started_at_idx`                                | the deletion of matches after 13 months         |
+| `match_participant_account_idx`, only linked players  | the matches of an account, newest first         |
+| `rank_snapshot_captured_on_idx`                       | the deletion of rank points after 13 months     |
 
 - **`recent` is an index on an expression**, `coalesce(last_played_at, to_timestamp(0))`. A
   game never played counts as 1970, so it sorts last, and one plain comparison finds the next
@@ -62,8 +66,8 @@ transaction, and its locks would stay ([set them once](operations.md#2-the-time-
   every game of a large library. So a search and a sort by name see Steam's name, not the title's.
 
 `apps/gaming-api/tests/service.int.test.ts` asks Postgres for its plan, and fails when a
-library page or the search for private libraries stops using its index, or when a page reads
-the titles of other games.
+library page, the search for private libraries or Steam's queue stops using its index, when a page
+reads the titles of other games, or when Steam's queue reads a row of Riot's.
 
 ## Syncs write only what changed
 
@@ -83,6 +87,10 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
 `account_sync.next_sync_at` is when an account is read next. The Cron takes due rows with
 `for update skip locked` and a lease, so two runs never take the same one.
 
+- **Steam and Riot share the table, not the queue.** `scope` is `profile` or `library` for Steam
+  (`STEAM_SYNC_SCOPES`), and `riot_account`, `lol` or `tft` for Riot (`RIOT_SYNC_SCOPES`). Each
+  list has its own index, and a claim names its list, even when it filters on the provider too.
+  Without that, 20,000 due Riot rows are all read before the first one of Steam.
 - **It is null while an account is paused or its sync is off**, which keeps the row out of the
   index and out of the queue.
 - **Resuming sets it to a day after the last success**, or to now if there was none. When the
@@ -104,6 +112,9 @@ If Postgres still has to stop one of them, `withDb` runs the transaction again, 
 times in all. The callback of a transaction must therefore change nothing outside the
 database.
 
+`match` cannot be locked with `for update`: the app login has no right to change it. Lock its
+`match_participant` rows, by match, start and number, as `detachMatches` does.
+
 The Cron claims games for IGDB with `for no key update skip locked`. A plain `for update` would
 hold up each sync that adds one of them to a library: its foreign key locks the game's row.
 
@@ -124,14 +135,50 @@ that is out of order, and `migrateDatabase` refuses a database that would skip o
 runs any. Delete yours and generate it again. If another environment already ran it, keep it and
 repair this database instead.
 
+## Rights of the app login
+
+`packages/db/src/grants.ts` gives `gaming_app` these rights and takes back all others at every
+deploy. A new table does not compile until it has its line there. A cascade needs no right.
+
+| Tables                                                                                     | Read | Add | Change | Delete |
+| ------------------------------------------------------------------------------------------ | ---- | --- | ------ | ------ |
+| `environment_identity`                                                                     | yes  |     |        |        |
+| `privacy_epoch`                                                                            | yes  |     | yes    |        |
+| `game_title`                                                                               | yes  | yes |        |        |
+| `game_external_id`, `account_sync`                                                         | yes  | yes | yes    |        |
+| `ended_link`, `openid_nonce`, `match`, `suppression`                                       | yes  | yes |        | yes    |
+| `platform_account`, `game_ownership`, `match_participant`, `current_rank`, `rank_snapshot` | yes  | yes | yes    | yes    |
+
+A rollback keeps the newest rights. So take one away only when the version before does not use it
+either.
+
+## Phase 1B: the tables of Riot
+
+The tables exist, and nothing writes them yet.
+
+- **`match` and `match_participant`** hold each match once, and one row per player.
+  `platform_account_id` is null for a player who is not linked. No column can hold their PUUID or
+  their name.
+- **`current_rank` and `rank_snapshot`** hold the rank now, and one point per day (UTC) for the
+  chart.
+- **`suppression`** holds the accounts that opted out, as an HMAC only. `key_version` says which key
+  made it, and `id_namespace` whose IDs it covers, as in `platform_account`.
+- **`privacy_epoch`** has one row, which its migration adds. The epoch is part of the key of every
+  cached page, so raising it empties the cache.
+
+An account that still has matches cannot be deleted: the foreign key has no cascade, because a
+cascade would leave matches that belong to nobody. `detachMatches` goes first. It deletes each match
+with no other linked player and takes the account out of the rest. `deleteExpiredHistory`
+deletes what is older than 13 months, a batch at a time.
+
 ## Phase 1B: ready for partitions
 
-Nothing here is built yet. Matches are kept for 13 months. One day it will be cheaper to drop
+Matches are kept for 13 months. One day it will be cheaper to drop
 a month than to delete its rows, and that needs a table with one partition per month.
 
 Postgres cannot turn a table into a partitioned one. It can attach an existing table as the
 first partition, if every primary key and unique rule already contains the date that the
-partitions split on. So, from the first migration of `match` and `match_participant`:
+partitions split on. So, since the first migration of `match` and `match_participant`:
 
 - both tables hold the start of the match, and it is part of every primary key, unique rule
   and foreign key between them. The start of a match never changes, so the pair is as unique

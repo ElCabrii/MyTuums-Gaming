@@ -11,6 +11,8 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
 | `src/database-url.ts`         | which database URL each environment accepts                                                                                           |
 | `src/environment-identity.ts` | the check that a connected database and login are the right ones                                                                      |
 | `src/request-database.ts`     | `withDb`: one connection for one unit of work, its deadline, retries                                                                  |
+| `src/gaming-db.ts`            | `withGamingDb`: `withDb` on the database of this environment only, until the caller's deadline                                        |
+| `src/match-lifetime.ts`       | `detachMatches` for an unlink or an opt-out, and the deletion after 13 months                                                         |
 | `src/link-lock.ts`            | the lock that linking and unlinking share                                                                                             |
 | `src/grants.ts`               | what the app login may do                                                                                                             |
 | `src/migrate.ts`              | `migrateDatabase`: migrations, then the identity row, then grants; `pendingMigrations` only lists them                                |
@@ -28,8 +30,9 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
   unlinks. The unlink writes `ended_link`; the link refuses an ID it finds there.
 - **Errors leave `withDb` as `DatabaseError`**, with a code and no SQL, value or
   host. Inside the callback, read a code with `safeErrorDetails(error).dbCode`.
-- **The app login never owns anything.** Grants name each table, so a new table is
-  reachable only after `migrateDatabase` runs.
+- **The app login never owns anything.** `APP_PRIVILEGES` in `src/grants.ts` names
+  the rights on each table, so a new table is reachable only once it is there and `migrateDatabase`
+  has run.
 - **Only a local database whose name ends in `_test` may be dropped by a test.**
 - **`withDb` cuts a statement off** after ten seconds, or at the `deadline` it is given,
   which covers all the statements together. A cut-off one leaves as `ETIMEDOUT`, and so
@@ -42,6 +45,10 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
   the database that refuses it instead.
 - **An index on an expression serves only that same expression.** Sort and compare the
   recent library with `lastPlayedOrNever`, which `game_ownership_recent_idx` holds.
+- **A claim from `account_sync` names its scopes**, `STEAM_SYNC_SCOPES` or `RIOT_SYNC_SCOPES`. Each
+  list has its own index, so one provider's queue never slows the other's.
+- **`match_participant` never holds a PUUID or a name.** Call `detachMatches` before deleting a
+  Riot account.
 - Provider text goes through `stripNul`, in `packages/providers`, before it is written.
 
 ## Commands

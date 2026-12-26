@@ -1,10 +1,9 @@
 import type { StatsPublicProps, StatsPublicService } from "@mytuums-gaming/contract";
-import { DatabaseError } from "@mytuums-gaming/db";
+import { DatabaseError, withGamingDb } from "@mytuums-gaming/db";
 import { reportBackendFailure } from "@mytuums-gaming/observability";
 import { sql } from "drizzle-orm";
 import * as z from "zod";
 import type { GamingEnv } from "./config.js";
-import { withGamingDb } from "./db-guard.js";
 import { failure, runRpc, success } from "./rpc.js";
 
 /** What `StatsPublicService` answers. Phase 1A has only `health`. */

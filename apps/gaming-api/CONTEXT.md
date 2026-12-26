@@ -9,7 +9,6 @@ a call, in a link and in a run of the Cron is in
 | ------------------------- | -------------------------------------------------------------------------------------- |
 | `src/index.ts`            | the two entrypoints and the Cron trigger                                               |
 | `src/rpc.ts`              | `runRpc`: who may call, valid input, maintenance, and what a failure becomes           |
-| `src/db-guard.ts`         | `withGamingDb`: the right database, and only until the caller's deadline               |
 | `src/internal-service.ts` | what each method does for MyTuums                                                      |
 | `src/public-service.ts`   | what each method does for `stats-web`                                                  |
 | `src/cursor.ts`           | the cursors of a library's pages                                                       |
@@ -19,7 +18,7 @@ a call, in a link and in a run of the Cron is in
 
 ## Invariants
 
-- **Give `withGamingDb` the RPC context.** It then opens no connection after the
+- **Give `withGamingDb`, of `packages/db`, the RPC context.** It then opens no connection after the
   caller's deadline, and cuts off one still opening or a statement still running.
   The caller gets `UNAVAILABLE`. A write goes through `commitInTime`, which checks the deadline once
   more just before the commit.
@@ -28,6 +27,8 @@ a call, in a link and in a run of the Cron is in
 - **Lock `platform_account` before its `account_sync` rows, and take
   `game_external_id` rows in the text order of their IDs** (`byText`). Two writers
   could otherwise deadlock.
+- **Steam's claim names `STEAM_SYNC_SCOPES`.** Its index holds only those, so Riot's queue costs it
+  nothing.
 - **A sync writes only what changed.** It compares Steam's answer with the stored rows
   while it holds the account's lock, so `synced_at` is when a row last changed.
 - **Only a full reading removes a game**, a library is empty only when two of them in a

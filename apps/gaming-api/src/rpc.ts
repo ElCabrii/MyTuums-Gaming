@@ -7,12 +7,11 @@ import {
   type RpcResult,
   type StatsPublicProps,
 } from "@mytuums-gaming/contract";
-import { EnvironmentMismatchError } from "@mytuums-gaming/db";
+import { DeadlinePassed, EnvironmentMismatchError } from "@mytuums-gaming/db";
 import { emitStructuredEvent, reportBackendFailure } from "@mytuums-gaming/observability";
 import type { ProviderError } from "@mytuums-gaming/providers";
 import * as z from "zod";
 import { readConfig, type GamingConfig, type GamingEnv } from "./config.js";
-import { DeadlinePassed } from "./db-guard.js";
 
 export type CallerProps = GamingInternalProps | StatsPublicProps;
 const callerPropsSchema = z.union([gamingInternalPropsSchema, statsPublicPropsSchema]);
