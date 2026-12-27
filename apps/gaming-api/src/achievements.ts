@@ -77,7 +77,7 @@ export function findUncountedGames(db: Pick<Database, "select">, accountId: stri
 }
 export type UncountedGame = Awaited<ReturnType<typeof findUncountedGames>>[number];
 
-/** A game played while Steam answered is left to be counted again. */
+/** A game played while Steam answered is left to be counted again, and one removed since stays empty. */
 export async function storeCounts(
   tx: Transaction,
   accountId: string,
@@ -102,7 +102,7 @@ export async function storeCounts(
       ${column(({ count }) => count?.total ?? null)}::int[]
     ) as counted (external_id, playtime_minutes, unlocked, total)
     where owned.platform_account_id = ${accountId} and owned.provider = 'steam'
-      and owned.external_id = counted.external_id
+      and owned.external_id = counted.external_id and owned.removed_at is null
       and owned.playtime_minutes = counted.playtime_minutes`);
 }
 

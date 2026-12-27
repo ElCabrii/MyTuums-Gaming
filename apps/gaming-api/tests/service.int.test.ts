@@ -1049,7 +1049,7 @@ describe("the library", () => {
 
 describe("achievements", () => {
   const QUESTION = "GetTopAchievementsForGames";
-  const { matched, alsoMatched, noneUnlocked, zeroAchievements, unknown, omitted } =
+  const { matched, alsoMatched, noneUnlocked, zeroAchievements, unknown, omitted, failing } =
     MOCK_STEAM_APPS;
   const preferences = (
     linkId: string,
@@ -1311,6 +1311,56 @@ describe("achievements", () => {
     await preferences(linkId, 1, on);
     await runCron(env);
     expect((await counts())[omitted]).toEqual([3, 4, true]);
+  });
+
+  test("of every other game are counted when Steam always fails for one", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    const healthy = Array.from({ length: 129 }, (_, index) => String(2000 + index));
+    await own([failing, ...healthy]);
+    // The first one asked about, each time.
+    const known = { achievementsUnlocked: 3, achievementsTotal: 4 };
+    await change(failing, { ...known, lastPlayedAt: new Date() });
+    await preferences(linkId, 1, on);
+    // 100, 50, 25, 12, 6, 3 and 1 games fail, then 1, 100 and the last 29 are counted.
+    for (let run = 0; run < 10; run += 1) await runWith("achievements");
+    expect(await syncOf("achievements")).toMatchObject({ failures: 0, nextSyncAt: null });
+    expect(questions()).toBe(10);
+    expect(await counts()).toEqual({
+      ...Object.fromEntries([matched, ...healthy].map((id) => [id, [12, 50, true]])),
+      [failing]: [3, 4, true],
+      [alsoMatched]: NOTHING,
+    });
+
+    await preferences(linkId, 2, off);
+    expect((await counts())[failing]).toEqual(NOTHING);
+  });
+
+  test("are not passed over when Steam refuses for a reason that is not the game's", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    await preferences(linkId, 1, on);
+    await inDb((db) =>
+      db.update(platformAccount).set({ providerAccountId: MOCK_STEAM_IDS.rateLimited }),
+    );
+    await inDb((db) =>
+      db.update(accountSync).set({ failures: 7 }).where(eq(accountSync.scope, "achievements")),
+    );
+    await runWith("achievements");
+    expect(await syncOf("achievements")).toMatchObject({ failures: 8 });
+    expect((await counts())[matched]).toEqual(NOTHING);
+  });
+
+  test("are not stored for a game removed while Steam answered", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    await preferences(linkId, 1, on);
+    providers.during.set(QUESTION, async () => {
+      await change(matched, { removedAt: new Date() });
+    });
+    await runCron(env);
+    expect(questions()).toBe(1);
+    expect((await counts())[matched]).toEqual(NOTHING);
   });
 
   test("of 250 games take three questions, the last played first", async () => {

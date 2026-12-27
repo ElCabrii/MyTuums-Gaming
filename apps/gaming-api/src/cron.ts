@@ -20,6 +20,7 @@ import {
   type AchievementCount,
   type IgdbExternalClient,
   type IgdbSteamMatch,
+  type ProviderErrorCode,
   type SteamGame,
   type SteamPlayerSummary,
   type SteamWebApiClient,
@@ -141,7 +142,10 @@ function claimDueSyncs(db: Database) {
     return due.map((row) => ({ ...row, cursor: syncCursorSchema.parse(row.cursor), leaseId }));
   });
 }
-type Claim = Awaited<ReturnType<typeof claimDueSyncs>>[number];
+type Claim = Awaited<ReturnType<typeof claimDueSyncs>>[number] & {
+  /** The only game that Steam is asked about, once halving has come down to one. */
+  loneGame?: UncountedGame;
+};
 
 /**
  * Ends the lease with what `work` returns. Does nothing when the account was
@@ -190,14 +194,30 @@ const succeeded = (update: SyncUpdate): SyncUpdate => ({
   ...update,
 });
 
+/** What the game asked about can cause. A refused key, a rate limit or no network is never its fault. */
+const GAME_FAULTS: ReadonlySet<string> = new Set<ProviderErrorCode>([
+  "SERVER_ERROR",
+  "TIMEOUT",
+  "TOO_LARGE",
+  "BAD_RESPONSE",
+]);
+
 function recordFailure(db: Database, claim: Claim, code: string, retryAfterSeconds = 0) {
   const failures = claim.failures + 1;
   const backoffMs = Math.min(5 * MINUTE_MS * 2 ** Math.min(failures - 1, 10), DAY_MS);
-  return finish(db, claim, () => ({
-    failures,
-    lastErrorCode: code,
-    nextSyncAt: inAbout(Math.max(backoffMs, retryAfterSeconds * 1000)),
-  }));
+  return finish(db, claim, async (tx) => {
+    // Without an answer it keeps its counts, but the next try goes on to the other games.
+    // shortcut: when Steam is down for hours, this also passes over a good game at each try. It is
+    // counted once it is played again, or after a month if it had counts.
+    if (claim.loneGame && GAME_FAULTS.has(code)) {
+      await storeCounts(tx, claim.accountId, [claim.loneGame], new Map());
+    }
+    return {
+      failures,
+      lastErrorCode: code,
+      nextSyncAt: inAbout(Math.max(backoffMs, retryAfterSeconds * 1000)),
+    };
+  });
 }
 
 /** One run of the Cron: its configuration, its Steam client and its totals. */
@@ -613,7 +633,7 @@ function claimAchievements(db: Database) {
       const limit = Math.max(1, Math.floor(GAMES_PER_COUNT / 2 ** row.failures));
       const games = await findUncountedGames(tx, row.accountId, limit);
       claims.push({
-        claim: { ...row, cursor: {}, leaseId },
+        claim: { ...row, cursor: {}, leaseId, loneGame: limit === 1 ? games[0] : undefined },
         games,
         hasMore: games.length === limit,
       });

@@ -309,6 +309,14 @@ the files, the variables **and the secrets** of its time. The database stays as 
    says `ok`.
 5. Revert the change on `main`, or the next deploy brings the problem back.
 
+**Once MyTuums sends `syncAchievements`, never roll `gaming-api` back to a version before contract
+`1.2.0`.** An older one ignores the field and still confirms the revision, so somebody who turns achievements off would
+keep their counts here, and MyTuums would believe them erased. Deploy a fix instead, with
+`--ingest=paused` if the counting is the problem. If it was rolled back all the same, deploy `1.2.0` or
+newer again, then raise every revision in MyTuums, with the `update user_gaming_account` that its own
+`docs/operations.md` gives for a restored database. MyTuums then sends every choice again. Sent under
+the same revision, a choice changes nothing here.
+
 **`gaming-ingest` cannot go back past a change of its Durable Object classes**, the one that created
 `RateLimitCoordinator` included
 ([Cloudflare refuses it](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)).

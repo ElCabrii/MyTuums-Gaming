@@ -47,7 +47,8 @@ a call, in a link and in a run of the Cron is in
   of a game that waits to be counted again, and ends the lease, so that an answer on its way is dropped.
   Without `syncAchievements`, `updateLinkPreferences` changes nothing of it.
 - **Only a private answer erases stored achievements**: `200`, `x-eresult: 15` and `{}`. After any other
-  failure they stay, and the next question has half as many games.
+  failure they stay, and the next question has half as many games. A single game that still fails is
+  passed over, or it would hold up all the others.
 - **A game without achievements has empty counts and an `achievements_checked_at`**, so nobody asks about
   it again before it is played.
 - **`recent` sorts and compares on `lastPlayedOrNever`**, the expression in

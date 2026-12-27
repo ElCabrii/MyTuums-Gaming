@@ -40,6 +40,8 @@ export const MOCK_STEAM_APPS = {
   unknown: "1000004",
   /** Left out of an answer that has the others. */
   omitted: "1000005",
+  /** Makes every question about achievements that names it fail. */
+  failing: "1000006",
 } as const;
 
 const mockPuuid = (name: string) => `mock-${name}-`.padEnd(78, "0");
@@ -653,6 +655,7 @@ function achievements(query: URLSearchParams): MockReply {
     return refuse(501, "The mock expects max_achievements=10000.");
   }
   if (steamId === MOCK_STEAM_IDS.serverError) return text(500, "mock failure");
+  if (steamId === MOCK_STEAM_IDS.rateLimited) return text(429, "");
   const { privateLibrary, achievementsPrivate, achievementsEmpty } = MOCK_STEAM_IDS;
   const isPrivate = steamId === privateLibrary || steamId === achievementsPrivate;
   if (isPrivate || steamId === achievementsEmpty) {
@@ -661,6 +664,7 @@ function achievements(query: URLSearchParams): MockReply {
   }
   const appIds = [...query].filter(([name]) => /^appids\[\d+\]$/.test(name)).map(([, id]) => id);
   if (appIds.length === 0 || appIds.length > 100) return refuse(400, "1 to 100 appids.");
+  if (appIds.includes(MOCK_STEAM_APPS.failing)) return text(500, "mock failure");
 
   const isOversized = steamId === MOCK_STEAM_IDS.achievementsOversized;
   const unlocked = Array.from({ length: 12 }, (_, index) => ({
