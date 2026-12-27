@@ -1710,45 +1710,55 @@ test("a library page and the private sweep read only what they need, whatever th
   }
 });
 
-test("one game of ten accounts costs the same, however many own it or how much they own", async () => {
+test("one game of 10 or 200 accounts costs the same, however many own it or how much they own", async () => {
   await withDb(database.migratorUrl, async (db) => {
+    // For 200 links, Postgres scans account_sync while it is small: with 20,000 accounts it still does.
     await db.execute(sql`
       insert into platform_account
         (id, link_id, provider_account_id, provider, display_name, linked_at)
       select id, id, id, 'steam', '', now()
-      from (select lpad(n::text, 16, '0') as id from generate_series(1, 20000) as n) as account`);
+      from (select lpad(n::text, 16, '0') as id from generate_series(1, 40000) as n) as account`);
     await db.execute(sql`
       insert into account_sync (platform_account_id, scope, source_state)
-      select id, 'library', 'visible' from platform_account`);
+      select id, scope, 'visible'
+      from platform_account, (values ('library'), ('profile')) as part (scope)`);
     await db.execute(sql`
       insert into game_title (id, name, igdb_id)
       select 'igdb-' || n, 'Title ' || n, n from generate_series(1, 5000) as n`);
     await db.execute(sql`
       insert into game_external_id (provider, external_id, igdb_status, game_title_id)
       select 'steam', n, 'matched', 'igdb-' || n from generate_series(1, 5000) as n`);
-    // Everyone owns game 1, and the ten that are asked about own 3,000 games each. The playtimes
-    // differ, or Postgres has no reason to walk a library in their order.
+    // Everyone owns game 1, and the first ten own 3,000 games each. The playtimes differ, or
+    // Postgres has no reason to walk a library in their order.
     await db.execute(sql`
       insert into game_ownership (platform_account_id, provider, external_id, playtime_minutes, synced_at)
       select lpad(account::text, 16, '0'), 'steam', game, (game * 7919 + account) % 10007, now()
-      from generate_series(1, 20000) as account,
+      from generate_series(1, 40000) as account,
         generate_series(1, case when account <= 10 then 3000 else 1 end) as game`);
     await db.execute(
       sql`analyze platform_account, account_sync, game_title, game_external_id, game_ownership`,
     );
   });
-  const linkIds = Array.from({ length: 10 }, (_, index) => String(index + 1).padStart(16, "0"));
-  const plan = await explain((db) => findSteamGame(db, { linkIds, igdbId: 1 }));
-  expect(plan).not.toContain("Seq Scan");
-  expect(plan).toContain(
-    "using game_ownership_platform_account_id_provider_external_id_pk on game_ownership",
-  );
-  const [, rows, loops] = / on game_ownership .*actual .*rows=(\S+) loops=(\d+)/.exec(plan) ?? [];
-  expect(Number(rows) * Number(loops)).toBe(10);
-  // The first line of the plan counts the pages of all the others. It is about 85.
-  const [, hit, read = 0] = /Buffers: shared hit=(\d+)(?: read=(\d+))?/.exec(plan) ?? [];
-  expect(Number(hit) + Number(read)).toBeLessThan(150);
-  expect(await inDb((db) => findSteamGame(db, { linkIds, igdbId: 1 }))).toHaveLength(10);
+  // The buffers are about 100 and 1,620.
+  for (const { links, maxBuffers } of [
+    { links: 10, maxBuffers: 150 },
+    { links: 200, maxBuffers: 2500 },
+  ]) {
+    const linkIds = Array.from({ length: links }, (_, index) =>
+      String(index + 1).padStart(16, "0"),
+    );
+    const plan = await explain((db) => findSteamGame(db, { linkIds, igdbId: 1 }));
+    expect(plan).not.toContain("Seq Scan");
+    expect(plan).toContain(
+      "using game_ownership_platform_account_id_provider_external_id_pk on game_ownership",
+    );
+    const [, rows, loops] = / on game_ownership .*actual .*rows=(\S+) loops=(\d+)/.exec(plan) ?? [];
+    expect(Number(rows) * Number(loops)).toBe(links);
+    // The first line of the plan counts the pages of all the others.
+    const [, hit, read = 0] = /Buffers: shared hit=(\d+)(?: read=(\d+))?/.exec(plan) ?? [];
+    expect(Number(hit) + Number(read)).toBeLessThan(maxBuffers);
+    expect(await inDb((db) => findSteamGame(db, { linkIds, igdbId: 1 }))).toHaveLength(links);
+  }
 });
 
 test("a game IGDB did not know is looked up again after a month", async () => {

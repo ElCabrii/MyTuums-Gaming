@@ -244,12 +244,11 @@ describe("since 1.3.0", () => {
     expectTypeOf<Omit<GamingInternalService, "getGameData">>().toExtend<GamingInternalService>();
   });
 
-  it("asks for one game of one to ten links", () => {
+  it("asks for one game of at least one link", () => {
     const input = { linkIds: [LINK_ID], igdbId: 2 ** 31 - 1 };
     expect(getGameData.input.parse(input)).toEqual(input);
     for (const bad of [
       { linkIds: [] },
-      { linkIds: Array<string>(11).fill(LINK_ID) },
       { linkIds: ["short"] },
       { igdbId: 0 },
       { igdbId: 2 ** 31 },
@@ -278,6 +277,26 @@ describe("since 1.3.0", () => {
     const none = { ...steam, achievements: { unlocked: 0, total: 0 } };
     expect(getGameData.result.safeParse(ok({ items: [none] })).success).toBe(false);
   });
+});
+
+it("since 1.4.0, takes 200 links for one game, and still ten for every other method", () => {
+  const { getGameData, getSharedMatches, listRecentMatches } = gamingInternalPhase1bContract;
+  const links = (count: number) => Array<string>(count).fill(LINK_ID);
+  const game = (count: number) => ({ linkIds: links(count), igdbId: 2963 });
+  expect(getGameData.input.safeParse(game(200)).success).toBe(true);
+  expect(getGameData.input.safeParse(game(201)).success).toBe(false);
+
+  const page = { limit: 20 };
+  const shared = { ...page, viewerLinkIds: links(10), targetLinkIds: links(10) };
+  for (const [method, accepted, refused] of [
+    [getUserGamingSummary, { linkIds: links(10) }, { linkIds: links(11) }],
+    [listRecentMatches, { ...page, linkIds: links(10) }, { ...page, linkIds: links(11) }],
+    [getSharedMatches, shared, { ...shared, viewerLinkIds: links(11) }],
+    [getSharedMatches, shared, { ...shared, targetLinkIds: links(11) }],
+  ] as const) {
+    expect(method.input.safeParse(accepted).success).toBe(true);
+    expect(method.input.safeParse(refused).success).toBe(false);
+  }
 });
 
 describe("a Riot link", () => {

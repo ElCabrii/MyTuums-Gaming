@@ -51,9 +51,10 @@ a call, in a link and in a run of the Cron is in
   passed over, or it would hold up all the others.
 - **A game without achievements has empty counts and an `achievements_checked_at`**, so nobody asks about
   it again before it is played.
-- **`getGameData` (contract `1.3.0`) answers for the links it is given, and cannot know who asks.**
-  MyTuums sends only the person's own. Of several Steam apps of one IGDB game, the most played gives both
-  the playtime and the achievements. `RIOT_GAMES` ties IGDB's `115` to `lol` and `120176` to `tft`.
+- **`getGameData` answers for the links it is given, up to 200 since contract `1.4.0`, and cannot know
+  who asks.** MyTuums sends the person's own, or those of others, once it alone has decided that this
+  person may see them. Of several Steam apps of one IGDB game, the most played gives both the playtime
+  and the achievements. `RIOT_GAMES` ties IGDB's `115` to `lol` and `120176` to `tft`.
   An account that is paused, private or not read yet is left out: no item never means "unranked".
 - **`steam_sync_completed` of `achievements` says `private` when Steam answered so**, with a `count` of 0.
   `ok` comes with how many games were checked.
