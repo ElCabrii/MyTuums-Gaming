@@ -12,7 +12,7 @@
   "minify": true,
   "upload_source_maps": true,
   "triggers": { "crons": ["* * * * *"] },
-  // One object per Riot host. The code puts each in the EU: no setting here can.
+  // One object per key and Riot host. The code puts each in the EU: no setting here can.
   "durable_objects": {
     "bindings": [{ "name": "RATE_LIMITS", "class_name": "RateLimitCoordinator" }],
   },

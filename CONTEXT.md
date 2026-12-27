@@ -48,6 +48,7 @@ nothing ([context](.github/CONTEXT.md)).
 | How a real player's page is found or kept       | `apps/stats-web/src/profiles.tsx`                                                                                                             |
 | Host, Access check, security headers            | `apps/stats-web/src/handler.ts` and `access.ts`; the headers also in `apps/stats-web/public/_headers`                                         |
 | A Worker variable, binding or secret name       | all three `wrangler*.jsonc` of that app, and the list in `docs/operations.md`                                                                 |
+| The name of a champion or a TFT trait           | `sync-ddragon` of `apps/stats-web` ([when to run it](docs/operations.md#update-riots-names))                                                  |
 | A new logged event or field                     | `packages/observability/src/events.ts`; a new field needs its own check there                                                                 |
 | A new readable route in logs                    | the word lists in `packages/observability/src/route.ts`; until then it logs as `*`                                                            |
 | What a deploy checks, and its order             | `packages/db/scripts/deploy.ts`                                                                                                               |
@@ -110,11 +111,12 @@ nothing ([context](.github/CONTEXT.md)).
 
 ## Generated files
 
-| File                                          | Produced by          |
-| --------------------------------------------- | -------------------- |
-| `packages/contract/contract-hash.json`        | `pnpm contract:hash` |
-| `packages/db/drizzle-pg/`                     | `pnpm db:generate`   |
-| `apps/stats-web/src/paraglide/` (git-ignored) | `pnpm build`         |
+| File                                          | Produced by                        |
+| --------------------------------------------- | ---------------------------------- |
+| `packages/contract/contract-hash.json`        | `pnpm contract:hash`               |
+| `packages/db/drizzle-pg/`                     | `pnpm db:generate`                 |
+| `apps/stats-web/src/paraglide/` (git-ignored) | `pnpm build`                       |
+| `apps/stats-web/src/riot-names.json`          | `sync-ddragon` of `apps/stats-web` |
 
 `tools/oxlint/anti-slop` is copied from MyTuums. Update it there first. `.agents/skills` holds
 guides to Postgres, Vitest and Hono, copied from public repositories

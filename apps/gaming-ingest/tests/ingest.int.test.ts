@@ -29,7 +29,7 @@ let riot: MockProviderServer;
 let env: IngestVariables;
 const logged: string[] = [];
 
-/** What was asked of Riot, as "<host> <method>". */
+/** What was asked of Riot, as "<key slot>:<host> <method>". */
 const asked: string[] = [];
 /** Runs once Riot has answered this method, and before anything of the answer is stored. */
 const afterAnswer = new Map<string, () => Promise<void> | void>();
@@ -45,10 +45,10 @@ const queueOf = (priority: Priority) => ({
   },
 });
 const bindings: IngestBindings = {
-  limiterOf: (host) => ({
+  limiterOf: (name) => ({
     acquire(request) {
       const lease = limiter.acquire(request, Date.now());
-      if (lease.granted) asked.push(`${host} ${request.method}`);
+      if (lease.granted) asked.push(`${name} ${request.method}`);
       return lease;
     },
     async report(report) {
@@ -232,7 +232,11 @@ describe("a first sync", () => {
   test("finds the name, where each game is played, the ranks and the matches", async () => {
     const id = await link("both");
     expect(await deliver(syncOf(id, "riot_account"))).toBe("acked");
-    expect(asked).toEqual(["europe account", "europe active_region", "europe active_region"]);
+    expect(asked).toEqual([
+      "shared:europe account",
+      "shared:europe active_region",
+      "shared:europe active_region",
+    ]);
     expect(await accountRow(id)).toMatchObject({
       displayName: "Mock both",
       tagLine: "MOCK",
@@ -302,9 +306,40 @@ describe("a first sync", () => {
     const id = await linkAndSync("tftOnly");
     expect((await syncRows(id)).map((row) => row.scope)).toEqual(["riot_account", "tft"]);
     expect(await syncRow(id, "tft")).toMatchObject({ region: "oce", platformRouting: "oc1" });
-    expect(asked.slice(3)).toEqual(["oc1 tft_league", "sea tft_match_ids", "sea tft_match"]);
+    expect(asked.slice(3)).toEqual([
+      "shared:oc1 tft_league",
+      "shared:sea tft_match_ids",
+      "shared:sea tft_match",
+    ]);
     expect(await matchesOf(id)).toEqual([MATCHES.tftOceania]);
   });
+});
+
+test("with a key for each game, no call of one is sent or counted with the key of the other", async () => {
+  env = { ...env, RIOT_LOL_API_KEY: "lol-key", RIOT_TFT_API_KEY: "tft-key" };
+  const fetched = vi.spyOn(globalThis, "fetch");
+  try {
+    await linkAndSync("both");
+    const calls = fetched.mock.calls.map(([url, init]) => {
+      const path = new URL(url instanceof Request ? url.url : url).pathname;
+      return `${new Headers(init?.headers).get("x-riot-token")} ${path.replace(/\/[^/]*$/, "")}`;
+    });
+    const ofGame = (game: string) => new RegExp(`^${game}-key /(${game}/|riot/account/)`);
+    expect(calls).toHaveLength(asked.length);
+    expect(calls.filter((it) => !ofGame("lol").test(it) && !ofGame("tft").test(it))).toEqual([]);
+    // The account itself is asked for once, with the key of League of Legends.
+    expect(calls.filter((it) => it.includes("/riot/account/"))).toEqual([
+      "lol-key /riot/account/v1/accounts/by-puuid",
+      "lol-key /riot/account/v1/region/by-game/lol/by-puuid",
+      "tft-key /riot/account/v1/region/by-game/tft/by-puuid",
+    ]);
+    expect(asked.filter((it) => !/^(lol|tft):\w+ (\1_|account|active_region)/.test(it))).toEqual(
+      [],
+    );
+  } finally {
+    fetched.mockRestore();
+    env = { ...env, RIOT_LOL_API_KEY: undefined, RIOT_TFT_API_KEY: undefined };
+  }
 });
 
 describe("a later sync", () => {
@@ -314,7 +349,7 @@ describe("a later sync", () => {
     await makeDue(id);
     expect(await deliver(syncOf(id, "tft"))).toBe("acked");
     // The custom game of last week is before the last reading too.
-    expect(asked).toEqual(["euw1 tft_league", "europe tft_match_ids"]);
+    expect(asked).toEqual(["shared:euw1 tft_league", "shared:europe tft_match_ids"]);
 
     await inDb((db) => db.update(platformAccount).set({ providerAccountId: PUUIDS.unranked }));
     await makeDue(id);
@@ -350,7 +385,7 @@ describe("a later sync", () => {
       deliver(syncOf(id, "lol")),
     ]);
     expect([first, second]).toEqual(["acked", "acked"]);
-    expect(asked).toEqual(["euw1 lol_league", "europe lol_match_ids"]);
+    expect(asked).toEqual(["shared:euw1 lol_league", "shared:europe lol_match_ids"]);
   });
 });
 
@@ -669,7 +704,7 @@ describe("a backfill", () => {
 
     asked.length = 0;
     expect(await deliver(syncOf(id, "lol"))).toBe("acked");
-    expect(asked).toEqual(["euw1 lol_league", "europe lol_match_ids"]);
+    expect(asked).toEqual(["shared:euw1 lol_league", "shared:europe lol_match_ids"]);
   }, 30_000);
 
   test("ends when the account is unlinked, and leaves nothing", async () => {

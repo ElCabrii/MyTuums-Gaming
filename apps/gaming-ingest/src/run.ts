@@ -5,6 +5,7 @@ import {
   ProviderError,
   type RiotAnswer,
   type RiotApiClient,
+  type RiotGameName,
   type RiotPlatform,
 } from "@mytuums-gaming/providers";
 import type { IngestConfig } from "./config.js";
@@ -21,7 +22,7 @@ const MAX_DELAY_SECONDS = 86_400;
 
 /** What this Worker is bound to, as far as it is used, so that a test can stand in for it. */
 export interface IngestBindings {
-  limiterOf(host: string): {
+  limiterOf(name: LimiterName): {
     acquire(request: LeaseRequest): Promise<Lease> | Lease;
     report(report: LimitReport): Promise<void> | void;
   };
@@ -36,24 +37,37 @@ export interface IngestBindings {
   };
 }
 
+type RiotHost = RiotPlatform | Parameters<RiotApiClient["getLolMatch"]>[0];
+/**
+ * Riot counts for each key and host. `shared` is one key that both games use: two counts of it would
+ * together grant twice what it may do. The name is seen in Cloudflare, so it never holds the key.
+ */
+type KeySlot = RiotGameName | "shared";
+export type LimiterName = `${KeySlot}:${RiotHost}`;
+
 /** One message, one step of a backfill or one minute of the Cron. */
 export interface Run {
   config: IngestConfig;
   bindings: IngestBindings;
-  riot: RiotApiClient;
+  /** For each game, the client that sends its key, and where the calls of that key are counted. */
+  riot: Record<RiotGameName, { client: RiotApiClient; keySlot: KeySlot }>;
   priority: Priority;
   requestId: string;
   patientUntil: number;
 }
 
 export function startRun(config: IngestConfig, bindings: IngestBindings, priority: Priority): Run {
+  const { RIOT_LOL_API_KEY: lolKey, RIOT_TFT_API_KEY: tftKey, RIOT_API_BASE_URL: baseUrl } = config;
+  // By the keys themselves, so that the same one stored twice is still counted once.
+  const isShared = lolKey === tftKey;
+  const riotFor = (game: RiotGameName, apiKey: string) => ({
+    client: createRiotApiClient({ apiKey, baseUrl }),
+    keySlot: isShared ? ("shared" as const) : game,
+  });
   return {
     config,
     bindings,
-    riot: createRiotApiClient({
-      apiKey: config.RIOT_API_KEY,
-      baseUrl: config.RIOT_API_BASE_URL,
-    }),
+    riot: { lol: riotFor("lol", lolKey), tft: riotFor("tft", tftKey) },
     priority,
     requestId: crypto.randomUUID(),
     patientUntil: Date.now() + PATIENCE_MS,
@@ -88,19 +102,20 @@ export class RiotLimited extends Error {
 export type RiotMethod =
   "account" | "active_region" | `${"lol" | "tft"}_${"league" | "match_ids" | "match"}`;
 
-type RiotHost = RiotPlatform | Parameters<RiotApiClient["getLolMatch"]>[0];
-
 /**
- * Asks Riot one thing once the limits of `host` allow it, and reports what the answer says of them.
+ * Asks Riot one thing with the key of `game`, once the limits of that key on `host` allow it, and
+ * reports what the answer says of them.
  * A 429 is tried again when it may be. Any other failure leaves as the client's `ProviderError`.
  */
 export async function askRiot<T>(
   run: Run,
+  game: RiotGameName,
   host: RiotHost,
   method: RiotMethod,
-  call: () => Promise<RiotAnswer<T>>,
+  call: (riot: RiotApiClient) => Promise<RiotAnswer<T>>,
 ): Promise<T> {
-  const limiter = run.bindings.limiterOf(host);
+  const { client, keySlot } = run.riot[game];
+  const limiter = run.bindings.limiterOf(`${keySlot}:${host}`);
   while (true) {
     const lease = await limiter.acquire({ method, priority: run.priority });
     if (!lease.granted) {
@@ -111,7 +126,7 @@ export async function askRiot<T>(
     }
     let answer: RiotAnswer<T>;
     try {
-      answer = await call();
+      answer = await call(client);
     } catch (error) {
       if (!(error instanceof ProviderError)) throw error;
       const { appRateLimit, appRateLimitCount, methodRateLimit, methodRateLimitCount } = error;

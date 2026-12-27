@@ -14,6 +14,7 @@ const MIGRATION_URL =
 const PRODUCTION_MIGRATION_URL = MIGRATION_URL.replace("5cvdpl88im3b", "8turrfs1kds0");
 const SECRETS = ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"];
 const INGEST_SECRETS = ["DATABASE_URL", "RIOT_API_KEY"];
+const RIOT_GAME_KEYS = ["RIOT_LOL_API_KEY", "RIOT_TFT_API_KEY"];
 const RIOT_SIGN_IN = ["RSO_CLIENT_ID", "RSO_PRIVATE_KEY", "PRIVACY_HMAC_KEY"];
 const listed = (names: string[]) =>
   JSON.stringify(names.map((name) => ({ name, type: "secret_text" })));
@@ -80,6 +81,14 @@ interface World {
   migrationUrl: string | undefined;
   pending: string[] | Error;
 }
+
+/** Riot's sign-in is open, with all that it needs. */
+const OPEN = {
+  apiLinking: "live",
+  statsLinking: "live",
+  secrets: listed([...SECRETS, ...RIOT_SIGN_IN]),
+  ingestSecrets: listed(["DATABASE_URL", ...RIOT_GAME_KEYS]),
+} satisfies Partial<World>;
 
 /** A world where a deploy succeeds, changed by `change`, and what was done to it. */
 function pretend(change: Partial<World> = {}) {
@@ -167,7 +176,7 @@ function pretend(change: Partial<World> = {}) {
         case "gaming-ingest":
           return {
             vars: {},
-            secrets: { required: INGEST_SECRETS },
+            secrets: { required: ["DATABASE_URL"] },
             r2_buckets: [],
             queues: {
               producers: [interactive],
@@ -542,6 +551,21 @@ describe("before anything changes, a deploy refuses", () => {
       /-ingest has no RIOT_API_KEY\. .*\/gaming-ingest exec wrangler secret put/,
     ],
     [
+      "a key of Riot for one game alone",
+      { ingestSecrets: listed(["DATABASE_URL", "RIOT_LOL_API_KEY"]) },
+      /-ingest has no RIOT_TFT_API_KEY\./,
+    ],
+    [
+      "an open Riot sign-in on one key for both games",
+      { ...OPEN, ingestSecrets: listed(INGEST_SECRETS) },
+      /-ingest has no RIOT_LOL_API_KEY, RIOT_TFT_API_KEY\./,
+    ],
+    [
+      "an open Riot sign-in where one game still uses the key for both",
+      { ...OPEN, ingestSecrets: listed([...INGEST_SECRETS, "RIOT_TFT_API_KEY"]) },
+      /-ingest has no RIOT_LOL_API_KEY\./,
+    ],
+    [
       "a gaming-ingest that does not exist yet",
       { ingestSecrets: new DeployError('Worker "mytuums-gaming-preview-ingest" not found.') },
       /-ingest has no DATABASE_URL, RIOT_API_KEY/,
@@ -563,7 +587,7 @@ describe("before anything changes, a deploy refuses", () => {
     ],
     [
       "an open Riot sign-in without its secrets",
-      { apiLinking: "live", statsLinking: "live", secrets: listed([...SECRETS, "RSO_CLIENT_ID"]) },
+      { ...OPEN, secrets: listed([...SECRETS, "RSO_CLIENT_ID"]) },
       /-api has no RSO_PRIVATE_KEY, PRIVACY_HMAC_KEY\./,
     ],
     [
@@ -620,12 +644,14 @@ describe("before anything changes, a deploy refuses", () => {
   });
 });
 
-test("an open Riot sign-in deploys once its three secrets are there", async () => {
-  const { system, changes } = pretend({
-    apiLinking: "live",
-    statsLinking: "live",
-    secrets: listed([...SECRETS, ...RIOT_SIGN_IN]),
-  });
+test.each<[string, Partial<World>]>([
+  ["an open Riot sign-in, with its three secrets and a key for each game,", OPEN],
+  [
+    "a closed one with a key for each game and none for both",
+    { ingestSecrets: OPEN.ingestSecrets },
+  ],
+])("%s deploys", async (_name, change) => {
+  const { system, changes } = pretend(change);
   await deploy(PREVIEW, system);
   expect(changes).toEqual(deployed("off", "on"));
 });

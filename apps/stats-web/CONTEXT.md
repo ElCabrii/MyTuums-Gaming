@@ -15,7 +15,8 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 | `src/search.ts`                        | the language links of a page, and the sitemap                     |
 | `src/pages/`, `src/components/`        | the pages; `layout.tsx` has the `<head>`, the header, the footer  |
 | `src/sample-data.ts`                   | the invented player of the sample pages                           |
-| `src/format.ts`                        | dates, ranks, queues, champions and traits in both languages      |
+| `src/format.ts`                        | dates, ranks and queues in both languages                         |
+| `src/riot-names.ts`, `riot-names.json` | champions and traits in both languages, from Data Dragon          |
 | `messages/en.json`, `messages/fr.json` | every text a visitor reads                                        |
 | `client/`                              | the styles, the font and one optional script (theme, Show more)   |
 | `public/`                              | files served as they are, and `_headers` and `.assetsignore`      |
@@ -46,6 +47,9 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 - **A match page shows the profile's own side and nobody else**, not even without a name. The
   contract carries no other player.
 - **A page never says how long ago something was**, because it can wait in a cache: write the date.
+- **`src/riot-names.json` is written by `sync-ddragon` and only grows**, because Data Dragon forgets a
+  TFT set while its matches are kept for 13 months. It leaves out each name that `nameFromId` gets right,
+  so a change to that function needs a sync of every set in the file.
 - **"Unranked" needs a finished sync.** Before the first one, the profile says that nothing was read.
 - **Every address without a page gets the same 404**, a hidden player included. It never
   says why, and a redirect there would tell them apart.
@@ -88,11 +92,12 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 Start each with `pnpm --filter @mytuums-gaming/stats-web`. The others read what `build`
 writes, so build first.
 
-| Command       | What it does                                                                         |
-| ------------- | ------------------------------------------------------------------------------------ |
-| `build`       | compiles the messages and the browser files, and bundles the Worker without a deploy |
-| `dev`         | builds once, then serves `http://localhost:3011`                                     |
-| `check:pages` | opens every page of the running server in a browser, in about a minute               |
+| Command        | What it does                                                                         |
+| -------------- | ------------------------------------------------------------------------------------ |
+| `build`        | compiles the messages and the browser files, and bundles the Worker without a deploy |
+| `dev`          | builds once, then serves `http://localhost:3011`                                     |
+| `check:pages`  | opens every page of the running server in a browser, in about a minute               |
+| `sync-ddragon` | adds the names of new champions and TFT sets to `src/riot-names.json`                |
 
 `check:pages` needs `agent-browser`. Run it after a visual change. In both languages, both
 themes and seven widths, it looks for sideways scrolling, text wider than its box, a word

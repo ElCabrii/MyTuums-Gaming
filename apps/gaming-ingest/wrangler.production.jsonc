@@ -10,7 +10,7 @@
   "minify": true,
   "upload_source_maps": true,
   "triggers": { "crons": ["* * * * *"] },
-  // One object per Riot host. The code puts each in the EU: no setting here can.
+  // One object per key and Riot host. The code puts each in the EU: no setting here can.
   "durable_objects": {
     "bindings": [{ "name": "RATE_LIMITS", "class_name": "RateLimitCoordinator" }],
   },
@@ -59,7 +59,9 @@
     "MAINTENANCE_MODE": "off",
     "INGEST_MODE": "on",
   },
-  "secrets": { "required": ["DATABASE_URL", "RIOT_API_KEY"] },
+  // Riot's API needs keys too: one for each game, or RIOT_API_KEY for both. This list cannot say
+  // "or", so the deploy checks them (packages/db/scripts/deploy.ts).
+  "secrets": { "required": ["DATABASE_URL"] },
   "observability": {
     "enabled": true,
     "redact_query_string": true,

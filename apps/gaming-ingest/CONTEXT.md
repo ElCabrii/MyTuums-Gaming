@@ -15,7 +15,7 @@ in a sync is in [docs/architecture.md](../../docs/architecture.md#reading-riot).
 | `src/backfill.ts`    | the steps of the Workflow                                                      |
 | `src/run.ts`         | asking Riot within its limits, opening the database, reporting a failure       |
 | `src/limiter.ts`     | the counting behind `RateLimitCoordinator`                                     |
-| `src/coordinator.ts` | `RateLimitCoordinator`: one Durable Object for each Riot host                  |
+| `src/coordinator.ts` | `RateLimitCoordinator`: one Durable Object for each key and Riot host          |
 | `src/config.ts`      | the Worker's variables and secrets, checked                                    |
 | `tests/`             | the object in workerd, the sync over Postgres, and the built Worker over both  |
 
@@ -44,7 +44,13 @@ in a sync is in [docs/architecture.md](../../docs/architecture.md#reading-riot).
 - **`INGEST_MODE=paused` and `MAINTENANCE_MODE=writes-blocked` stop everything here.** Messages are
   taken off their queue, and their rows stay due.
 - **Steam's rows are never read.** The claim names `RIOT_SYNC_SCOPES`, whose index has no others.
-- **Two secrets**: `DATABASE_URL` and `RIOT_API_KEY`. No key of Steam, of Riot's sign-in or of the
+- **Riot counts for each key and host, and so does the object's name**: `lol:europe` and `tft:europe`, or
+  `shared:europe` when both games have the same key. `startRun` compares the keys themselves. Two counts of
+  one key would grant twice what it may do.
+- **A call for a game is sent with the key of that game.** `askRiot` takes the game and gives the client,
+  so that a key and its count cannot come apart.
+- **Its secrets**: `DATABASE_URL`, and `RIOT_LOL_API_KEY` with `RIOT_TFT_API_KEY`, or `RIOT_API_KEY` for a
+  game that has none. No key of Steam, of Riot's sign-in or of the
   opt-out, and no bucket.
 
 ## Commands

@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p client/tsconfig.json && tsc --noEmit -p scripts/tsconfig.json",
     "test:unit": "vitest run",
-    "check:pages": "node scripts/check-pages.ts"
+    "check:pages": "node scripts/check-pages.ts",
+    "sync-ddragon": "node scripts/sync-ddragon.ts"
   },
   "dependencies": {
     "@mytuums-gaming/contract": "workspace:*",

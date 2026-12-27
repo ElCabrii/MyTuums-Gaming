@@ -100,7 +100,9 @@ export function MatchPage({ page, ...context }: PageContext & { page: MatchPageD
                 {result.text}
               </Fact>
             )}
-            {unit && <Fact label={m.match_champion_label(undefined, o)}>{formatName(unit)}</Fact>}
+            {unit && (
+              <Fact label={m.match_champion_label(undefined, o)}>{formatName(unit, locale)}</Fact>
+            )}
             {stats && (
               <>
                 <Fact label={m.match_kda_label(undefined, o)}>
@@ -116,7 +118,7 @@ export function MatchPage({ page, ...context }: PageContext & { page: MatchPageD
               <ul class="mt-1 grid gap-x-12 sm:grid-cols-2 lg:grid-cols-3">
                 {traits.map((trait) => (
                   <li class="flex min-h-8 items-center justify-between gap-x-4">
-                    <span class="font-medium">{formatName(trait)}</span>
+                    <span class="font-medium">{formatName(trait, locale)}</span>
                     <span class="text-muted-foreground text-sm">
                       {m.match_trait_tier({ tier: trait.tier }, o)}
                     </span>

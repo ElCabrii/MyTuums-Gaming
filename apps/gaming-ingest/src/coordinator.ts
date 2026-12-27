@@ -2,7 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import { RateLimiter, type Lease, type LeaseRequest, type LimitReport } from "./limiter.js";
 
 /**
- * The one place that counts the calls to one Riot host, whose name is the object's name. It sets no
+ * The one place that counts the calls of one key to one Riot host. The object's name says both, such
+ * as "tft:europe" (`LimiterName`). It sets no
  * alarm and no timer, so an idle one is evicted and costs nothing.
  */
 export class RateLimitCoordinator extends DurableObject {

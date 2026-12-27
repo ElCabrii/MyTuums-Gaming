@@ -10,11 +10,15 @@ it is done, and this file with the last one.
 
 ## Settle first
 
-- **Can one Riot key serve both League of Legends and TFT?** Riot gives
-  [each project a key of its own](https://developer.riotgames.com/docs/portal), and
-  [each key holder another ID for the same player](https://www.riotgames.com/en/DevRel/player-universally-unique-identifiers-and-a-new-security-layer).
-  Two keys could give one person two IDs, and a link holds one. The tables assume one key. Ask
-  Riot before the first account is linked.
+- **Do our two keys know a player by the same ID?** One key cannot serve both games:
+  ["We're unable to assign multiple game API's to a single application/key"](https://developer.riotgames.com/docs/faqs).
+  So League of Legends is application `930699`, with `RIOT_LOL_API_KEY`, and TFT is `930703`, with
+  `RIOT_TFT_API_KEY`. But Riot has said that
+  [the PUUID of a player differs from one key holder to another](https://www.riotgames.com/en/DevRel/player-universally-unique-identifiers-and-a-new-security-layer),
+  and a link stores one. If ours differ, every call for TFT fails, and with it the daily sync of the
+  account, which asks for both games. Riot's FAQ offers to tie approved applications together "so they
+  can share data", and does not say whether that covers the PUUID. Once both are approved, ask for it, then
+  [check it](operations.md#open-riot-linking) before the first account is linked.
 
 - **What does Riot's token endpoint expect in `aud`?** Its guide does not say. We send the issuer,
   `https://auth.riotgames.com`, as OAuth now advises. If Riot refuses it, every sign-in fails with
@@ -37,6 +41,10 @@ it is done, and this file with the last one.
   "paused" and nothing else. The wait is also Steam's day, whatever the provider.
 
 ## TFT's own data
+
+- **The names come from Data Dragon, through a file that only grows**:
+  `apps/stats-web/src/riot-names.json`. Data Dragon drops old sets, but we keep a match for 13 months, so
+  a sync never removes a name. [Run it](operations.md#update-riots-names) when a set comes out.
 
 - **Riot changed the files on 1 December 2026**, with
   [Set 19.1](https://developer.riotgames.com/docs/tft): their names, schemas and image sizes, and

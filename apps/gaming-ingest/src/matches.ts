@@ -37,8 +37,8 @@ export async function listNewMatches(run: Run, target: GameTarget): Promise<stri
   // A day more than needed, because a match appears only once it has ended.
   const since = new Date(readUntil ? readUntil.getTime() - DAY_MS : Date.now() - HISTORY_MS);
   const query = { startTime: since, count: MATCHES_LISTED };
-  const listed = await askRiot(run, matchRouting, `${game}_match_ids`, () =>
-    run.riot[RIOT_CALLS[game].ids](matchRouting, puuid, query),
+  const listed = await askRiot(run, game, matchRouting, `${game}_match_ids`, (riot) =>
+    riot[RIOT_CALLS[game].ids](matchRouting, puuid, query),
   );
   if (listed.length === 0) return [];
   return inDb(run, (db) => findNewMatchIds(db, target, listed, since));
@@ -65,8 +65,8 @@ export async function readMatches(
       matchIds
         .slice(next, next + PARALLEL_CALLS)
         .map((id) =>
-          askRiot(run, matchRouting, `${game}_match`, () =>
-            run.riot[RIOT_CALLS[game].match](matchRouting, id),
+          askRiot(run, game, matchRouting, `${game}_match`, (riot) =>
+            riot[RIOT_CALLS[game].match](matchRouting, id),
           ),
         ),
     );

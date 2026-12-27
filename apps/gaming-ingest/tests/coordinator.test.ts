@@ -36,19 +36,19 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(() => harness.close());
 
-async function send(call: CoordinatorCall, host: string) {
-  const body = JSON.stringify({ host, call });
+async function send(call: CoordinatorCall, name: string) {
+  const body = JSON.stringify({ name, call });
   const response = await harness.getWorker("caller").fetch("/", { method: "POST", body });
   return response.json();
 }
-const ask = (priority: "interactive" | "background", host = "europe") =>
-  send({ acquire: { method: "lol_match", priority } }, host);
+const ask = (priority: "interactive" | "background", name = "shared:europe") =>
+  send({ acquire: { method: "lol_match", priority } }, name);
 const granted = { granted: true };
 const refused = { granted: false };
 
-test("an evicted object goes on counting where it was, and each Riot host counts alone", async () => {
+test("an evicted object goes on counting where it was, and each key and host counts alone", async () => {
   const worker = harness.getWorker(INGEST);
-  const evict = () => worker.evictDurableObject("RATE_LIMITS", { name: "europe" });
+  const evict = () => worker.evictDurableObject("RATE_LIMITS", { name: "shared:europe" });
   await send(
     {
       report: {
@@ -57,7 +57,7 @@ test("an evicted object goes on counting where it was, and each Riot host counts
         methodRateLimit: [{ count: 100, windowSeconds: 3600 }],
       },
     },
-    "europe",
+    "shared:europe",
   );
   for (let call = 1; call <= 8; call += 1) expect(await ask("background")).toEqual(granted);
   expect(await ask("background")).toMatchObject(refused);
@@ -68,9 +68,11 @@ test("an evicted object goes on counting where it was, and each Riot host counts
   expect(await ask("interactive")).toMatchObject(refused);
   await evict();
   expect(await ask("interactive")).toMatchObject(refused);
-  expect(await ask("background", "euw1")).toEqual(granted);
+  for (const other of ["shared:euw1", "lol:europe", "tft:europe"]) {
+    expect(await ask("background", other)).toEqual(granted);
+  }
 
-  const storage = await worker.getDurableObjectStorage("RATE_LIMITS", { name: "europe" });
+  const storage = await worker.getDurableObjectStorage("RATE_LIMITS", { name: "shared:europe" });
   expect(await storage.exec("select id from checkpoint")).toEqual([{ id: 1 }]);
 });
 

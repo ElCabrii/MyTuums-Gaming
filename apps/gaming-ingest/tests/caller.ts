@@ -9,14 +9,14 @@ interface Coordinator {
   report(report: LimitReport): Promise<void>;
 }
 interface Env {
-  RATE_LIMITS: { getByName(host: string): Coordinator };
+  RATE_LIMITS: { getByName(name: string): Coordinator };
 }
 
 export default {
   async fetch(request: Request, env: Env) {
     // SAFETY: only `coordinator.test.ts` calls this Worker, with exactly this shape.
-    const { host, call } = (await request.json()) as { host: string; call: CoordinatorCall };
-    const coordinator = env.RATE_LIMITS.getByName(host);
+    const { name, call } = (await request.json()) as { name: string; call: CoordinatorCall };
+    const coordinator = env.RATE_LIMITS.getByName(name);
     if ("acquire" in call) return Response.json(await coordinator.acquire(call.acquire));
     await coordinator.report(call.report);
     return Response.json(null);

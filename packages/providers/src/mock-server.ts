@@ -370,7 +370,7 @@ function riotAccountMe(request: IncomingMessage): MockReply {
   return puuid === undefined ? refuse(403, "Forbidden") : riotAccount(puuid);
 }
 
-/** The limits of a Personal key. */
+/** The limits of a Development or Personal key. */
 const RIOT_LIMITS = {
   "X-App-Rate-Limit": "20:1,100:120",
   "X-App-Rate-Limit-Count": "1:1,7:120",

@@ -364,19 +364,17 @@ test("a Riot player is linked, synced, public, refreshed and opted out, whatever
   const stored = await everythingStored();
   expect(stored).toContain(puuid);
   expect(stored).not.toMatch(SOMEBODY_ELSE);
-  // Every call to Riot was granted by the object of its host.
-  const granted = async (host: string) => {
-    const object = await harness
-      .getWorker(INGEST)
-      .getDurableObjectStorage("RATE_LIMITS", { name: host });
+  // Every call to Riot was granted by the object of its host: one, because both games share a key.
+  const granted = async (name: string) => {
+    const object = await harness.getWorker(INGEST).getDurableObjectStorage("RATE_LIMITS", { name });
     const [saved] = await object.exec<{ state: string }>("select state from checkpoint");
     return saved?.state;
   };
-  const europe = await granted("europe");
+  const europe = await granted("shared:europe");
   for (const method of ["app", "account", "lol_match", "tft_match"]) {
     expect(europe).toContain(`["${method}",`);
   }
-  expect(await granted("euw1")).toContain('["lol_league",');
+  expect(await granted("shared:euw1")).toContain('["lol_league",');
 
   const profile = "/lol/euw/Mock%20both-MOCK";
   const pages = [

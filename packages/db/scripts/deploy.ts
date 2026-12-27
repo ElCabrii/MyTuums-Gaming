@@ -44,6 +44,10 @@ type Writer = (typeof WRITERS)[number];
 type App = Writer | "stats-web";
 /** What `RIOT_LINKING_STATUS=live` of gaming-api needs on top of its `secrets.required`. */
 const RIOT_SIGN_IN_SECRETS = ["RSO_CLIENT_ID", "RSO_PRIVATE_KEY", "PRIVACY_HMAC_KEY"];
+/** Riot gives each game a key of its own, so its sign-in opens only with both. */
+const RIOT_GAME_KEYS = ["RIOT_LOL_API_KEY", "RIOT_TFT_API_KEY"];
+/** One for both games, which gaming-ingest uses where a game has none. */
+const RIOT_SHARED_KEY = "RIOT_API_KEY";
 
 export function readOptions(args: string[]): DeployOptions {
   const { values } = parseArgs({
@@ -319,11 +323,9 @@ function readRiotLinkingStatus(target: Target, system: System): "coming-soon" | 
 }
 
 function checkSecrets(app: Writer, target: Target, system: System): void {
-  const { secrets, vars } = system.readConfig(app, target);
-  const required = new Set(secrets?.required);
-  if (vars.RIOT_LINKING_STATUS === "live") {
-    for (const name of RIOT_SIGN_IN_SECRETS) required.add(name);
-  }
+  const required = new Set(system.readConfig(app, target).secrets?.required);
+  // gaming-ingest has no such variable: that of gaming-api says for both whether people can link.
+  const isLive = system.readConfig("gaming-api", target).vars.RIOT_LINKING_STATUS === "live";
   let output: string;
   try {
     output = system.read("pnpm", wrangler(app, target, ["secret", "list"]));
@@ -335,6 +337,14 @@ function checkSecrets(app: Writer, target: Target, system: System): void {
     output = "[]";
   }
   const names = parseJson(output, z.array(z.object({ name: z.string() }))).map(({ name }) => name);
+  if (app === "gaming-ingest") {
+    // Until it opens, one key for both games is enough. A key for one game alone is not.
+    const hasGameKey = RIOT_GAME_KEYS.some((name) => names.includes(name));
+    const isShared = !isLive && (names.includes(RIOT_SHARED_KEY) || !hasGameKey);
+    for (const name of isShared ? [RIOT_SHARED_KEY] : RIOT_GAME_KEYS) required.add(name);
+  } else if (isLive) {
+    for (const name of RIOT_SIGN_IN_SECRETS) required.add(name);
+  }
   const missing = [...required].filter((name) => !names.includes(name));
   if (missing.length === 0) return;
   throw new DeployError(

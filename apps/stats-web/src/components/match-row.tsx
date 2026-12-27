@@ -39,10 +39,10 @@ export function MatchRow({
   const { stats, unit } = match;
   const result = matchResult(match, locale);
   const played = unit
-    ? formatName(unit)
+    ? formatName(unit, locale)
     : activeTraits(match)
         .slice(0, FIRST_TRAITS)
-        .map((trait) => <span>{`${formatName(trait)} ${trait.tier}`}</span>);
+        .map((trait) => <span>{`${formatName(trait, locale)} ${trait.tier}`}</span>);
   const outcome = <span class={`font-medium ${result?.color ?? ""}`}>{result?.text}</span>;
   const score = stats && (
     <span

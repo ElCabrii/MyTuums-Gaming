@@ -9,7 +9,7 @@ test.each([
   ["wrangler.jsonc", "mytuums-gaming-build", "development"],
   ["wrangler.preview.jsonc", "mytuums-gaming-preview", "preview"],
   ["wrangler.production.jsonc", "mytuums-gaming-production", "production"],
-])("%s stays private, with two secrets and its own queues", (file, name, environment) => {
+])("%s stays private, with its own secrets and queues", (file, name, environment) => {
   const config = read(file);
   expect(config).toMatchObject({
     name: `${name}-ingest`,
@@ -40,7 +40,9 @@ test.each([
     },
   });
   // No Steam key, no Riot sign-in key, no opt-out key and no bucket.
-  expect(config.secrets).toEqual({ required: ["DATABASE_URL", "RIOT_API_KEY"] });
+  // Hosted, the deploy says which keys of Riot are needed: one for each game, or one for both.
+  const mockKey = environment === "development" ? ["RIOT_API_KEY"] : [];
+  expect(config.secrets).toEqual({ required: ["DATABASE_URL", ...mockKey] });
   expect(config.r2_buckets).toEqual([]);
   expect(config.routes ?? []).toEqual([]);
   if (environment === "development") return;

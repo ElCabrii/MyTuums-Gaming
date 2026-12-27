@@ -2,6 +2,8 @@
   "extends": "@mytuums-gaming/tsconfig/worker.json",
   "compilerOptions": {
     "noEmit": true,
+    // Node runs scripts/sync-ddragon.ts as it is, and a test imports it.
+    "allowImportingTsExtensions": true,
     "types": ["@cloudflare/workers-types", "node"]
   },
   "include": ["src", "tests", "vite.config.ts"]

@@ -16,11 +16,11 @@ type IngestEnv = IngestVariables & {
 };
 
 const bindingsOf = (env: IngestEnv): IngestBindings => ({
-  limiterOf(host) {
+  limiterOf(name) {
     // workerd on this machine has no jurisdictions and throws.
     const isHosted = !isLocal(env.ENVIRONMENT);
     const objects = isHosted ? env.RATE_LIMITS.jurisdiction("eu") : env.RATE_LIMITS;
-    return objects.getByName(host);
+    return objects.getByName(name);
   },
   queues: { interactive: env.INTERACTIVE_QUEUE, background: env.BACKGROUND_QUEUE },
   backfills: env.RIOT_BACKFILL,

@@ -1,5 +1,6 @@
 import type { Locale, MatchCardDto, RiotGame } from "@mytuums-gaming/contract";
 import { m } from "./paraglide/messages.js";
+import { riotName } from "./riot-names.js";
 
 /** Built once per language when the Worker starts: an Intl formatter is slow to build. */
 const perLocale = <T>(build: (language: string) => T) => ({
@@ -125,29 +126,9 @@ const QUEUE_NAMES = new Map<string, Message>(
 export const formatQueue = (queue: string, locale: Locale) =>
   (QUEUE_NAMES.get(queue) ?? m.queue_other)({}, { locale });
 
-/** The champions whose Riot ID is not their name with the spaces taken out. */
-const UNIT_NAMES = new Map([
-  ["Belveth", "Bel'Veth"],
-  ["Chogath", "Cho'Gath"],
-  ["DrMundo", "Dr. Mundo"],
-  ["FiddleSticks", "Fiddlesticks"],
-  ["Kaisa", "Kai'Sa"],
-  ["Khazix", "Kha'Zix"],
-  ["KogMaw", "Kog'Maw"],
-  ["KSante", "K'Sante"],
-  ["Leblanc", "LeBlanc"],
-  ["MonkeyKing", "Wukong"],
-  ["Nunu", "Nunu & Willump"],
-  ["RekSai", "Rek'Sai"],
-  ["Renata", "Renata Glasc"],
-  ["Velkoz", "Vel'Koz"],
-]);
-/** The name of a champion or a trait, or one made from its ID, such as "AurelionSol", "TFT19_Bruiser" or "DA_Mosher19". */
-export function formatName({ id, name }: { id: string; name: string }) {
-  if (name && name !== id) return name;
-  const word = id.replace(/^(?:TFT\d*|DA)_|\d+$/g, "");
-  return UNIT_NAMES.get(id) ?? word.replace(/(?<=\p{Ll})(?=\p{Lu})/gu, " ");
-}
+/** The name of a champion or a trait. Gaming can send the ID in its place. */
+export const formatName = ({ id, name }: { id: string; name: string }, locale: Locale) =>
+  name && name !== id ? name : riotName(id, locale);
 
 /** Highest first. Tier 0 is a trait that was on the board without taking effect. */
 export const activeTraits = ({ traits }: Pick<MatchCardDto, "traits">) =>

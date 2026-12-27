@@ -2,6 +2,7 @@ import type { Locale, ProfilePageDto, RankPointDto } from "@mytuums-gaming/contr
 import { html } from "hono/html";
 import { describe, expect, it } from "vitest";
 import { RankChart, weeklyHistory } from "../src/components/rank-chart.js";
+import { mergeNames } from "../scripts/sync-ddragon.ts";
 import { formatName, formatQueue, formatTier } from "../src/format.js";
 import { MatchPage } from "../src/pages/match.js";
 import { OptOutConfirmPage, OptOutResultPage } from "../src/pages/opt-out-callback.js";
@@ -261,20 +262,51 @@ describe("Riot's own words", () => {
     expect(formatQueue("3140", "fr")).toBe("Autre mode");
   });
 
-  it("makes a name from an ID only when Gaming sends no name", () => {
-    for (const [id, name] of [
-      ["FiddleSticks", "Fiddlesticks"],
-      ["JarvanIV", "Jarvan IV"],
-      ["KSante", "K'Sante"],
-      ["Ahri", "Ahri"],
-      ["TFT19_DragonGuard", "Dragon Guard"],
-      // Riot's IDs since Set 19.1.
-      ["DA_HeavyHitter19", "Heavy Hitter"],
-      ["DA_Mosher19", "Mosher"],
+  it("names champions and traits as the game does, in both languages", () => {
+    for (const [id, en, fr] of [
+      // match-v5 writes it so, and Data Dragon does not.
+      ["FiddleSticks", "Fiddlesticks", "Fiddlesticks"],
+      ["MonkeyKing", "Wukong", "Wukong"],
+      ["KSante", "K'Sante", "K'Santé"],
+      ["MasterYi", "Master Yi", "Maître Yi"],
+      ["DA_Mosher19", "Slayer", "Bourreau"],
+      ["DA_Sona19_UniqueTrait", "Producer", "Productrice"],
+      // Data Dragon has dropped these sets. Matches of them are kept for 13 months.
+      ["DA_18_Brawler", "Brawler", "Bagarreur"],
+      ["TFT17_DRX", "N.O.V.A.", "N.O.V.A."],
+      ["TFT16_Explorer", "Ixtal", "Ixtal"],
     ] as const) {
-      expect(formatName({ id, name: id })).toBe(name);
+      expect(formatName({ id, name: id }, "en")).toBe(en);
+      expect(formatName({ id, name: id }, "fr")).toBe(fr);
     }
-    expect(formatName({ id: "MonkeyKing", name: "孙悟空" })).toBe("孙悟空");
+    expect(formatName({ id: "MonkeyKing", name: "孙悟空" }, "fr")).toBe("孙悟空");
+  });
+
+  it("makes a name from an ID that it does not know", () => {
+    for (const [id, name] of [
+      ["JarvanIV", "Jarvan IV"],
+      ["Ahri", "Ahri"],
+      ["TFT99_DragonGuard", "Dragon Guard"],
+      ["DA_HeavyHitter99", "Heavy Hitter"],
+      ["constructor", "constructor"],
+    ] as const) {
+      expect(formatName({ id, name: id }, "en")).toBe(name);
+      expect(formatName({ id, name: id }, "fr")).toBe(name);
+    }
+  });
+
+  it("keeps the names of a set that Data Dragon has dropped", () => {
+    const known = { TFT16_Explorer: ["Ixtal"], DA_Mosher19: ["Old", "Vieux"], Zoe: ["Zoe", "Zoé"] };
+    const en = new Map([
+      ["DA_Mosher19", "Slayer"],
+      ["Zoe", "Zoe"],
+      ["Ahri", "Ahri"],
+    ]);
+    const fr = new Map([["DA_Mosher19", "Bourreau"]]);
+    expect(mergeNames(known, en, fr)).toEqual({
+      TFT16_Explorer: ["Ixtal"],
+      DA_Mosher19: ["Slayer", "Bourreau"],
+    });
   });
 });
 

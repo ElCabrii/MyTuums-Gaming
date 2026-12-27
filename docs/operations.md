@@ -13,7 +13,7 @@ this, and a paid resource needs their approval first.
 | EU R2 buckets | `mytuums-gaming-preview-public`, `mytuums-gaming-preview-state`                                  | `mytuums-gaming-production-public`, `mytuums-gaming-production-state`                              |
 | EU queues     | `mytuums-gaming-preview-` and `interactive`, `background`, `interactive-dlq` or `background-dlq` | `mytuums-gaming-production-` and the same four                                                     |
 
-A Durable Object for each Riot host and the Workflow of the backfills come with `gaming-ingest`: its
+A Durable Object for each Riot key and host, and the Workflow of the backfills come with `gaming-ingest`: its
 deploy creates them, in the EU.
 
 One node has no standby: while PlanetScale repairs or resizes it, the database is away.
@@ -36,7 +36,6 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 | `STEAM_WEB_API_KEY`    | `gaming-api`                  | secret                                                                                  |
 | `IGDB_CLIENT_ID`       | `gaming-api`                  | secret, from a Twitch application of its own, not the one MyTuums uses                  |
 | `IGDB_CLIENT_SECRET`   | `gaming-api`                  | secret, from the same application                                                       |
-| `RIOT_API_KEY`         | `gaming-ingest`               | secret: Riot's Personal key in preview, the Production key in production                |
 | `RIOT_LINKING_STATUS`  | `gaming-api`, `stats-web`     | `coming-soon` or `live` ([when to change it](#open-riot-linking))                       |
 | `STATS_ORIGIN`         | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot sends people back after an opt-out |
 | `ACCESS_MODE`          | `stats-web`                   | `access` in preview, `public` in production                                             |
@@ -48,6 +47,17 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 
 `gaming-api` takes three more secrets once Riot linking is open: `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY`
 and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)).
+
+`gaming-ingest` also takes the keys of Riot's API, as secrets. Riot gives
+[each game a key of its own](https://developer.riotgames.com/docs/faqs):
+
+- `RIOT_LOL_API_KEY`: League of Legends, Riot's application `930699`.
+- `RIOT_TFT_API_KEY`: Teamfight Tactics, Riot's application `930703`.
+- `RIOT_API_KEY`: used for a game that has none of its own. It is all that an environment needs until
+  Riot linking opens.
+
+Riot's limits hold for each key. An application more than one for each game, to get more calls, is
+forbidden.
 
 `stats-web` takes no secret. Its binding `REFRESH_LIMIT` lets each IP address refresh 20 profiles a
 minute, counted by each Cloudflare location. Its `namespace_id`, `2001` in preview and `2002` in
@@ -168,10 +178,14 @@ pnpm --filter @mytuums-gaming/gaming-ingest exec wrangler secret put RIOT_API_KE
 ```
 
 - `DATABASE_URL` is the same for both Workers: the app login, on port `6432`.
-- `RIOT_API_KEY` of preview is a Personal key. A Development key ends after a day.
-- **Production cannot be deployed without a `RIOT_API_KEY`, even before Riot has approved ours.** Until
-  then, put the words `not-approved-yet` there. Nobody can link an account, so Riot is never asked.
-  Never put the Personal key in production: Riot does not allow it.
+- `RIOT_API_KEY` of preview is a Development key, which reads both games and
+  [ends after 24 hours](https://developer.riotgames.com/docs/portal). Put a new one there on the day you
+  [try live data](#try-live-riot-data-on-preview). An old one harms nothing: each sync fails and is
+  tried again later. It is no Personal key, because Riot gives one of those to one application, and so to
+  one game.
+- **Production cannot be deployed without a key of Riot, even before Riot has approved ours.** Until
+  then, `RIOT_API_KEY` holds the words `not-approved-yet`. Nobody can link an account, so Riot is never
+  asked. Never put a Development or a Personal key in production: Riot allows neither for the public.
 
 ### 6. Access, for preview
 
@@ -205,19 +219,19 @@ It first checks everything below. A dry run makes the same checks and changes no
 prints the commit, the CI results, the versions and modes that are live, and the migrations
 to run.
 
-| Check                                                                                                                       | Preview     | Production |
-| --------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------- |
-| the git tree is clean                                                                                                       | stops       | stops      |
-| the commit is `main` on GitHub                                                                                              | not checked | stops      |
-| `Verify` and `Postgres suites` passed on exactly this commit                                                                | warns       | stops      |
-| writes are not frozen, or a flag says what to do                                                                            | stops       | stops      |
-| `MIGRATION_DATABASE_URL` opens the recorded database, as its migration login                                                | stops       | stops      |
-| every migration still to run is dated after those that already ran                                                          | stops       | stops      |
-| `gaming-api` and `stats-web` have the same `RIOT_LINKING_STATUS`                                                            | stops       | stops      |
-| `gaming-ingest` and `gaming-api` have their secrets: with `RIOT_LINKING_STATUS` on `live`, also the three of Riot's sign-in | stops       | stops      |
-| the two EU buckets exist                                                                                                    | stops       | stops      |
-| the four queues exist, in the EU                                                                                            | stops       | stops      |
-| `ACCESS_AUDIENCE` is set                                                                                                    | stops       | not needed |
+| Check                                                                                                                                               | Preview     | Production |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------- |
+| the git tree is clean                                                                                                                               | stops       | stops      |
+| the commit is `main` on GitHub                                                                                                                      | not checked | stops      |
+| `Verify` and `Postgres suites` passed on exactly this commit                                                                                        | warns       | stops      |
+| writes are not frozen, or a flag says what to do                                                                                                    | stops       | stops      |
+| `MIGRATION_DATABASE_URL` opens the recorded database, as its migration login                                                                        | stops       | stops      |
+| every migration still to run is dated after those that already ran                                                                                  | stops       | stops      |
+| `gaming-api` and `stats-web` have the same `RIOT_LINKING_STATUS`                                                                                    | stops       | stops      |
+| `gaming-ingest` and `gaming-api` have their secrets: with `RIOT_LINKING_STATUS` on `live`, also the three of Riot's sign-in and a key for each game | stops       | stops      |
+| the two EU buckets exist                                                                                                                            | stops       | stops      |
+| the four queues exist, in the EU                                                                                                                    | stops       | stops      |
+| `ACCESS_AUDIENCE` is set                                                                                                                            | stops       | not needed |
 
 Then it builds, migrates the database, reads the live modes again, and deploys `gaming-ingest`,
 `gaming-api` and `stats-web`, in this order, each tagged with the commit. Whoever is sent to or called
@@ -323,13 +337,14 @@ Once MyTuums lets people link Steam, set `STEAM_LINKING_STATUS` to `live` in
 ## Try live Riot data on preview
 
 Riot gives its sign-in to Production keys only, and no deployed Worker has a fake one. So on preview
-the owner stores a few accounts with a script, and `gaming-ingest` reads them with a Personal key.
+the owner stores a few accounts with a script, and `gaming-ingest` reads them with a Development key.
 **Only take accounts whose owners have agreed to it.**
 
 1. [Set preview up](#set-up-an-environment), and [deploy](#deploy) it. `RIOT_LINKING_STATUS` stays
-   `coming-soon`.
+   `coming-soon`. Renew the Development key on Riot's portal, and put it in `RIOT_API_KEY` of
+   `gaming-ingest`: it ends after 24 hours.
 2. In a terminal of your own, give the script the two secrets of `gaming-ingest`: the app login of
-   preview, and the same Personal key. Typed this way, they stay out of the history:
+   preview, and the same Development key. Typed this way, they stay out of the history:
 
    ```bash
    read -rs DATABASE_URL && export DATABASE_URL
@@ -349,8 +364,9 @@ the owner stores a few accounts with a script, and `gaming-ingest` reads them wi
    no `riot_rate_limited`, and for `cacheHit` on `public_profile_served` once you load a page again:
    Cloudflare does not say whether its cache works behind Access. Without it, a page is only slower.
 5. When you are done, run the same command with `--remove` in the place of `--public`, for each
-   account. It deletes the account, its ranks, and the matches that were only theirs. **Do it before
-   the key changes:** another key knows the same person by another ID, and then no longer finds them.
+   account. It deletes the account, its ranks, and the matches that were only theirs. **Do it
+   before the Development key ends:** another key can know the same person by another ID, and then no
+   longer finds them.
 
 The script refuses any other environment, by the option, by the address of the database and by what
 the database says it is. It prints no name, ID or secret. It also refuses an account that MyTuums has
@@ -367,8 +383,11 @@ it there, and then for production.
 
 Before any change:
 
-- [ ] Riot has said that one key serves both League of Legends and TFT
-      ([why it matters](phase-1b.md#settle-first)).
+- [ ] Riot has approved both applications, `930699` for League of Legends and `930703` for TFT, and
+      tied them together.
+- [ ] Both keys give the same `puuid` for your own Riot ID, asked of
+      `/riot/account/v1/accounts/by-riot-id`. If they do not, stop: TFT would not work
+      ([why](phase-1b.md#settle-first)).
 - [ ] The MyTuums of that environment reads `endedLinkIds`, and deletes those links with their posted
       cards. An opt-out promises that.
 - [ ] Preview only: every account of the [script](#try-live-riot-data-on-preview) is removed, with the
@@ -378,7 +397,9 @@ Before any change:
 
 The secrets, each with `wrangler secret put` as [the others](#5-the-secrets):
 
-- [ ] `RIOT_API_KEY` on `gaming-ingest`: the Production key.
+- [ ] `RIOT_LOL_API_KEY` on `gaming-ingest`: the Production key of `930699`.
+- [ ] `RIOT_TFT_API_KEY` on `gaming-ingest`: the Production key of `930703`. With both, `RIOT_API_KEY` is
+      not used any more.
 - [ ] `RSO_CLIENT_ID` on `gaming-api`.
 - [ ] `RSO_PRIVATE_KEY` on `gaming-api`: the private key, as PKCS#8 PEM or as a JWK.
 - [ ] `PRIVACY_HMAC_KEY` on `gaming-api`: at least 32 random characters, such as those of
@@ -389,18 +410,23 @@ One pull request, with all of this:
 
 - [ ] `apps/gaming-api/wrangler.<environment>.jsonc`: `RIOT_LINKING_STATUS` is `live`, and the names
       `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY` and `PRIVACY_HMAC_KEY` are in `secrets.required`.
+- [ ] `apps/gaming-ingest/wrangler.<environment>.jsonc`: `RIOT_LOL_API_KEY` and `RIOT_TFT_API_KEY` are in
+      `secrets.required`.
 - [ ] `apps/stats-web/wrangler.<environment>.jsonc`: `RIOT_LINKING_STATUS` is `live`, which opens the
       opt-out and changes what the pages say, and `PUBLIC_PROFILE_SCOPE` is `opted-in`, which opens
       the public profiles. Preview has the second one already.
 - [ ] `apps/stats-web/src/site.ts`: `LEGAL_UPDATED` is the day of the production deploy.
 - [ ] The two tests that pin `coming-soon` until then, `apps/gaming-api/src/wrangler-config.test.ts`
-      and `apps/stats-web/tests/wrangler.test.ts`, and the three names in the table of
+      and `apps/stats-web/tests/wrangler.test.ts`, the one that pins the secrets of `gaming-ingest`,
+      `apps/gaming-ingest/src/wrangler-config.test.ts`, and the five names in the table of
       [Configuration](#configuration). `pnpm verify` fails without them.
 
 Then:
 
 - [ ] Deploy with a dry run first. It refuses a status that differs between the two Workers, and one
-      of the three secrets that is missing.
+      of the five secrets that is missing.
+- [ ] After the first sync, look for `riot_ingest_completed` with the `scope` `lol` and with `tft` in the
+      [logs](#logs), and for no `riot_ingest_failed`.
 - [ ] Link an account of your own in MyTuums. If the first sign-in fails with `rso_token`, see
       [what Riot's guide leaves open](phase-1b.md#settle-first).
 - [ ] Make its profile public, open it, and refresh it.
@@ -410,6 +436,24 @@ Then:
 Back to `coming-soon`, in both files, stops new links and opt-outs, so a person can then only write to
 us to opt out. `PUBLIC_PROFILE_SCOPE` back to `sample` closes every public profile. Accounts that are
 linked stay. The Cron still finishes the journal as long as `PRIVACY_HMAC_KEY` is there.
+
+## Update Riot's names
+
+When a champion or a TFT set comes out, take their names from
+[Data Dragon](https://developer.riotgames.com/docs/lol), in English and French, and open a pull request
+with what changed in `apps/stats-web/src/riot-names.json`:
+
+```bash
+pnpm --filter @mytuums-gaming/stats-web sync-ddragon
+```
+
+Until then, a new trait has a name made from its ID, often a wrong one. The script only adds and corrects,
+because Data Dragon forgets a set while we keep its matches for 13 months. So run it at least once during
+each set. For one that was missed, `--version=<version>` reads an older Data Dragon: `16.22.1` is where the
+names of sets 16 to 18 came from on 2026-12-27.
+
+The file holds only the names that an ID does not give. It is part of the Worker, so look at
+`pnpm check:bundles` too. Once no match of a set is left, its lines can be deleted by hand.
 
 ## Logs
 

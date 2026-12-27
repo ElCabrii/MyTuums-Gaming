@@ -212,7 +212,8 @@ orders the players by PUUID, so a player always has the same number. When a play
 links later, their own sync reads it again and adds their row.
 
 **Riot's limits are counted in one place.** Before each call, `RateLimitCoordinator` says whether
-it fits, for the whole key and for the method, on that host. After it, the coordinator learns what
+it fits, for the whole key and for the method, on that host. Each key has its own count on each host,
+because Riot counts so: `lol:europe` and `tft:europe`, or `shared:europe` when both games have the same key. After it, the coordinator learns what
 the answer said of the limits. A run waits up to a minute for its turn, and then goes back to its
 queue. A backfill sleeps instead.
 

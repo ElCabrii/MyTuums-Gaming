@@ -25,7 +25,7 @@ const DEFAULT_WAIT_SECONDS = 10;
 /** Riot's count of a shorter window is over before it arrives here. */
 const MIN_COUNTED_SECONDS = 10;
 
-/** Until Riot has named the real limits: those of a Personal key, the smallest there are. */
+/** Until Riot has named the real limits: those of a Development or Personal key, the smallest there are. */
 const APP_DEFAULT: RateLimitBucket[] = [
   { count: 20, windowSeconds: 1 },
   { count: 100, windowSeconds: 120 },
@@ -88,7 +88,7 @@ function waitFor(bucket: Bucket, priority: Priority, now: number): number {
 }
 
 /**
- * Counts the calls of one Riot host, for the whole key and for each method, so that they stay
+ * Counts the calls of one key to one Riot host, for the whole key and for each method, so that they stay
  * within the limits that Riot reports. It has no timer: old slots go when the next request looks.
  *
  * It counts in memory and saves now and then. A restart assumes that every call which may have been

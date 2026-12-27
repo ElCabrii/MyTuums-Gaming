@@ -37,7 +37,11 @@ beforeAll(async () => {
         configPath: path("../wrangler.jsonc"),
         prebuiltWorkerDir: path("../.wrangler/dist"),
         vars: { ENVIRONMENT: "test", RIOT_API_BASE_URL: riot.origin },
-        secrets: { DATABASE_URL: database.pooledUrl, RIOT_API_KEY: "mock-key" },
+        secrets: {
+          DATABASE_URL: database.pooledUrl,
+          RIOT_LOL_API_KEY: "mock-lol-key",
+          RIOT_TFT_API_KEY: "mock-tft-key",
+        },
       },
     ],
   });
@@ -96,6 +100,18 @@ test("a message and the Cron each bring an account up to date, and a backfill ru
     expect.poll(() => matchesOf(both), slow).toEqual([lolShared, lolRemake, tftShared]),
     expect.poll(() => matchesOf(oceania), slow).toEqual([tftOceania]),
   ]);
+
+  // Each key has an object of its own on a host, which never hears of the other's calls.
+  for (const [game, other] of [
+    ["lol", "tft"],
+    ["tft", "lol"],
+  ]) {
+    const name = `${game}:europe`;
+    const object = await worker.getDurableObjectStorage("RATE_LIMITS", { name });
+    const [saved] = await object.exec<{ state: string }>("select state from checkpoint");
+    expect(saved?.state).toContain(`["${game}_match",`);
+    expect(saved?.state).not.toContain(`["${other}_`);
+  }
 
   // As if the sync had left them all to the backfill.
   await expect

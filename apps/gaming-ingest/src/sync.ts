@@ -228,13 +228,14 @@ async function storeAccount(
 /** The name of an account and where it plays, once a day. */
 async function syncRiotAccount(run: Run, claim: Claim): Promise<number> {
   const { puuid } = claim;
-  const account = await askRiot(run, ACCOUNT_HOST, "account", () =>
-    run.riot.getAccountByPuuid(ACCOUNT_HOST, puuid),
+  // Either key would do. The PUUID must be the one that both keys know: docs/phase-1b.md.
+  const account = await askRiot(run, "lol", ACCOUNT_HOST, "account", (riot) =>
+    riot.getAccountByPuuid(ACCOUNT_HOST, puuid),
   );
   const games: ActiveGame[] = [];
   for (const scope of account ? (["lol", "tft"] as const) : []) {
-    const active = await askRiot(run, ACCOUNT_HOST, "active_region", () =>
-      run.riot.getActiveRegion(ACCOUNT_HOST, scope, puuid),
+    const active = await askRiot(run, scope, ACCOUNT_HOST, "active_region", (riot) =>
+      riot.getActiveRegion(ACCOUNT_HOST, scope, puuid),
     );
     // A game that is not played gets no row, so nothing ever reads it.
     if (active) games.push({ scope, region: active.region, platformRouting: active.platform });
@@ -290,8 +291,8 @@ async function syncGame(run: Run, claim: Claim, game: Game): Promise<number> {
   const readAt = new Date();
 
   const league = game === "lol" ? "getLolLeagueEntries" : "getTftLeagueEntries";
-  const entries = await askRiot(run, platform, `${game}_league`, () =>
-    run.riot[league](platform, target.puuid),
+  const entries = await askRiot(run, game, platform, `${game}_league`, (riot) =>
+    riot[league](platform, target.puuid),
   );
   const { region } = RIOT_PLATFORMS[platform];
   const isThere = await inDb(run, (db) => storeRanks(db, target, { game, region, entries }));
