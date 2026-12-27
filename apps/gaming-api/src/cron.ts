@@ -250,7 +250,8 @@ interface Answered<T> {
   claim: Claim;
   answer: { value: T } | { error: ProviderError };
 }
-type Store<T> = (db: Database, claim: Claim, value: T) => Promise<number>;
+/** How many it handled, or that Steam keeps them private. */
+type Store<T> = (db: Database, claim: Claim, value: T) => Promise<number | "private">;
 
 const eventOf = (run: Run, { scope }: Claim) =>
   ({
@@ -281,13 +282,14 @@ async function settle<T>(
     await recordFailure(db, claim, code, retryAfterSeconds);
     return;
   }
-  const count = await store(db, claim, answer.value);
+  const stored = await store(db, claim, answer.value);
+  const isPrivate = stored === "private";
   emitStructuredEvent({
     ...event,
     event: "steam_sync_completed",
     level: "info",
-    outcome: "ok",
-    count,
+    outcome: isPrivate ? "private" : "ok",
+    count: isPrivate ? 0 : stored,
   });
 }
 
@@ -653,7 +655,7 @@ async function storeAchievements(
   db: Database,
   claim: Claim,
   { games, hasMore, counts }: Counted,
-): Promise<number> {
+): Promise<number | "private"> {
   await finish(db, claim, async (tx) => {
     if (counts) await storeCounts(tx, claim.accountId, games, counts);
     else await eraseAchievements(tx, claim.accountId);
@@ -664,7 +666,7 @@ async function storeAchievements(
       nextSyncAt: counts && hasMore ? sql`now()` : null,
     });
   });
-  return games.length;
+  return counts ? games.length : "private";
 }
 
 async function syncAchievements(run: Run): Promise<void> {

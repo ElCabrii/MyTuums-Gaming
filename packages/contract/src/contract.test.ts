@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import * as z from "zod";
 import { hashContract } from "../scripts/contract-hash.js";
 import {
@@ -9,6 +9,7 @@ import {
   gamingInternalContract,
   gamingInternalPhase1bContract,
   statsPublicPhase1bContract,
+  type GamingInternalService,
 } from "./index.js";
 
 const LINK_ID = "aB3-dE5fG7hI9jK_";
@@ -226,6 +227,56 @@ describe("since 1.2.0", () => {
     }
     const none = library({ achievements: { unlocked: 0, total: 0 } });
     expect(getSteamLibrary.result.safeParse(none).success).toBe(false);
+  });
+});
+
+describe("since 1.3.0", () => {
+  const { getGameData } = gamingInternalPhase1bContract;
+  const steam = {
+    linkId: LINK_ID,
+    playtimeMinutes: 8550,
+    achievements: { unlocked: 12, total: 50 },
+    ranks: [],
+  };
+
+  it("still accepts a service that has no getGameData yet", () => {
+    // Gaming deploys first, but either side can be rolled back alone.
+    expectTypeOf<Omit<GamingInternalService, "getGameData">>().toExtend<GamingInternalService>();
+  });
+
+  it("asks for one game of one to ten links", () => {
+    const input = { linkIds: [LINK_ID], igdbId: 2 ** 31 - 1 };
+    expect(getGameData.input.parse(input)).toEqual(input);
+    for (const bad of [
+      { linkIds: [] },
+      { linkIds: Array<string>(11).fill(LINK_ID) },
+      { linkIds: ["short"] },
+      { igdbId: 0 },
+      { igdbId: 2 ** 31 },
+    ]) {
+      expect(getGameData.input.safeParse({ ...input, ...bad }).success).toBe(false);
+    }
+  });
+
+  it("carries what Steam and Riot have of a game, and no ID of a provider", () => {
+    const rank = {
+      game: "lol",
+      region: "euw",
+      queue: "RANKED_SOLO_5x5",
+      tier: "MASTER",
+      division: null,
+      leaguePoints: 120,
+      wins: 60,
+      losses: 40,
+      capturedAt: AT,
+    };
+    const riot = { linkId: LINK_ID, playtimeMinutes: null, achievements: null, ranks: [rank] };
+    const answer = ok({ items: [steam, riot] });
+    expect(getGameData.result.parse(answer)).toEqual(answer);
+    const leaked = { ...steam, steamId: "76561198012345678" };
+    expect(getGameData.result.parse(ok({ items: [leaked] }))).toEqual(ok({ items: [steam] }));
+    const none = { ...steam, achievements: { unlocked: 0, total: 0 } };
+    expect(getGameData.result.safeParse(ok({ items: [none] })).success).toBe(false);
   });
 });
 

@@ -475,6 +475,7 @@ name, an address with its query, SQL or a secret ([why](security.md#logs)).
 | `steam_cron_completed`                      | the Cron is alive: one line a minute, with its failures. None while writes are frozen                                                             |
 | `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which                                                        |
 | `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                                                                                    |
+| `steam_sync_completed`                      | Steam was read. For `achievements`, `outcome` is `private` when Steam hides them, or `ok` with how many games were checked                        |
 | `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day                                                        |
 | `public_profile_served`                     | a page of a real player was served. `cacheHit` says whether it came from the cache                                                                |
 | `opt_out_completed`                         | someone came back from Riot to opt out. `outcome` is `done`, `expired` or `unavailable`. It never says whether the account was known              |

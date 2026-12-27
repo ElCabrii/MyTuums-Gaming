@@ -14,7 +14,7 @@ import {
   MOCK_RIOT_ACCOUNTS as PUUIDS,
   MOCK_RIOT_CODES,
 } from "@mytuums-gaming/providers/mock-server";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import * as z from "zod";
 import { fakeBindings } from "./bindings.js";
@@ -451,6 +451,81 @@ test("a refresh queues every part of the account once, and not one that runs", a
   await prefer(linkId, false, true);
   expect(await service.requestRefresh(call(), { linkId })).toMatchObject(code("NOT_FOUND"));
   expect(fakes.sent).toHaveLength(2);
+});
+
+test("a game's page gets the ranks of that game, from accounts that were read and not paused", async () => {
+  const [LOL, TFT] = [115, 120_176];
+  const ranked = await linked("both");
+  const [unranked, unsynced] = [await linked("unranked"), await linked("friend")];
+  const rank = { platformAccountId: ranked.accountId, region: "euw", wins: 9, losses: 4 };
+  const capturedAt = new Date();
+  await inDb(async (db) => {
+    await db.insert(currentRank).values([
+      {
+        ...rank,
+        game: "lol",
+        queue: "RANKED_FLEX_SR",
+        tier: "GOLD",
+        division: "I",
+        leaguePoints: 99,
+        capturedAt,
+      },
+      {
+        ...rank,
+        game: "lol",
+        queue: "RANKED_SOLO_5x5",
+        tier: "MASTER",
+        leaguePoints: 1,
+        capturedAt,
+      },
+      {
+        ...rank,
+        game: "tft",
+        queue: "RANKED_TFT",
+        tier: "IRON",
+        division: "IV",
+        leaguePoints: 0,
+        capturedAt,
+      },
+    ]);
+    // The account was read, and its games were not yet.
+    await db
+      .update(accountSync)
+      .set({ lastSuccessAt: null })
+      .where(
+        and(
+          eq(accountSync.platformAccountId, unsynced.accountId),
+          inArray(accountSync.scope, ["lol", "tft"]),
+        ),
+      );
+  });
+  const linkIds = [ranked, unranked, unsynced].map(({ linkId }) => linkId);
+  const read = async (igdbId: number) => {
+    const answer = await service.getGameData(call(), { linkIds, igdbId });
+    const { items } = dataOf(gamingInternalPhase1bContract.getGameData.result.parse(answer));
+    return new Map(
+      items.map(({ linkId, ranks, ...item }) => [
+        linkId,
+        { ...item, tiers: ranks.map(({ tier }) => tier) },
+      ]),
+    );
+  };
+  const item = (...tiers: string[]) => ({ playtimeMinutes: null, achievements: null, tiers });
+  expect(await read(LOL)).toEqual(
+    new Map([
+      [ranked.linkId, item("MASTER", "GOLD")],
+      [unranked.linkId, item()],
+    ]),
+  );
+  expect(await read(TFT)).toEqual(
+    new Map([
+      [ranked.linkId, item("IRON")],
+      [unranked.linkId, item()],
+    ]),
+  );
+  expect(await read(2963)).toEqual(new Map());
+  await prefer(ranked.linkId, false, true);
+  expect([...(await read(LOL)).keys()]).toEqual([unranked.linkId]);
 });
 
 describe("matches for MyTuums", () => {

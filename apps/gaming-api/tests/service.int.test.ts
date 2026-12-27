@@ -1,4 +1,8 @@
-import type { Call, GamingInternalProps, GamingInternalService } from "@mytuums-gaming/contract";
+import {
+  gamingInternalPhase1bContract,
+  type Call,
+  type GamingInternalProps,
+} from "@mytuums-gaming/contract";
 import { newId, schema, withDb, type Database } from "@mytuums-gaming/db";
 import { createTestDatabase, type TestDatabase } from "@mytuums-gaming/db/testing";
 import {
@@ -13,7 +17,7 @@ import { startProviders } from "./providers.js";
 import type { GamingEnv } from "../src/config.js";
 import { findDueAchievements } from "../src/achievements.js";
 import { findDueSyncs, findUnreadPrivateLibraries, runCron } from "../src/cron.js";
-import { createInternalService, findLibraryPage } from "../src/internal-service.js";
+import { createInternalService, findLibraryPage, findSteamGame } from "../src/internal-service.js";
 import { createPublicService } from "../src/public-service.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
@@ -22,7 +26,7 @@ const { platformAccount } = schema;
 let database: TestDatabase;
 let providers: Awaited<ReturnType<typeof startProviders>>;
 let env: GamingEnv;
-let service: GamingInternalService;
+let service: ReturnType<typeof createInternalService>;
 const app: GamingInternalProps = { caller: "core-app", environment: "test" };
 const logged: string[] = [];
 
@@ -1067,6 +1071,11 @@ describe("achievements", () => {
   const on = { syncAchievements: true };
   const off = { syncAchievements: false };
   const questions = () => providers.requests.filter((name) => name === QUESTION).length;
+  /** What the Cron logged of achievements from line `from` on. */
+  const synced = (from: number) =>
+    logged
+      .slice(from)
+      .filter((line) => /(?=.*"steam_sync_completed").*"scope":"achievements"/.test(line));
   const syncOf = async (scope: "library" | "achievements") =>
     (await inDb((db) => db.select().from(accountSync).where(eq(accountSync.scope, scope))))[0];
   const change = (externalId: string, values: Partial<typeof gameOwnership.$inferInsert>) =>
@@ -1126,9 +1135,11 @@ describe("achievements", () => {
     expect(questions()).toBe(0);
 
     await preferences(linkId, 3, on);
+    const from = logged.length;
     await runCron(env);
     expect(questions()).toBe(1);
     expect((await counts())[matched]).toEqual([12, 50, true]);
+    expect(synced(from)).toEqual([expect.stringContaining('"outcome":"ok","count":1')]);
   });
 
   test("stay as they are when MyTuums does not mention them", async () => {
@@ -1261,7 +1272,10 @@ describe("achievements", () => {
     await runCron(env);
     await change(matched, { achievementsUnlocked: 1, achievementsTotal: 2 });
     await preferences(linkId, 1, on);
+    const from = logged.length;
     await runCron(env);
+    // Not "ok": the logs must tell this from counts that Steam gave.
+    expect(synced(from)).toEqual([expect.stringContaining('"outcome":"private","count":0')]);
     expect((await counts())[matched]).toEqual(NOTHING);
     expect(await syncOf("achievements")).toMatchObject({
       sourceState: "private",
@@ -1413,6 +1427,159 @@ describe("achievements", () => {
   });
 });
 
+describe("one game, for its page on MyTuums", () => {
+  const IGDB_ID = 2963;
+  const PLAYED = { playtimeMinutes: 90, achievementsUnlocked: 12, achievementsTotal: 50 };
+  type Account = Partial<typeof platformAccount.$inferInsert>;
+
+  /** A linked account whose library was read. */
+  async function account(change: Account = {}, sourceState: "visible" | "private" = "visible") {
+    const [id, linkId] = [newId(), newId()];
+    await inDb(async (db) => {
+      await db.insert(platformAccount).values({
+        id,
+        linkId,
+        provider: "steam",
+        providerAccountId: id,
+        displayName: "Player",
+        linkedAt: new Date(),
+        syncAchievements: true,
+        ...change,
+      });
+      await db.insert(accountSync).values({
+        platformAccountId: id,
+        scope: "library",
+        sourceState,
+        lastSuccessAt: new Date(),
+      });
+    });
+    return { id, linkId };
+  }
+  /** Steam apps of the one IGDB game. */
+  const apps = (externalIds: string[], igdbStatus: "matched" | "pending" | "miss" | "ambiguous") =>
+    inDb(async (db) => {
+      await db.insert(gameTitle).values({ id: "igdb-2963", name: "Dota 2", igdbId: IGDB_ID });
+      await db.insert(gameExternalId).values(
+        externalIds.map((externalId) => ({
+          provider: "steam" as const,
+          externalId,
+          igdbStatus,
+          gameTitleId: "igdb-2963",
+        })),
+      );
+    });
+  const own = (
+    { id }: { id: string },
+    externalId: string,
+    values: Partial<typeof gameOwnership.$inferInsert> = PLAYED,
+  ) =>
+    inDb((db) =>
+      db.insert(gameOwnership).values({
+        platformAccountId: id,
+        provider: "steam",
+        externalId,
+        syncedAt: new Date(),
+        ...values,
+      }),
+    );
+  const read = async (accounts: { linkId: string }[], igdbId = IGDB_ID) => {
+    const linkIds = accounts.map(({ linkId }) => linkId);
+    const answer = gamingInternalPhase1bContract.getGameData.result.parse(
+      await service.getGameData(call(), { linkIds, igdbId }),
+    );
+    if (!answer.ok) throw new Error(answer.error.code);
+    return new Map(answer.data.items.map(({ linkId, ...item }) => [linkId, item]));
+  };
+  const item = (playtimeMinutes: number, unlocked?: number, total = 50) => ({
+    playtimeMinutes,
+    achievements: unlocked === undefined ? null : { unlocked, total },
+    ranks: [],
+  });
+
+  test("has one item for each account that owns it, and none for the others", async () => {
+    await apps(["570"], "matched");
+    const [first, second, third, without, notAsked] = [
+      await account(),
+      await account(),
+      await account(),
+      await account(),
+      await account(),
+    ];
+    await own(first, "570");
+    await own(second, "570", { playtimeMinutes: 0 });
+    await own(third, "570", { ...PLAYED, playtimeMinutes: 7 });
+    await own(notAsked, "570");
+    const accounts = [first, second, third, without];
+    expect(await read(accounts)).toEqual(
+      new Map([
+        [first.linkId, item(90, 12)],
+        [second.linkId, item(0)],
+        [third.linkId, item(7, 12)],
+      ]),
+    );
+    expect(await read(accounts, 404)).toEqual(new Map());
+  });
+
+  test("takes playtime and achievements from the app played most", async () => {
+    await apps(["10", "20", "30"], "matched");
+    const player = await account();
+    await own(player, "10", { ...PLAYED, playtimeMinutes: 5 });
+    await own(player, "20", {
+      playtimeMinutes: 600,
+      achievementsUnlocked: 3,
+      achievementsTotal: 40,
+    });
+    // Played most of all, but no longer in the library.
+    await own(player, "30", { ...PLAYED, playtimeMinutes: 900, removedAt: new Date() });
+    expect(await read([player])).toEqual(new Map([[player.linkId, item(600, 3, 40)]]));
+  });
+
+  test("shows achievements only with their consent, and as the library does", async () => {
+    await apps(["570"], "matched");
+    const cases = [
+      { change: { syncAchievements: false }, owned: PLAYED, expected: item(90) },
+      { owned: { ...PLAYED, achievementsUnlocked: 0 }, expected: item(90, 0) },
+      {
+        owned: { playtimeMinutes: 0, achievementsUnlocked: 0, achievementsTotal: 50 },
+        expected: item(0),
+      },
+      {
+        owned: { playtimeMinutes: 90, achievementsUnlocked: 0, achievementsTotal: 0 },
+        expected: item(90),
+      },
+    ];
+    for (const { change, owned, expected } of cases) {
+      const player = await account(change);
+      await own(player, "570", owned);
+      expect(await read([player])).toEqual(new Map([[player.linkId, expected]]));
+    }
+  });
+
+  test("leaves out a removed game, a private library and a paused account", async () => {
+    await apps(["570"], "matched");
+    const [removed, hidden, paused] = [
+      await account(),
+      await account({}, "private"),
+      await account({ paused: true }),
+    ];
+    await own(removed, "570", { ...PLAYED, removedAt: new Date() });
+    await own(hidden, "570");
+    await own(paused, "570");
+    expect(await read([removed, hidden, paused])).toEqual(new Map());
+  });
+
+  test.each(["pending", "miss", "ambiguous"] as const)(
+    "leaves out an app whose IGDB match is %s",
+    async (status) => {
+      // Even when the title of an earlier match is still there.
+      await apps(["570"], status);
+      const player = await account();
+      await own(player, "570");
+      expect(await read([player])).toEqual(new Map());
+    },
+  );
+});
+
 const explain = async (build: (db: Database) => SQLWrapper) => {
   const { rows } = await inDb((db) =>
     db.execute<{ "QUERY PLAN": string }>(sql`explain analyze ${build(db).getSQL()}`),
@@ -1531,6 +1698,40 @@ test("a library page and the private sweep read only what they need, whatever th
     expect(plan).toContain("account_sync_private_since_idx");
     expect(plan).not.toContain("Seq Scan on account_sync");
   }
+});
+
+test("one game of ten accounts costs the same, however many others own it", async () => {
+  await withDb(database.migratorUrl, async (db) => {
+    await db.execute(sql`
+      insert into platform_account
+        (id, link_id, provider_account_id, provider, display_name, linked_at)
+      select id, id, id, 'steam', '', now()
+      from (select lpad(n::text, 16, '0') as id from generate_series(1, 20000) as n) as account`);
+    await db.execute(sql`
+      insert into account_sync (platform_account_id, scope, source_state)
+      select id, 'library', 'visible' from platform_account`);
+    await db.execute(sql`
+      insert into game_title (id, name, igdb_id)
+      select 'igdb-' || n, 'Title ' || n, n from generate_series(1, 5000) as n`);
+    await db.execute(sql`
+      insert into game_external_id (provider, external_id, igdb_status, game_title_id)
+      select 'steam', n, 'matched', 'igdb-' || n from generate_series(1, 5000) as n`);
+    // Everyone owns game 1, and the ten that are asked about own 1,000 games each.
+    await db.execute(sql`
+      insert into game_ownership (platform_account_id, provider, external_id, synced_at)
+      select lpad(account::text, 16, '0'), 'steam', game, now()
+      from generate_series(1, 20000) as account,
+        generate_series(1, case when account <= 10 then 1000 else 1 end) as game`);
+    await db.execute(
+      sql`analyze platform_account, account_sync, game_title, game_external_id, game_ownership`,
+    );
+  });
+  const linkIds = Array.from({ length: 10 }, (_, index) => String(index + 1).padStart(16, "0"));
+  const plan = await explain((db) => findSteamGame(db, { linkIds, igdbId: 1 }));
+  expect(plan).not.toContain("Seq Scan");
+  const [, rows, loops] = / on game_ownership .*actual .*rows=(\S+) loops=(\d+)/.exec(plan) ?? [];
+  expect(Number(rows) * Number(loops)).toBe(10);
+  expect(await inDb((db) => findSteamGame(db, { linkIds, igdbId: 1 }))).toHaveLength(10);
 });
 
 test("a game IGDB did not know is looked up again after a month", async () => {

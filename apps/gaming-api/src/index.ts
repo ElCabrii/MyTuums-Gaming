@@ -55,6 +55,9 @@ export class GamingInternalService
   getSharedMatches(call: Call, input: Input<"getSharedMatches">) {
     return this.#service.getSharedMatches(call, input);
   }
+  getGameData(call: Call, input: Input<"getGameData">) {
+    return this.#service.getGameData(call, input);
+  }
   reconcileLinks(call: Call, input: Input<"reconcileLinks">) {
     return this.#service.reconcileLinks(call, input);
   }

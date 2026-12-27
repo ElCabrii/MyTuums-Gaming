@@ -4,9 +4,11 @@ import {
   gamingInternalPhase1bContract,
   opaqueIdSchema,
   regionSchema,
+  type AccountGameDataDto,
   type GamingAccountDto,
   type GamingInternalProps,
   type GamingInternalService,
+  type RiotGame,
 } from "@mytuums-gaming/contract";
 import {
   detachMatches,
@@ -660,6 +662,114 @@ async function getSteamLibrary(context: RpcContext, query: Input<"getSteamLibrar
   });
 }
 
+/** The games that Riot reports by name, by their IGDB ID. */
+const RIOT_GAMES = new Map<number, RiotGame>([
+  [115, "lol"],
+  [120176, "tft"],
+]);
+
+/**
+ * What each account has of one Steam game. IGDB can tie several apps to it: the most played counts.
+ * The apps come first, as an array, and then each account by its key. As plain joins, Postgres reads
+ * everyone who owns a popular game, or every game of the accounts.
+ */
+export function findSteamGame(
+  db: Pick<Database, "select">,
+  { linkIds, igdbId }: Input<"getGameData">,
+) {
+  const apps = db
+    .select({ externalId: gameExternalId.externalId })
+    .from(gameTitle)
+    .innerJoin(gameExternalId, eq(gameExternalId.gameTitleId, gameTitle.id))
+    .where(
+      and(
+        eq(gameTitle.igdbId, igdbId),
+        eq(gameExternalId.provider, "steam"),
+        eq(gameExternalId.igdbStatus, "matched"),
+      ),
+    );
+  const mostPlayed = db
+    .select({
+      playtimeMinutes: gameOwnership.playtimeMinutes,
+      unlocked: gameOwnership.achievementsUnlocked,
+      total: gameOwnership.achievementsTotal,
+    })
+    .from(gameOwnership)
+    .where(
+      and(
+        eq(gameOwnership.provider, "steam"),
+        sql`${gameOwnership.externalId} = any(array${apps})`,
+        eq(gameOwnership.platformAccountId, platformAccount.id),
+        isNull(gameOwnership.removedAt),
+      ),
+    )
+    .orderBy(desc(gameOwnership.playtimeMinutes), asc(gameOwnership.externalId))
+    .limit(1)
+    .as("most_played");
+  return db
+    .select({
+      linkId: platformAccount.linkId,
+      syncAchievements: platformAccount.syncAchievements,
+      playtimeMinutes: mostPlayed.playtimeMinutes,
+      unlocked: mostPlayed.unlocked,
+      total: mostPlayed.total,
+    })
+    .from(platformAccount)
+    .innerJoin(accountSync, librarySync)
+    .crossJoinLateral(mostPlayed)
+    .where(
+      and(
+        inArray(platformAccount.linkId, linkIds),
+        eq(platformAccount.paused, false),
+        ne(accountSync.sourceState, "private"),
+      ),
+    );
+}
+
+async function readRiotGame(
+  db: Database,
+  linkIds: string[],
+  game: RiotGame,
+): Promise<AccountGameDataDto[]> {
+  const accounts = await db
+    .select({ id: platformAccount.id, linkId: platformAccount.linkId })
+    .from(platformAccount)
+    .innerJoin(accountSync, eq(accountSync.platformAccountId, platformAccount.id))
+    .where(
+      and(
+        inArray(platformAccount.linkId, linkIds),
+        isReadable,
+        eq(accountSync.scope, game),
+        // Before its first reading, no rank does not mean unranked.
+        isNotNull(accountSync.lastSuccessAt),
+      ),
+    );
+  if (accounts.length === 0) return [];
+  const accountIds = accounts.map(({ id }) => id);
+  const ranks = await readRanks(db, accountIds, eq(schema.currentRank.game, game));
+  return accounts.map(({ id, linkId }) => ({
+    linkId,
+    playtimeMinutes: null,
+    achievements: null,
+    ranks: ranks.get(id) ?? [],
+  }));
+}
+
+async function getGameData(context: RpcContext, input: Input<"getGameData">) {
+  const riotGame = RIOT_GAMES.get(input.igdbId);
+  const items = await withGamingDb(context, async (db): Promise<AccountGameDataDto[]> => {
+    if (riotGame) return readRiotGame(db, input.linkIds, riotGame);
+    const games = await findSteamGame(db, input);
+    return games.map((game) => ({
+      linkId: game.linkId,
+      playtimeMinutes: game.playtimeMinutes,
+      achievements: game.syncAchievements ? achievementsOf(game) : null,
+      ranks: [],
+    }));
+  });
+  return success({ items });
+}
+
 async function requestRefresh(context: RpcContext, { linkId }: Input<"requestRefresh">) {
   // Nothing would come of it, and the user would lose the refresh for 15 minutes.
   if (context.config.INGEST_MODE === "paused") return failure("UNAVAILABLE");
@@ -829,6 +939,13 @@ export function createInternalService(
         call,
         input,
         getSharedMatches,
+      ),
+    getGameData: (call, input) =>
+      runRpc(
+        { ...rpc, method: "getGameData", input: contract.getGameData.input },
+        call,
+        input,
+        getGameData,
       ),
     reconcileLinks: (call, input) =>
       runRpc(
