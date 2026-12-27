@@ -178,8 +178,9 @@ pnpm --filter @mytuums-gaming/gaming-ingest exec wrangler secret put RIOT_API_KE
 ```
 
 - `DATABASE_URL` is the same for both Workers: the app login, on port `6432`.
-- `RIOT_API_KEY` of preview is a Development key, which reads both games and
-  [ends after 24 hours](https://developer.riotgames.com/docs/portal). Put a new one there on the day you
+- `RIOT_API_KEY` of preview is a Development key, which
+  [ends after 24 hours](https://developer.riotgames.com/docs/portal). We expect it to read both games, but
+  Riot's documentation does not promise it: the first sync shows whether it reads TFT. Put a new one there on the day you
   [try live data](#try-live-riot-data-on-preview). An old one harms nothing: each sync fails and is
   tried again later. It is no Personal key, because Riot gives one of those to one application, and so to
   one game.
@@ -426,7 +427,8 @@ Then:
 - [ ] Deploy with a dry run first. It refuses a status that differs between the two Workers, and one
       of the five secrets that is missing.
 - [ ] After the first sync, look for `riot_ingest_completed` with the `scope` `lol` and with `tft` in the
-      [logs](#logs), and for no `riot_ingest_failed`.
+      [logs](#logs), and for no `riot_ingest_failed`. One with the `scope` `riot_account` can mean that the key of a
+      single game fails, while the other goes on.
 - [ ] Link an account of your own in MyTuums. If the first sign-in fails with `rso_token`, see
       [what Riot's guide leaves open](phase-1b.md#settle-first).
 - [ ] Make its profile public, open it, and refresh it.

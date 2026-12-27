@@ -342,6 +342,84 @@ test("with a key for each game, no call of one is sent or counted with the key o
   }
 });
 
+describe("with a key for each game, when that of one fails", () => {
+  const TWO_KEYS = { RIOT_LOL_API_KEY: "lol-key", RIOT_TFT_API_KEY: "tft-key" };
+  /** Riot answers `key` with this from now on, and any other key as always. Returns how to end it. */
+  function refuse(key: string, answer: () => Response) {
+    const mock = globalThis.fetch;
+    const fetched = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((url, init) =>
+        new Headers(init?.headers).get("x-riot-token") === key
+          ? Promise.resolve(answer())
+          : mock(url, init),
+      );
+    return () => fetched.mockRestore();
+  }
+
+  test.each([
+    { broken: "tft", healthy: "lol" },
+    { broken: "lol", healthy: "tft" },
+  ] as const)(
+    "a refused $broken key stops neither the Riot ID nor $healthy, and is tried again",
+    async ({ broken, healthy }) => {
+      const id = await link("both");
+      const restore = refuse(`${broken}-key`, () => new Response("{}", { status: 403 }));
+      try {
+        expect(await deliver(syncOf(id, "riot_account"), "interactive", TWO_KEYS)).toBe("acked");
+      } finally {
+        restore();
+      }
+      expect(await accountRow(id)).toMatchObject({ displayName: "Mock both", tagLine: "MOCK" });
+      expect(await syncRows(id)).toHaveLength(2);
+      expect(await syncRow(id, healthy)).toMatchObject({ region: "euw", platformRouting: "euw1" });
+      expect(sent).toEqual([{ priority: "interactive", body: syncOf(id, healthy) }]);
+      const row = await syncRow(id, "riot_account");
+      expect(row).toMatchObject({ failures: 1, lastErrorCode: "UNAUTHORIZED", leaseId: null });
+      const waitMs = (row?.nextSyncAt?.getTime() ?? 0) - Date.now();
+      expect(waitMs).toBeGreaterThan(4 * 60_000);
+      expect(waitMs).toBeLessThan(6 * 60_000);
+
+      // The key works again. The other game is known by now, so it gets no second message.
+      sent = [];
+      await makeDue(id);
+      expect(await deliver(syncOf(id, "riot_account"), "interactive", TWO_KEYS)).toBe("acked");
+      expect(sent).toEqual([{ priority: "interactive", body: syncOf(id, broken) }]);
+      expect(await syncRow(id, "riot_account")).toMatchObject({ failures: 0, lastErrorCode: null });
+    },
+  );
+
+  test("a TFT key at its limit only sends the message back, once the rest is stored", async () => {
+    const id = await link("both");
+    const headers = { "X-Rate-Limit-Type": "application", "Retry-After": "97" };
+    const restore = refuse("tft-key", () => new Response("{}", { status: 429, headers }));
+    try {
+      expect(await deliver(syncOf(id, "riot_account"), "interactive", TWO_KEYS)).toBe(97);
+    } finally {
+      restore();
+    }
+    expect(await accountRow(id)).toMatchObject({ displayName: "Mock both" });
+    expect(await syncRow(id, "lol")).toMatchObject({ platformRouting: "euw1" });
+    expect(sent).toEqual([{ priority: "interactive", body: syncOf(id, "lol") }]);
+    expect(await syncRow(id, "riot_account")).toMatchObject({ failures: 0, leaseId: QUEUED_LEASE });
+  });
+
+  test("an account that is paused in the meantime gets nothing, and no failure either", async () => {
+    const id = await link("both");
+    afterAnswer.set("account", () => pause(id));
+    const restore = refuse("tft-key", () => new Response("{}", { status: 403 }));
+    try {
+      expect(await deliver(syncOf(id, "riot_account"), "interactive", TWO_KEYS)).toBe("acked");
+    } finally {
+      restore();
+    }
+    expect(await accountRow(id)).toMatchObject({ displayName: "" });
+    expect(await syncRows(id)).toMatchObject([
+      { scope: "riot_account", failures: 0, leaseId: null, nextSyncAt: null },
+    ]);
+  });
+});
+
 describe("a later sync", () => {
   test("reads no match twice, and drops a rank that Riot no longer lists", async () => {
     const id = await linkAndSync("both");

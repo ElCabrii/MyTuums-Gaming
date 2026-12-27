@@ -17,6 +17,8 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 const GAME_SYNC_MS = DAY_MS / 2;
 /** A due row waits this long in a queue before the Cron sends it again. */
 const QUEUED_FOR = sql`interval '15 minutes'`;
+/** Longer than a run can take, so nobody else begins while it lasts. */
+const LEASE_END = sql`now() + interval '10 minutes'`;
 /** What one `sendBatch` takes. */
 const CLAIMS_PER_RUN = 100;
 /** Matches that a sync reads itself. More are left to a backfill. */
@@ -117,11 +119,7 @@ function claimSync(db: Database, { platformAccountId, scope }: RiotSyncMessage) 
       )
       .for("update", { of: accountSync, skipLocked: true });
     if (!due) return null;
-    // Longer than a run can take, so nobody else begins while it lasts.
-    await tx
-      .update(accountSync)
-      .set({ leaseId, leaseUntil: sql`now() + interval '10 minutes'` })
-      .where(row);
+    await tx.update(accountSync).set({ leaseId, leaseUntil: LEASE_END }).where(row);
     return { ...due, scope, leaseId };
   });
 }
@@ -225,26 +223,64 @@ async function storeAccount(
   return changed.map(({ scope }) => scope);
 }
 
-/** The name of an account and where it plays, once a day. */
+/**
+ * The name of an account and where it plays, once a day. Each game has its own key, and one that is
+ * refused or at its limit must not stop what the other one brings. So everything that was found is
+ * stored first, and only then does the failure leave, for `handleSync` to try the account again.
+ */
 async function syncRiotAccount(run: Run, claim: Claim): Promise<number> {
   const { puuid } = claim;
-  // Either key would do. The PUUID must be the one that both keys know: docs/phase-1b.md.
-  const account = await askRiot(run, "lol", ACCOUNT_HOST, "account", (riot) =>
-    riot.getAccountByPuuid(ACCOUNT_HOST, puuid),
-  );
+  const failures = new Map<Game, ProviderError | RiotLimited>();
+  /** Undefined when the key of `game` got no answer. */
+  async function attempt<T>(game: Game, asked: Promise<T>): Promise<T | undefined> {
+    try {
+      return await asked;
+    } catch (error) {
+      if (!(error instanceof ProviderError || error instanceof RiotLimited)) throw error;
+      failures.set(game, error);
+    }
+  }
+
+  const askAccount = (game: Game) =>
+    attempt(
+      game,
+      askRiot(run, game, ACCOUNT_HOST, "account", (riot) =>
+        riot.getAccountByPuuid(ACCOUNT_HOST, puuid),
+      ),
+    );
+  let account = await askAccount("lol");
+  // Any key can ask this, but the same one would only fail again.
+  const hasTwoKeys = run.riot.lol.keySlot !== run.riot.tft.keySlot;
+  if (account === undefined && hasTwoKeys) account = await askAccount("tft");
+
   const games: ActiveGame[] = [];
   for (const scope of account ? (["lol", "tft"] as const) : []) {
-    const active = await askRiot(run, scope, ACCOUNT_HOST, "active_region", (riot) =>
-      riot.getActiveRegion(ACCOUNT_HOST, scope, puuid),
+    if (failures.has(scope)) continue;
+    const active = await attempt(
+      scope,
+      askRiot(run, scope, ACCOUNT_HOST, "active_region", (riot) =>
+        riot.getActiveRegion(ACCOUNT_HOST, scope, puuid),
+      ),
     );
     // A game that is not played gets no row, so nothing ever reads it.
     if (active) games.push({ scope, region: active.region, platformRouting: active.platform });
   }
+
+  const [failure, other] = failures.values();
+  // `handleSync` logs the first one.
+  if (other instanceof ProviderError) {
+    const { requestId, priority } = run;
+    reportFailure(other, { requestId, scope: claim.scope, operation: priority });
+  }
+  // One key that knows nobody proves nothing while the other has not answered.
+  if (!account && failure) throw failure;
   let added: Game[] = [];
   await inDb(run, (db) =>
     finish(db, claim, async (tx) => {
       if (!account) return succeeded(DAY_MS, { sourceState: "not_found" });
       added = await storeAccount(tx, claim, account, games);
+      // Keeps the lease, which `handleSync` ends when it writes down the failure.
+      if (failure) return { sourceState: "visible", leaseId: claim.leaseId, leaseUntil: LEASE_END };
       return succeeded(DAY_MS, { sourceState: "visible", lastSuccessAt: new Date() });
     }),
   );
@@ -256,6 +292,7 @@ async function syncRiotAccount(run: Run, claim: Claim): Promise<number> {
       })),
     );
   }
+  if (failure) throw failure;
   return 1;
 }
 

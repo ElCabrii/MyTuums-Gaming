@@ -19,6 +19,7 @@ test.each<[string, Partial<IngestVariables>]>([
   ["RIOT_API_BASE_URL", { ENVIRONMENT: "preview", RIOT_API_BASE_URL: mock }],
   ["RIOT_API_BASE_URL", { ENVIRONMENT: "test", RIOT_API_BASE_URL: "https://evil.example" }],
   ["RIOT_API_KEY", { RIOT_API_KEY: "" }],
+  ["RIOT_API_KEY", { RIOT_API_KEY: " \n" }],
   ["RIOT_LOL_API_KEY, RIOT_TFT_API_KEY", { RIOT_API_KEY: undefined }],
   ["RIOT_TFT_API_KEY", { RIOT_API_KEY: undefined, RIOT_LOL_API_KEY: "secret-key" }],
 ])("%s is refused, by name only", (name, change) => {

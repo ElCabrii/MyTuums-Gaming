@@ -84,6 +84,7 @@ describe("one key", () => {
   test.each<[string, Partial<IngestVariables>]>([
     ["for both games", { RIOT_API_KEY: "a" }],
     ["stored once for each game", { RIOT_LOL_API_KEY: "a", RIOT_TFT_API_KEY: "a" }],
+    ["stored with a space behind it", { RIOT_LOL_API_KEY: "a", RIOT_TFT_API_KEY: " a\n" }],
     ["stored for one game and for both", { RIOT_TFT_API_KEY: "a", RIOT_API_KEY: "a" }],
   ])("%s has one count, so the two games never take more than it allows", async (_name, keys) => {
     const { ask, names } = setUp(keys);

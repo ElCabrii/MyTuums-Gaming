@@ -15,8 +15,8 @@ it is done, and this file with the last one.
   So League of Legends is application `930699`, with `RIOT_LOL_API_KEY`, and TFT is `930703`, with
   `RIOT_TFT_API_KEY`. But Riot has said that
   [the PUUID of a player differs from one key holder to another](https://www.riotgames.com/en/DevRel/player-universally-unique-identifiers-and-a-new-security-layer),
-  and a link stores one. If ours differ, every call for TFT fails, and with it the daily sync of the
-  account, which asks for both games. Riot's FAQ offers to tie approved applications together "so they
+  and a link stores one. If ours differ, every call for TFT fails: League of Legends goes on, and the account is
+  tried again up to once a day. Riot's FAQ offers to tie approved applications together "so they
   can share data", and does not say whether that covers the PUUID. Once both are approved, ask for it, then
   [check it](operations.md#open-riot-linking) before the first account is linked.
 

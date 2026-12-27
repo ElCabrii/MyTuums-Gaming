@@ -199,7 +199,8 @@ An account has one row in `account_sync` for itself, and one for each game it pl
    minute, the Cron sends up to 100 due rows to the `background` queue and marks them as queued
    for 15 minutes.
 2. **The account, once a day.** Riot gives its name, and where it plays each game. A game that was
-   not known gets its row, and its first message on the same queue.
+   not known gets its row, and its first message on the same queue. When the key of one game fails, the
+   name and the other game are stored all the same, and the account is tried again later.
 3. **A game, twice a day.** The ranks replace the current ones and become the point of the day.
    Then the matches since the last reading are listed, with a day more, because a match is listed
    only once it has ended. Up to 20 new ones are read, five at a time.

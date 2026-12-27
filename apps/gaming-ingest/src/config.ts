@@ -2,6 +2,9 @@ import type { Environment } from "@mytuums-gaming/db";
 import { assertLoopbackOrigin } from "@mytuums-gaming/providers";
 import * as z from "zod";
 
+/** Trimmed, because the same key with a space behind it would pass for another one. */
+const riotKey = z.string().trim().min(1);
+
 const configSchema = z
   .object({
     ENVIRONMENT: z.enum(["development", "test", "preview", "production"]),
@@ -9,10 +12,10 @@ const configSchema = z
     INGEST_MODE: z.enum(["on", "paused"]),
     DATABASE_URL: z.string().min(1),
     /** Riot gives each game a key of its own. */
-    RIOT_LOL_API_KEY: z.string().min(1).optional(),
-    RIOT_TFT_API_KEY: z.string().min(1).optional(),
+    RIOT_LOL_API_KEY: riotKey.optional(),
+    RIOT_TFT_API_KEY: riotKey.optional(),
     /** One key for both, such as the Development key of preview: used where a game has none. */
-    RIOT_API_KEY: z.string().min(1).optional(),
+    RIOT_API_KEY: riotKey.optional(),
     /** Only for the loopback mock: refused in preview and production, and for any other host. */
     RIOT_API_BASE_URL: z.string().optional(),
   })
