@@ -47,7 +47,7 @@
     "RIOT_LINKING_STATUS": "coming-soon",
     // The text Riot asks for at /riot.txt to prove who owns this domain. It is public. Riot says
     // to remove it once verified: while it is empty, /riot.txt is a 404.
-    "RIOT_VERIFY_TOKEN": "e11c91c3-cd9b-4959-a170-cfb52575a951",
+    "RIOT_VERIFY_TOKEN": "3839d5c9-2945-4927-b784-717f8d871576",
   },
   "observability": {
     "enabled": true,
