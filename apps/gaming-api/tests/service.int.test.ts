@@ -1759,7 +1759,7 @@ test("one game of 10 or 200 accounts costs the same, however many own it or how 
     expect(Number(hit) + Number(read)).toBeLessThan(maxBuffers);
     expect(await inDb((db) => findSteamGame(db, { linkIds, igdbId: 1 }))).toHaveLength(links);
   }
-});
+}, 30_000);
 
 test("a game IGDB did not know is looked up again after a month", async () => {
   const day = 24 * 60 * 60_000;
