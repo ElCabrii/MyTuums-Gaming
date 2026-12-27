@@ -42,6 +42,10 @@ test("a value that Postgres could not cast is refused, even with a valid checksu
       { key: 1e13, externalId: "1" },
     ],
     [query, { key: 1, externalId: "1; drop" }],
+    [
+      { ...query, sort: "achievements" },
+      { key: -2, externalId: "1" },
+    ],
   ] as const;
   for (const [of, bad] of forged) {
     expect(decodeLibraryCursor(of, encodeLibraryCursor(of, bad))).toBeNull();

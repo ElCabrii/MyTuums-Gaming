@@ -105,6 +105,14 @@ test("unlinking an account deletes its library and sync state, not the games", a
   });
 });
 
+async function ownWith(db: Database, counts: Partial<typeof gameOwnership.$inferInsert>) {
+  const platformAccountId = newId();
+  const game = { provider: "steam", externalId: "counted" } as const;
+  await db.insert(gameExternalId).values(game).onConflictDoNothing();
+  await db.insert(platformAccount).values({ ...account(platformAccountId), id: platformAccountId });
+  await db.insert(gameOwnership).values({ ...game, platformAccountId, syncedAt: now, ...counts });
+}
+
 const UNIQUE = "23505";
 const FOREIGN_KEY = "23503";
 const RESTRICT = "23001";
@@ -150,6 +158,16 @@ test.each<[string, string, (db: Database) => Promise<object | void>]>([
         syncedAt: now,
       });
     },
+  ],
+  [
+    "more achievements unlocked than a game has",
+    CHECK,
+    (db) => ownWith(db, { achievementsUnlocked: 2, achievementsTotal: 1 }),
+  ],
+  [
+    "a number of achievements without how many are unlocked",
+    CHECK,
+    (db) => ownWith(db, { achievementsTotal: 1 }),
   ],
   [
     "a sync scope that no queue reads",

@@ -46,8 +46,9 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
   the database that refuses it instead.
 - **An index on an expression serves only that same expression.** Sort and compare the
   recent library with `lastPlayedOrNever`, which `game_ownership_recent_idx` holds.
-- **A claim from `account_sync` names its scopes**, `STEAM_SYNC_SCOPES` or `RIOT_SYNC_SCOPES`. Each
-  list has its own index, so one provider's queue never slows the other's.
+- **A claim from `account_sync` names its scopes**, `STEAM_SYNC_SCOPES`,
+  `ACHIEVEMENTS_SCOPE` or `RIOT_SYNC_SCOPES`. Each
+  list has its own index, so one queue never slows another.
 - **`match_participant` has rows of linked players only, and never a PUUID or a
   name.** Call `detachMatches` before deleting a Riot account.
 - **`search_key` is written and looked up with `riotSearchKey`** only. Two accounts can share one

@@ -39,6 +39,8 @@ export const lastPlayedOrNever = (lastPlayedAt: SQLWrapper) =>
  * that one queue never slows the other. A claim must name its list, or Postgres can use neither.
  */
 export const STEAM_SYNC_SCOPES = ["profile", "library"] as const;
+/** A queue of its own, so counting achievements never delays a library. */
+export const ACHIEVEMENTS_SCOPE = "achievements";
 export const RIOT_SYNC_SCOPES = ["riot_account", "lol", "tft"] as const;
 
 /** One row saying whose database this is. Only a migration writes it; the app login reads it. */
@@ -130,6 +132,8 @@ export const platformAccount = pgTable(
     linkedAt: ts("linked_at").notNull(),
     publicProfile: boolean("public_profile").notNull().default(false),
     syncLibrary: boolean("sync_library").notNull().default(true),
+    /** On only after its own consent in MyTuums. */
+    syncAchievements: boolean("sync_achievements").notNull().default(false),
     paused: boolean("paused").notNull().default(false),
     rev: integer("rev").notNull().default(1),
     createdAt: ts("created_at").notNull().defaultNow(),
@@ -175,7 +179,9 @@ export const accountSync = pgTable(
     platformAccountId: text("platform_account_id")
       .notNull()
       .references(() => platformAccount.id, { onDelete: "cascade" }),
-    scope: text("scope", { enum: [...STEAM_SYNC_SCOPES, ...RIOT_SYNC_SCOPES] }).notNull(),
+    scope: text("scope", {
+      enum: [...STEAM_SYNC_SCOPES, ACHIEVEMENTS_SCOPE, ...RIOT_SYNC_SCOPES],
+    }).notNull(),
     region: text("region"),
     platformRouting: text("platform_routing"),
     priorityTier: smallint("priority_tier").notNull().default(1),
@@ -202,6 +208,9 @@ export const accountSync = pgTable(
     index("account_sync_steam_due_idx")
       .on(t.priorityTier, t.nextSyncAt)
       .where(sql`${t.nextSyncAt} is not null and ${t.scope} in ('profile', 'library')`),
+    index("account_sync_achievements_due_idx")
+      .on(t.nextSyncAt)
+      .where(sql`${t.nextSyncAt} is not null and ${t.scope} = 'achievements'`),
     index("account_sync_riot_due_idx")
       .on(t.priorityTier, t.nextSyncAt)
       .where(sql`${t.nextSyncAt} is not null and ${t.scope} in ('riot_account', 'lol', 'tft')`),
@@ -210,7 +219,7 @@ export const accountSync = pgTable(
       .where(sql`${t.privateSince} is not null`),
     check(
       "account_sync_scope",
-      sql`${t.scope} in ('profile', 'library', 'riot_account', 'lol', 'tft')`,
+      sql`${t.scope} in ('profile', 'library', 'achievements', 'riot_account', 'lol', 'tft')`,
     ),
     check("account_sync_priority_tier", sql`${t.priorityTier} between 0 and 3`),
     check(
@@ -237,6 +246,11 @@ export const gameOwnership = pgTable(
     /** When a sync last changed this row. One that finds nothing new does not write it. */
     syncedAt: ts("synced_at").notNull(),
     removedAt: ts("removed_at"),
+    /** Both null until Steam has counted them, and again once the owner turns achievements off. */
+    achievementsUnlocked: integer("achievements_unlocked"),
+    achievementsTotal: integer("achievements_total"),
+    /** Null when the game waits to be counted: never asked, or played since. */
+    achievementsCheckedAt: ts("achievements_checked_at"),
   },
   (t) => [
     primaryKey({ columns: [t.platformAccountId, t.provider, t.externalId] }),
@@ -256,6 +270,10 @@ export const gameOwnership = pgTable(
     check(
       "game_ownership_playtime",
       sql`${t.playtimeMinutes} >= 0 and ${t.playtime2wMinutes} >= 0`,
+    ),
+    check(
+      "game_ownership_achievements",
+      sql`(${t.achievementsUnlocked} is null) = (${t.achievementsTotal} is null) and (${t.achievementsUnlocked} is null or ${t.achievementsUnlocked} between 0 and ${t.achievementsTotal})`,
     ),
   ],
 );

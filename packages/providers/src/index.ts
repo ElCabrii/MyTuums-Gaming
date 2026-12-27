@@ -24,6 +24,7 @@ export {
 export {
   createSteamWebApiClient,
   detectHiddenPlaytime,
+  type AchievementCount,
   type SteamGame,
   type SteamPlayerSummary,
   type SteamWebApiClient,

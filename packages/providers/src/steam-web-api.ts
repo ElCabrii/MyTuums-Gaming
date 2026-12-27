@@ -84,6 +84,31 @@ const recentGamesSchema = z.object({
   response: z.union([privateSchema, z.object({ total_count: gameCount, games: gameList })]),
 });
 
+/**
+ * The text of each achievement comes too, but only their number is read. Both fields can be absent:
+ * without `achievements` none is unlocked, and without a total the game has none, or is unknown.
+ */
+const achievementsSchema = z.object({
+  response: z.union([
+    privateSchema,
+    z.object({
+      games: z
+        .array(
+          z.object({
+            appid: z.int().positive(),
+            total_achievements: z.int().min(0).max(100_000).default(0),
+            achievements: z.array(z.unknown()).default([]),
+          }),
+        )
+        .min(1),
+    }),
+  ]),
+});
+
+export interface AchievementCount {
+  unlocked: number;
+  total: number;
+}
 export type SteamPlayerSummary = z.infer<typeof summariesSchema>["response"]["players"][number];
 export type SteamGame = z.infer<typeof gameSchema>;
 
@@ -93,6 +118,11 @@ export interface SteamWebApiClient {
   getOwnedGames(steamId64: string): Promise<Lookup<{ games: SteamGame[] }>>;
   /** Games of the last two weeks: the light poll between full syncs. */
   getRecentlyPlayedGames(steamId64: string): Promise<Lookup<{ games: SteamGame[] }>>;
+  /** By App ID, for at most 100 games. Null for a game without any, or that Steam does not know. */
+  getAchievementCounts(
+    steamId64: string,
+    appIds: string[],
+  ): Promise<Lookup<Map<string, AchievementCount | null>>>;
 }
 
 /** True when these zeros would erase known playtime, so the caller must keep what it has. */
@@ -107,8 +137,9 @@ export function detectHiddenPlaytime(
   );
 }
 
-/** Steam's `x-eresult` for a genuinely private library (`k_EResultAccessDenied`). */
+/** Steam's `x-eresult` for what is genuinely private (`k_EResultAccessDenied`). */
 const ERESULT_ACCESS_DENIED = "15";
+const ERESULT_OK = "1";
 
 /**
  * Without a count the library is private: the schemas refuse any other answer that has none.
@@ -133,6 +164,11 @@ function readGames(
   }
   return { status: "found", value: { games } };
 }
+
+/** More than any game has. Without it, Steam leaves unlocked achievements out. */
+const EVERY_ACHIEVEMENT = "10000";
+/** About 230 KB for 100 games. For one that does not fit, the caller asks about fewer. */
+const ACHIEVEMENTS_MAX_BYTES = 4 * 1024 * 1024;
 
 /** `baseUrl` is for the loopback mock only; production leaves it out. */
 export function createSteamWebApiClient({
@@ -223,6 +259,36 @@ export function createSteamWebApiClient({
         recentGamesSchema,
       );
       return readGames(operation, response?.total_count, response?.games, headers.get("x-eresult"));
+    },
+
+    async getAchievementCounts(steamId64, appIds) {
+      const operation = "GetTopAchievementsForGames";
+      const { data, headers } = await call(
+        "/IPlayerService/GetTopAchievementsForGames/v1/",
+        operation,
+        {
+          steamid: steamId64,
+          language: "english",
+          max_achievements: EVERY_ACHIEVEMENT,
+          ...Object.fromEntries(appIds.map((appId, index) => [`appids[${index}]`, appId])),
+        },
+        ACHIEVEMENTS_MAX_BYTES,
+        achievementsSchema,
+      );
+      const xEresult = headers.get("x-eresult");
+      if (data.response === null && xEresult === ERESULT_ACCESS_DENIED) {
+        return { status: "private" };
+      }
+      // Only that deletes the stored counts. Whatever else is empty or not "OK" is a failure.
+      if (data.response === null || (xEresult !== null && xEresult !== ERESULT_OK)) {
+        throw new ProviderError({ provider: "steam", operation, code: "BAD_RESPONSE" });
+      }
+      const counts = new Map<string, AchievementCount | null>();
+      for (const { appid, total_achievements: total, achievements } of data.response.games) {
+        const unlocked = Math.min(achievements.length, total);
+        counts.set(String(appid), total === 0 ? null : { unlocked, total });
+      }
+      return { status: "found", value: counts };
     },
   };
 }

@@ -43,6 +43,13 @@
       "when": 1798312601235,
       "tag": "0005_linked-players-only",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798381716578,
+      "tag": "0006_steam-achievements",
+      "breakpoints": true
     }
   ]
 }

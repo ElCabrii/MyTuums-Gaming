@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { fakeBindings } from "./bindings.js";
 import { startProviders } from "./providers.js";
 import type { GamingEnv } from "../src/config.js";
+import { findDueAchievements } from "../src/achievements.js";
 import { findDueSyncs, findUnreadPrivateLibraries, runCron } from "../src/cron.js";
 import { createInternalService, findLibraryPage } from "../src/internal-service.js";
 import { createPublicService } from "../src/public-service.js";
@@ -354,6 +355,7 @@ describe("the library", () => {
         playtimeMinutes: 1200,
         playtime2wMinutes: 90,
         lastPlayedAt: "2025-12-24T00:00:00.000Z",
+        achievements: null,
       },
       expect.objectContaining({ appId: 730, igdbId: 1372, playtimeMinutes: 0, lastPlayedAt: null }),
     ]);
@@ -947,6 +949,15 @@ describe("the library", () => {
           externalId: id,
           playtimeMinutes: index % 2,
           lastPlayedAt: index % 3 === 0 ? null : new Date(1.7e12 + (index % 2)),
+          // Two are complete, one is half done, and three show nothing, each for its own reason.
+          ...[
+            { achievementsUnlocked: 0, achievementsTotal: 9 },
+            { achievementsUnlocked: 5, achievementsTotal: 5 },
+            { achievementsUnlocked: 70, achievementsTotal: 70 },
+            { achievementsUnlocked: null, achievementsTotal: null },
+            { achievementsUnlocked: 0, achievementsTotal: 0 },
+            { achievementsUnlocked: 6, achievementsTotal: 12 },
+          ][index],
           syncedAt: new Date(),
         })),
       ),
@@ -968,11 +979,15 @@ describe("the library", () => {
     const compare = <T extends string | number>(a: T, b: T) => (a < b ? -1 : Number(a > b));
     const nameKey = ({ appId, name }: Item) =>
       appId === 570 ? "steam app 570" : name.toLowerCase();
+    const completion = ({ achievements }: Item) =>
+      achievements ? achievements.unlocked / achievements.total : -1;
     const orders = {
       playtime: (a: Item, b: Item) => compare(b.playtimeMinutes, a.playtimeMinutes),
       // Never played comes last.
       recent: (a: Item, b: Item) => compare(b.lastPlayedAt ?? "", a.lastPlayedAt ?? ""),
       name: (a: Item, b: Item) => compare(nameKey(a), nameKey(b)),
+      // By completion, not by number, and last without any.
+      achievements: (a: Item, b: Item) => compare(completion(b), completion(a)),
     };
     const filters = [
       [{}, 8],
@@ -980,7 +995,7 @@ describe("the library", () => {
       [{ minPlaytimeMinutes: 1 }, 4],
       [{ matchedOnly: true }, 2],
     ] as const;
-    for (const sort of ["playtime", "recent", "name"] as const) {
+    for (const sort of ["playtime", "recent", "name", "achievements"] as const) {
       for (const [filter, count] of filters) {
         const { items: whole } = await read({ sort, limit: 100, ...filter });
         expect(whole).toHaveLength(count);
@@ -995,6 +1010,13 @@ describe("the library", () => {
         expect(paged).toEqual(whole);
       }
     }
+    const byCompletion = await read({ sort: "achievements", limit: 3 });
+    expect(byCompletion.items.map((item) => item.achievements)).toEqual([
+      { unlocked: 70, total: 70 },
+      { unlocked: 5, total: 5 },
+      { unlocked: 6, total: 12 },
+    ]);
+
     const found = async (filter: { q?: string; matchedOnly?: boolean; min?: number }) =>
       (
         await read({
@@ -1022,6 +1044,322 @@ describe("the library", () => {
         cursor: nextCursor ?? "",
       }),
     ).toMatchObject(code("BAD_CURSOR"));
+  });
+});
+
+describe("achievements", () => {
+  const QUESTION = "GetTopAchievementsForGames";
+  const { matched, alsoMatched, noneUnlocked, zeroAchievements, unknown, omitted } =
+    MOCK_STEAM_APPS;
+  const preferences = (
+    linkId: string,
+    linkRevision: number,
+    change: { syncAchievements?: boolean; paused?: boolean; syncLibrary?: boolean } = {},
+  ) =>
+    service.updateLinkPreferences(call(), {
+      linkId,
+      linkRevision,
+      publicProfile: false,
+      syncLibrary: true,
+      paused: false,
+      ...change,
+    });
+  const on = { syncAchievements: true };
+  const off = { syncAchievements: false };
+  const questions = () => providers.requests.filter((name) => name === QUESTION).length;
+  const syncOf = async (scope: "library" | "achievements") =>
+    (await inDb((db) => db.select().from(accountSync).where(eq(accountSync.scope, scope))))[0];
+  const change = (externalId: string, values: Partial<typeof gameOwnership.$inferInsert>) =>
+    inDb((db) =>
+      db.update(gameOwnership).set(values).where(eq(gameOwnership.externalId, externalId)),
+    );
+  /** Unlocked, total, and whether it was counted. */
+  const counts = async () => {
+    const rows = await inDb((db) => db.select().from(gameOwnership));
+    return Object.fromEntries(
+      rows.map((row) => [
+        row.externalId,
+        [row.achievementsUnlocked, row.achievementsTotal, row.achievementsCheckedAt !== null],
+      ]),
+    );
+  };
+  const NOTHING = [null, null, false];
+  /** Games the library already has, each played for five minutes. */
+  const own = (externalIds: string[]) =>
+    inDb(async (db) => {
+      const [account] = await db.select().from(platformAccount);
+      if (!account) throw new Error("No account.");
+      await db
+        .insert(gameExternalId)
+        .values(externalIds.map((externalId) => ({ provider: "steam" as const, externalId })))
+        .onConflictDoNothing();
+      await db.insert(gameOwnership).values(
+        externalIds.map((externalId) => ({
+          platformAccountId: account.id,
+          provider: "steam" as const,
+          externalId,
+          playtimeMinutes: 5,
+          syncedAt: new Date(),
+        })),
+      );
+    });
+  const runWith = async (scope: "library" | "achievements") => {
+    await inDb((db) =>
+      db
+        .update(accountSync)
+        .set({ nextSyncAt: new Date(0), priorityTier: 1 })
+        .where(eq(accountSync.scope, scope)),
+    );
+    await runCron(env);
+  };
+
+  test("are asked for only with their own consent, and not while the account is paused", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    await preferences(linkId, 1);
+    await runWith("library");
+    expect(await syncOf("achievements")).toBeUndefined();
+    await preferences(linkId, 2, { ...on, paused: true });
+    await runCron(env);
+    // Even a row that is due by mistake is not read.
+    await runWith("achievements");
+    expect(questions()).toBe(0);
+
+    await preferences(linkId, 3, on);
+    await runCron(env);
+    expect(questions()).toBe(1);
+    expect((await counts())[matched]).toEqual([12, 50, true]);
+  });
+
+  test("stay as they are when MyTuums does not mention them", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await preferences(linkId, 1, on);
+    await runCron(env);
+    const before = [await counts(), await syncOf("achievements")];
+    await preferences(linkId, 2);
+    expect([await counts(), await syncOf("achievements")]).toEqual(before);
+    const [account] = await inDb((db) => db.select().from(platformAccount));
+    expect(account?.syncAchievements).toBe(true);
+
+    // Neither does an older MyTuums end them by a pause: the next library sync goes on.
+    await preferences(linkId, 3, { paused: true });
+    await preferences(linkId, 4);
+    await change(matched, { playtimeMinutes: 1 });
+    await runWith("library");
+    expect(questions()).toBe(2);
+  });
+
+  test("are not asked for again until a game is played, when it has none or Steam knows none", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    await own([noneUnlocked, zeroAchievements, unknown]);
+    await preferences(linkId, 1, on);
+    await runCron(env);
+    const counted = {
+      [matched]: [12, 50, true],
+      // Never played, so never asked about.
+      [alsoMatched]: NOTHING,
+      [noneUnlocked]: [0, 80, true],
+      [zeroAchievements]: [null, null, true],
+      [unknown]: [null, null, true],
+    };
+    expect(await counts()).toEqual(counted);
+    expect(questions()).toBe(1);
+    expect((await syncOf("achievements"))?.nextSyncAt).toBeNull();
+
+    // Not even a month later, and a library sync that finds nothing new asks nothing.
+    const monthAgo = { achievementsCheckedAt: new Date(Date.now() - 31 * 24 * 60 * 60_000) };
+    await change(zeroAchievements, monthAgo);
+    await change(unknown, monthAgo);
+    await runWith("library");
+    expect(questions()).toBe(1);
+    expect(await counts()).toEqual(counted);
+
+    const page = await service.getSteamLibrary(call(), { linkId, sort: "achievements", limit: 9 });
+    expect(page.ok && page.data.items.map((game) => [game.appId, game.achievements])).toEqual([
+      [Number(matched), { unlocked: 12, total: 50 }],
+      [Number(noneUnlocked), { unlocked: 0, total: 80 }],
+      [Number(alsoMatched), null],
+      [Number(unknown), null],
+      [Number(zeroAchievements), null],
+    ]);
+    const summary = await service.getUserGamingSummary(call(), { linkIds: [linkId] });
+    expect(summary).toMatchObject({
+      data: { accounts: [{ steam: { achievementsUnlocked: 12 } }] },
+    });
+  });
+
+  test("are counted again after a game is played, and after a month", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await preferences(linkId, 1, on);
+    await runCron(env);
+    await change(matched, { playtimeMinutes: 1 });
+    await runWith("library");
+    expect(questions()).toBe(2);
+    await change(matched, { achievementsCheckedAt: new Date(Date.now() - 31 * 24 * 60 * 60_000) });
+    await runWith("library");
+    expect(questions()).toBe(3);
+    await runWith("library");
+    expect(questions()).toBe(3);
+  });
+
+  test("are asked for never-played games only when Steam hides all playtime", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.hiddenPlaytime);
+    await preferences(linkId, 1, on);
+    await runCron(env);
+    expect(await counts()).toEqual({ [matched]: [12, 50, true], [alsoMatched]: [12, 50, true] });
+  });
+
+  test("are all erased when they are turned off, and an answer on its way is dropped", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    await own([zeroAchievements]);
+    await preferences(linkId, 1, on);
+    await runCron(env);
+    // Played since: it has numbers, but waits to be counted and has no date.
+    await change(matched, { achievementsCheckedAt: null });
+    await preferences(linkId, 2, off);
+    const erased = { [matched]: NOTHING, [alsoMatched]: NOTHING, [zeroAchievements]: NOTHING };
+    expect(await counts()).toEqual(erased);
+    expect(await syncOf("achievements")).toMatchObject({
+      sourceState: "unknown",
+      nextSyncAt: null,
+      lastSuccessAt: null,
+    });
+
+    await preferences(linkId, 3, on);
+    providers.during.set(QUESTION, async () => {
+      await preferences(linkId, 4, off);
+    });
+    await runCron(env);
+    expect(questions()).toBe(2);
+    expect(await counts()).toEqual(erased);
+    const summary = await service.getUserGamingSummary(call(), { linkIds: [linkId] });
+    expect(summary).toMatchObject({
+      data: { accounts: [{ steam: { gameCount: 3, achievementsUnlocked: null } }] },
+    });
+  });
+
+  test("do not start again when a paused account resumes with them off", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await preferences(linkId, 1, on);
+    await runCron(env);
+    await preferences(linkId, 2, off);
+    // With what this MyTuums sends, and with what an older one does.
+    for (const [index, sent] of [off, {}].entries()) {
+      await preferences(linkId, 2 * index + 3, { ...sent, paused: true });
+      await preferences(linkId, 2 * index + 4, sent);
+      expect((await syncOf("achievements"))?.nextSyncAt).toBeNull();
+      await runWith("library");
+      await runWith("achievements");
+      expect(questions()).toBe(1);
+    }
+  });
+
+  test("are erased when Steam says that they are private, and asked for a day later at most", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.achievementsPrivate);
+    await runCron(env);
+    await change(matched, { achievementsUnlocked: 1, achievementsTotal: 2 });
+    await preferences(linkId, 1, on);
+    await runCron(env);
+    expect((await counts())[matched]).toEqual(NOTHING);
+    expect(await syncOf("achievements")).toMatchObject({
+      sourceState: "private",
+      nextSyncAt: null,
+    });
+    // Saving the settings again must not ask at once.
+    await preferences(linkId, 2, on);
+    await runCron(env);
+    expect(questions()).toBe(1);
+    await runWith("achievements");
+    expect(questions()).toBe(2);
+  });
+
+  test.each([
+    ["fails", MOCK_STEAM_IDS.serverError, "SERVER_ERROR"],
+    ["is empty without saying private", MOCK_STEAM_IDS.achievementsEmpty, "BAD_RESPONSE"],
+  ])(
+    "keep their counts and leave the library alone when the answer %s",
+    async (_name, steamId, lastErrorCode) => {
+      const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+      await runCron(env);
+      const known = { achievementsUnlocked: 1, achievementsTotal: 2, achievementsCheckedAt: null };
+      await change(matched, known);
+      await inDb((db) => db.update(platformAccount).set({ providerAccountId: steamId }));
+      const library = await syncOf("library");
+      await preferences(linkId, 1, on);
+      await runCron(env);
+      const failed = await syncOf("achievements");
+      expect(failed).toMatchObject({ failures: 1, lastErrorCode, leaseId: null });
+      expect(failed?.nextSyncAt?.getTime()).toBeGreaterThan(Date.now() + 4 * 60_000);
+      expect((await counts())[matched]).toEqual([1, 2, false]);
+      expect(await syncOf("library")).toEqual(library);
+
+      // Pausing and resuming does not skip the wait.
+      await preferences(linkId, 2, { ...on, paused: true });
+      await preferences(linkId, 3, on);
+      await runCron(env);
+      expect(questions()).toBe(1);
+    },
+  );
+
+  test("keep the count of a game that Steam left out of its answer, and do not ask at once again", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    await own([omitted]);
+    await change(omitted, { achievementsUnlocked: 3, achievementsTotal: 4 });
+    await preferences(linkId, 1, on);
+    await runCron(env);
+    expect((await counts())[omitted]).toEqual([3, 4, true]);
+  });
+
+  test("of 250 games take three questions, the last played first", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    await own(Array.from({ length: 249 }, (_, index) => String(2000 + index)));
+    await preferences(linkId, 1, on);
+    const left = () =>
+      inDb((db) =>
+        db.$count(
+          gameOwnership,
+          and(isNull(gameOwnership.achievementsCheckedAt), sql`playtime_minutes > 0`),
+        ),
+      );
+    await runCron(env);
+    expect((await counts())[matched]).toEqual([12, 50, true]);
+    expect(await left()).toBe(150);
+    for (let run = 0; run < 3; run += 1) await runCron(env);
+    expect(await left()).toBe(0);
+    expect(questions()).toBe(3);
+  });
+
+  test("of a library whose answer is over 4 MiB are read in halves", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.achievementsOversized);
+    await runCron(env);
+    await own(Array.from({ length: 119 }, (_, index) => String(2000 + index)));
+    await preferences(linkId, 1, on);
+    const counted = () =>
+      inDb((db) => db.$count(gameOwnership, eq(gameOwnership.achievementsUnlocked, 12)));
+    await runCron(env);
+    expect(await syncOf("achievements")).toMatchObject({ failures: 1, lastErrorCode: "TOO_LARGE" });
+    expect(await counted()).toBe(0);
+    await runWith("achievements");
+    expect(await syncOf("achievements")).toMatchObject({ failures: 0, lastErrorCode: null });
+    expect(await counted()).toBe(50);
+    // The 70 that are left fit in one answer.
+    await runCron(env);
+    expect(await counted()).toBe(120);
+    expect(questions()).toBe(3);
+
+    // After many failures it still asks about one game, and not about 100 again.
+    await inDb((db) => db.update(gameOwnership).set({ achievementsCheckedAt: null }));
+    await inDb((db) =>
+      db.update(accountSync).set({ failures: 32 }).where(eq(accountSync.scope, "achievements")),
+    );
+    await runWith("achievements");
+    expect(
+      await inDb((db) => db.$count(gameOwnership, sql`achievements_checked_at is not null`)),
+    ).toBe(1);
   });
 });
 
@@ -1066,6 +1404,35 @@ test("20,000 due Riot rows cost the Steam queue nothing", async () => {
     ...Array<string>(3).fill("library"),
     ...Array<string>(3).fill("profile"),
   ]);
+});
+
+test("20,000 due achievements cost the library queue nothing", async () => {
+  await withDb(database.migratorUrl, async (db) => {
+    // Three libraries are due, all of them later than every achievement.
+    await db.execute(sql`
+      insert into platform_account
+        (id, link_id, provider_account_id, provider, display_name, linked_at, sync_achievements)
+      select id, id, id, 'steam', '', now(), true
+      from generate_series(1, 20000) as n, lpad(n::text, 16, '0') as id`);
+    await db.execute(sql`
+      insert into account_sync (platform_account_id, scope, priority_tier, next_sync_at)
+      select id, 'achievements', 0, now() - interval '1 day' from platform_account
+      union all
+      select id, 'library', 1, case when id <= lpad('3', 16, '0')
+        then now() - interval '1 minute' else now() + interval '1 hour' end
+      from platform_account`);
+    await db.execute(sql`analyze platform_account, account_sync`);
+  });
+  const plan = await explain(findDueSyncs);
+  const [, rows, loops] =
+    /account_sync_steam_due_idx on account_sync .*actual .*rows=(\S+) loops=(\d+)/.exec(plan) ?? [];
+  expect(Number(rows) * Number(loops)).toBe(3);
+  expect(plan).not.toMatch(/Rows Removed by Filter|Seq Scan/);
+  expect((await inDb(findDueSyncs)).map((row) => row.scope)).toEqual(Array(3).fill("library"));
+
+  const achievements = await explain(findDueAchievements);
+  expect(achievements).toContain("using account_sync_achievements_due_idx");
+  expect(achievements).not.toMatch(/Seq Scan|Sort/);
 });
 
 test("a library page and the private sweep read only what they need, whatever the size", async () => {

@@ -48,6 +48,7 @@ transaction, and its locks would stay ([set them once](operations.md#2-the-time-
 | `game_external_id_pending_idx`, only `pending`        | games that wait for their IGDB match            |
 | `game_external_id_miss_idx`, only `miss`              | games that IGDB did not know, longest ago first |
 | `account_sync_steam_due_idx`, only due Steam scopes   | the queue of Steam's Cron                       |
+| `account_sync_achievements_due_idx`, only that scope  | the queue of Steam achievements                 |
 | `account_sync_riot_due_idx`, only due Riot scopes     | the queue of Riot's Cron                        |
 | `account_sync_private_since_idx`, only private ones   | libraries whose seven days may be over          |
 | `match_started_at_idx`                                | the deletion of matches after 13 months         |
@@ -67,7 +68,7 @@ transaction, and its locks would stay ([set them once](operations.md#2-the-time-
 
 `apps/gaming-api/tests/service.int.test.ts` asks Postgres for its plan, and fails when a
 library page, the search for private libraries or Steam's queue stops using its index, when a page
-reads the titles of other games, or when Steam's queue reads a row of Riot's.
+reads the titles of other games, or when Steam's queue reads a row of Riot's or of achievements.
 
 ## Syncs write only what changed
 
@@ -81,6 +82,8 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
 - Only the full list proves that a game is gone. It then gets a `removed_at` and keeps its row.
 - An empty library counts only when two full readings, 15 minutes apart, both say so.
 - Playtime that is suddenly zero for every game is hidden, not lost: the old values stay.
+- A game whose playtime rises loses its `achievements_checked_at`, and keeps its counts until the next
+  ones. So erasing them looks for either: a game can have counts and no date.
 
 ## The queue
 
@@ -91,6 +94,10 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
   (`STEAM_SYNC_SCOPES`), and `riot_account`, `lol` or `tft` for Riot (`RIOT_SYNC_SCOPES`). Each
   list has its own index, and a claim names its list, even when it filters on the provider too.
   Without that, 20,000 due Riot rows are all read before the first one of Steam.
+- **Achievements have a scope and an index of their own**, `ACHIEVEMENTS_SCOPE`, which is not in
+  `STEAM_SYNC_SCOPES`. Their row is due when a library sync ends, and null again once every game is
+  counted. It exists only after a first consent. Turning achievements off resets it, because the app
+  login may not delete it.
 - **A Riot row that waits in a queue has the lease `queued`**, for 15 minutes. The consumer that
   takes it puts a lease of its own there.
 - **It is null while an account is paused or its sync is off**, which keeps the row out of the

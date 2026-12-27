@@ -21,13 +21,25 @@ export const MOCK_STEAM_IDS = {
   openIdRejected: "76561190000000008",
   openIdServerError: "76561190000000009",
   openIdRedirect: "76561190000000010",
+  /** These three have a public library; only their achievements differ. */
+  achievementsPrivate: "76561190000000011",
+  /** Answers with nothing in it, which is not Steam's answer for a private account. */
+  achievementsEmpty: "76561190000000012",
+  /** Over 4 MiB for more than about 90 games. */
+  achievementsOversized: "76561190000000013",
 } as const;
 
-/** Every other App ID is a miss. */
+/** IGDB misses every other App ID, and Steam says that 12 of its 50 achievements are unlocked. */
 export const MOCK_STEAM_APPS = {
   matched: "570",
   alsoMatched: "730",
   ambiguous: "1000001",
+  noneUnlocked: "1000002",
+  /** Steam gives these two no achievements, in the two ways it has. */
+  zeroAchievements: "1000003",
+  unknown: "1000004",
+  /** Left out of an answer that has the others. */
+  omitted: "1000005",
 } as const;
 
 const mockPuuid = (name: string) => `mock-${name}-`.padEnd(78, "0");
@@ -634,6 +646,46 @@ function riotApi(request: IncomingMessage, url: URL): MockReply | null {
   }
 }
 
+function achievements(query: URLSearchParams): MockReply {
+  const steamId = query.get("steamid") ?? "";
+  if (!steamIds.has(steamId)) return refuse(501, "The mock has no such SteamID.");
+  if (query.get("max_achievements") !== "10000") {
+    return refuse(501, "The mock expects max_achievements=10000.");
+  }
+  if (steamId === MOCK_STEAM_IDS.serverError) return text(500, "mock failure");
+  const { privateLibrary, achievementsPrivate, achievementsEmpty } = MOCK_STEAM_IDS;
+  const isPrivate = steamId === privateLibrary || steamId === achievementsPrivate;
+  if (isPrivate || steamId === achievementsEmpty) {
+    const headers = { "x-eresult": isPrivate ? "15" : "2" };
+    return { status: 200, body: '{"response":{}}', headers };
+  }
+  const appIds = [...query].filter(([name]) => /^appids\[\d+\]$/.test(name)).map(([, id]) => id);
+  if (appIds.length === 0 || appIds.length > 100) return refuse(400, "1 to 100 appids.");
+
+  const isOversized = steamId === MOCK_STEAM_IDS.achievementsOversized;
+  const unlocked = Array.from({ length: 12 }, (_, index) => ({
+    name: `Mock achievement ${index}`,
+    desc: "x".repeat(isOversized ? 4_000 : 20),
+  }));
+  const listed = appIds
+    .filter((id) => id !== MOCK_STEAM_APPS.omitted)
+    .map((id) => {
+      const appid = Number(id);
+      switch (id) {
+        case MOCK_STEAM_APPS.unknown:
+          return { appid };
+        case MOCK_STEAM_APPS.zeroAchievements:
+          return { appid, total_achievements: 0 };
+        case MOCK_STEAM_APPS.noneUnlocked:
+          return { appid, total_achievements: 80 };
+        default:
+          return { appid, total_achievements: 50, achievements: unlocked };
+      }
+    });
+  const body = JSON.stringify({ response: { games: listed } });
+  return { status: 200, body, headers: { "x-eresult": "1" } };
+}
+
 async function route(request: IncomingMessage): Promise<MockReply> {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   request.setEncoding("utf8");
@@ -671,6 +723,8 @@ async function route(request: IncomingMessage): Promise<MockReply> {
       return games(url.searchParams, "game_count");
     case "GET /IPlayerService/GetRecentlyPlayedGames/v1/":
       return games(url.searchParams, "total_count");
+    case "GET /IPlayerService/GetTopAchievementsForGames/v1/":
+      return achievements(url.searchParams);
     case "POST /oauth2/token": {
       const form = new URLSearchParams(body);
       if (form.get("grant_type") !== "client_credentials" || !form.get("client_secret")) {

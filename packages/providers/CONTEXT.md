@@ -8,7 +8,7 @@ security".
 | ---------------------- | ------------------------------------------------------------------------- |
 | `src/http.ts`          | every request: time and size limits, no redirects, `ProviderError`        |
 | `src/steam-openid.ts`  | the Steam sign-in URL, and the check of the proof that comes back         |
-| `src/steam-web-api.ts` | names, libraries, and the signs of a private or hidden one                |
+| `src/steam-web-api.ts` | names, libraries, achievements, and the signs of a private or hidden one  |
 | `src/igdb-external.ts` | which IGDB game a Steam app is, and the Twitch token for asking           |
 | `src/riot-rso.ts`      | the Riot sign-in URL, and the exchange of its code for an account         |
 | `src/riot-api.ts`      | Riot's hosts, and its accounts, ranks and matches                         |
@@ -24,6 +24,8 @@ security".
 - **An incomplete answer is an error.** A library cut short, or empty when Steam counts
   games in it, must not pass for one that lost its games. Only an answer with nothing in it
   means private: that hides the library, and deletes it a week later.
+- **Steam's achievements are private only with `x-eresult: 15` and nothing in the answer.** Always send
+  `max_achievements`, or Steam leaves unlocked ones out.
 - **Provider text goes through `stripNul`.** Postgres refuses a NUL.
 - **An endpoint override must be on this machine**: `assertLoopbackOrigin` refuses any
   other, so no setting can send a key or a proof elsewhere.

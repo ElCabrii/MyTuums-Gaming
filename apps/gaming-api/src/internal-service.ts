@@ -37,11 +37,13 @@ import {
   inArray,
   isNotNull,
   isNull,
+  ne,
   sql,
   type AnyColumn,
 } from "drizzle-orm";
 import type { PgInsertValue } from "drizzle-orm/pg-core";
 import type * as z from "zod";
+import { chooseAchievements } from "./achievements.js";
 import { riotSignInOf, type GamingEnv } from "./config.js";
 import {
   decodeLibraryCursor,
@@ -71,7 +73,7 @@ import {
 } from "./sync-state.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
-const { platformAccount } = schema;
+const { platformAccount, ACHIEVEMENTS_SCOPE } = schema;
 
 const NONCE_LIFETIME_MS = 24 * 60 * 60_000;
 /** The name is cosmetic and the Cron corrects it, so it must not use up the caller's deadline. */
@@ -335,15 +337,19 @@ function unlinkAccount(context: RpcContext, { linkId }: Input<"unlinkAccount">) 
 }
 
 function updateLinkPreferences(context: RpcContext, input: Input<"updateLinkPreferences">) {
-  const { linkId, linkRevision, publicProfile, syncLibrary, paused } = input;
+  const { linkId, linkRevision, publicProfile, syncLibrary, syncAchievements, paused } = input;
   return commitInTime(context, async (tx) => {
     const [account] = await tx
-      .select({ id: platformAccount.id, appliedRevision: platformAccount.linkRevision })
+      .select({
+        id: platformAccount.id,
+        provider: platformAccount.provider,
+        appliedRevision: platformAccount.linkRevision,
+      })
       .from(platformAccount)
       .where(eq(platformAccount.linkId, linkId))
       .for("no key update");
     if (!account) return failure("NOT_FOUND");
-    const { id, appliedRevision } = account;
+    const { id, provider, appliedRevision } = account;
     if (appliedRevision >= linkRevision) return success({ appliedRevision });
     await tx
       .update(platformAccount)
@@ -351,6 +357,8 @@ function updateLinkPreferences(context: RpcContext, input: Input<"updateLinkPref
         linkRevision,
         publicProfile,
         syncLibrary,
+        // Riot has none. Drizzle leaves out what is undefined.
+        syncAchievements: provider === "steam" ? syncAchievements : undefined,
         paused,
         rev: sql`${platformAccount.rev} + ((${platformAccount.publicProfile}, ${platformAccount.syncLibrary}, ${platformAccount.paused}) is distinct from (${publicProfile}::boolean, ${syncLibrary}::boolean, ${paused}::boolean))::int`,
       })
@@ -371,7 +379,18 @@ function updateLinkPreferences(context: RpcContext, input: Input<"updateLinkPref
               else coalesce(${lastSuccessAt} + interval '1 day', now()) end`
           : null,
       })
-      .where(and(eq(platformAccountId, id), isSynced ? isNull(nextSyncAt) : isNotNull(nextSyncAt)));
+      .where(
+        and(
+          eq(platformAccountId, id),
+          // Achievements can be off. When they are on, the next library sync puts them back.
+          isSynced
+            ? and(isNull(nextSyncAt), ne(accountSync.scope, ACHIEVEMENTS_SCOPE))
+            : isNotNull(nextSyncAt),
+        ),
+      );
+    if (provider === "steam" && syncAchievements !== undefined) {
+      await chooseAchievements(tx, id, { isOn: syncAchievements, isSynced });
+    }
     return success({ appliedRevision: linkRevision });
   });
 }
@@ -396,6 +415,9 @@ function readSummaries(context: RpcContext, linkIds: string[]) {
           sql<number>`coalesce(sum(${gameOwnership.playtimeMinutes}), 0)::float8`.as(
             "total_playtime",
           ),
+        achievementsUnlocked: sql<
+          number | null
+        >`sum(${gameOwnership.achievementsUnlocked})::float8`.as("achievements_unlocked"),
       })
       .from(gameOwnership)
       .where(
@@ -416,6 +438,9 @@ function readSummaries(context: RpcContext, linkIds: string[]) {
         ...accountState,
         gameCount: totals.gameCount,
         totalPlaytimeMinutes: totals.totalPlaytimeMinutes,
+        achievementsUnlocked: sql<
+          number | null
+        >`case when ${platformAccount.syncAchievements} then ${totals.achievementsUnlocked} end`,
         ...syncFields,
       })
       .from(platformAccount)
@@ -470,7 +495,7 @@ async function getUserGamingSummary(
   const now = new Date();
   const accounts = new Map(
     summaries.rows.map((row) => {
-      const { linkId, provider, gameCount, totalPlaytimeMinutes } = row;
+      const { linkId, provider, gameCount, totalPlaytimeMinutes, achievementsUnlocked } = row;
       const hasTotals = row.lastSuccessAt !== null && row.sourceState !== "private";
       const account: GamingAccountDto = {
         linkId,
@@ -478,7 +503,7 @@ async function getUserGamingSummary(
         displayName: accountLabel(row),
         // Only Riot profiles get a public page.
         publicPath: null,
-        steam: hasTotals ? { gameCount, totalPlaytimeMinutes } : null,
+        steam: hasTotals ? { gameCount, totalPlaytimeMinutes, achievementsUnlocked } : null,
         topRanks: [],
         sync: toSyncDto(row, row, now),
         ...(provider === "riot" ? describeRiotAccount(context, row, summaries, now) : null),
@@ -498,6 +523,12 @@ const gameName = sql`coalesce(${gameExternalId.providerName}, ${appName})`;
 const ofTitle = (column: AnyColumn) =>
   sql`(select ${column} from ${gameTitle} where ${gameTitle.id} = ${gameExternalId.gameTitleId})`;
 const lastPlayed = schema.lastPlayedOrNever(gameOwnership.lastPlayedAt);
+/** Hundredths of a percent, and -1 for a game that shows no achievements, as in `achievementsOf`. */
+const completion = sql`case
+  when ${gameOwnership.achievementsTotal} > 0
+    and (${gameOwnership.achievementsUnlocked} > 0 or ${gameOwnership.playtimeMinutes} > 0)
+  then ${gameOwnership.achievementsUnlocked} * 10000 / ${gameOwnership.achievementsTotal}
+  else -1 end`;
 const nameKey = sql`left(lower(${gameName}), 40)`;
 /**
  * `by` is what a page is sorted on, `key` its value in a cursor, and `from` turns that
@@ -523,6 +554,12 @@ const librarySorts = {
     from: (key: LibraryPosition["key"]) => sql`${key}::text`,
     descending: false,
   },
+  achievements: {
+    by: completion,
+    key: sql<number | string>`${completion}`,
+    from: (key: LibraryPosition["key"]) => sql`${key}::int`,
+    descending: true,
+  },
 };
 
 /** One page of an account's library, and the row after it when there is one. */
@@ -547,6 +584,8 @@ export function findLibraryPage(
       playtimeMinutes: gameOwnership.playtimeMinutes,
       playtime2wMinutes: gameOwnership.playtime2wMinutes,
       lastPlayedAt: gameOwnership.lastPlayedAt,
+      unlocked: gameOwnership.achievementsUnlocked,
+      total: gameOwnership.achievementsTotal,
     })
     .from(gameOwnership)
     .innerJoin(
@@ -575,6 +614,19 @@ export function findLibraryPage(
     .limit(limit + 1);
 }
 
+/** Null too for a game never played with none unlocked: nobody needs to read "0 of 50" there. */
+function achievementsOf({
+  unlocked,
+  total,
+  playtimeMinutes,
+}: Pick<
+  Awaited<ReturnType<typeof findLibraryPage>>[number],
+  "unlocked" | "total" | "playtimeMinutes"
+>) {
+  if (!total || unlocked === null || (unlocked === 0 && playtimeMinutes === 0)) return null;
+  return { unlocked, total };
+}
+
 async function getSteamLibrary(context: RpcContext, query: Input<"getSteamLibrary">) {
   const after = query.cursor === undefined ? null : decodeLibraryCursor(query, query.cursor);
   if (query.cursor !== undefined && !after) return failure("BAD_CURSOR");
@@ -600,6 +652,7 @@ async function getSteamLibrary(context: RpcContext, query: Input<"getSteamLibrar
         playtimeMinutes: row.playtimeMinutes,
         playtime2wMinutes: row.playtime2wMinutes,
         lastPlayedAt: row.lastPlayedAt?.toISOString() ?? null,
+        achievements: achievementsOf(row),
       })),
       nextCursor: last && rows.length > query.limit ? encodeLibraryCursor(query, last) : null,
       sync,

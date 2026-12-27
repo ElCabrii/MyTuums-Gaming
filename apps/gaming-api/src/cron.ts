@@ -17,6 +17,7 @@ import {
   createSteamWebApiClient,
   detectHiddenPlaytime,
   ProviderError,
+  type AchievementCount,
   type IgdbExternalClient,
   type IgdbSteamMatch,
   type SteamGame,
@@ -26,18 +27,29 @@ import {
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import * as z from "zod";
+import {
+  eraseAchievements,
+  findDueAchievements,
+  findUncountedGames,
+  queueAchievements,
+  storeCounts,
+  UNCOUNTED,
+  type UncountedGame,
+} from "./achievements.js";
 import { readConfig, type GamingBindings, type GamingConfig, type GamingEnv } from "./config.js";
 import { replayOptOuts } from "./opt-out.js";
 import { reportMismatch, reportProviderFailure } from "./rpc.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
-const { platformAccount, STEAM_SYNC_SCOPES } = schema;
+const { platformAccount, STEAM_SYNC_SCOPES, ACHIEVEMENTS_SCOPE } = schema;
 
 /** At one run a minute this stays well below Steam's 100,000 calls a day. */
 const CLAIMS_PER_RUN = 40;
 /** A Worker opens at most six connections at once. */
 const PARALLEL_CALLS = 5;
 const IGDB_APPS_PER_RUN = 500;
+/** How many games one question about achievements holds. */
+const GAMES_PER_COUNT = 100;
 /** Rows in one statement: a large library would exceed Postgres's 65,535 parameters. */
 const ROWS_PER_WRITE = 1000;
 
@@ -46,6 +58,8 @@ const MINUTE_MS = 60_000;
 const CONFIRM_MS = 15 * MINUTE_MS;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const WEEK_MS = 7 * DAY_MS;
+
+const LEASE = sql`now() + interval '5 minutes'`;
 
 type SyncUpdate = PgUpdateSetSource<typeof accountSync>;
 
@@ -119,7 +133,7 @@ function claimDueSyncs(db: Database) {
       if (accountIds.length === 0) continue;
       await tx
         .update(accountSync)
-        .set({ leaseId, leaseUntil: sql`now() + interval '5 minutes'` })
+        .set({ leaseId, leaseUntil: LEASE })
         .where(
           and(eq(accountSync.scope, scope), inArray(accountSync.platformAccountId, accountIds)),
         );
@@ -137,7 +151,10 @@ type Claim = Awaited<ReturnType<typeof claimDueSyncs>>[number];
 function finish(
   db: Database,
   claim: Claim,
-  work: (tx: Transaction) => Promise<SyncUpdate> | SyncUpdate,
+  work: (
+    tx: Transaction,
+    account: { syncAchievements: boolean },
+  ) => Promise<SyncUpdate> | SyncUpdate,
 ): Promise<void> {
   const row = and(
     eq(accountSync.platformAccountId, claim.accountId),
@@ -147,13 +164,17 @@ function finish(
   return db.transaction(async (tx) => {
     // The account before its sync row: the order in which an unlink locks them.
     const [account] = await tx
-      .select({ paused: platformAccount.paused, syncLibrary: platformAccount.syncLibrary })
+      .select({
+        paused: platformAccount.paused,
+        syncLibrary: platformAccount.syncLibrary,
+        syncAchievements: platformAccount.syncAchievements,
+      })
       .from(platformAccount)
       .where(eq(platformAccount.id, claim.accountId))
       .for("no key update");
     const leased = await tx.select({ scope: accountSync.scope }).from(accountSync).where(row);
     if (!account || leased.length === 0) return;
-    const update = account.paused || !account.syncLibrary ? {} : await work(tx);
+    const update = account.paused || !account.syncLibrary ? {} : await work(tx, account);
     await tx
       .update(accountSync)
       .set({ ...update, leaseId: null, leaseUntil: null })
@@ -215,7 +236,7 @@ const eventOf = (run: Run, { scope }: Claim) =>
   ({
     service: "gaming-api",
     provider: "steam",
-    scope: scope === "library" ? "library" : "profile",
+    scope,
     requestId: run.requestId,
   }) as const;
 
@@ -441,6 +462,8 @@ const playtimeFromSteam = {
   playtimeMinutes: excluded(gameOwnership.playtimeMinutes),
   playtime2wMinutes: excluded(gameOwnership.playtime2wMinutes),
   lastPlayedAt: sql`coalesce(${excluded(gameOwnership.lastPlayedAt)}, ${gameOwnership.lastPlayedAt})`,
+  // Played since it was counted, so it is counted again. Until then the old numbers stay.
+  achievementsCheckedAt: sql`case when ${excluded(gameOwnership.playtimeMinutes)} <= ${gameOwnership.playtimeMinutes} then ${gameOwnership.achievementsCheckedAt} end`,
 };
 
 /** Adds, restores or updates the games whose row differs from Steam's answer, and no others. */
@@ -491,7 +514,7 @@ async function storeLibrary(db: Database, claim: Claim, library: Library): Promi
   const listedIds = games.map((game) => String(game.appId));
   await storeGames(db, games);
 
-  await finish(db, claim, async (tx) => {
+  await finish(db, claim, async (tx, account) => {
     const syncedAt = new Date();
     const ofAccount = eq(gameOwnership.platformAccountId, accountId);
     // `finish` has locked the account, so these rows stay as they are until the writes below.
@@ -510,6 +533,7 @@ async function storeLibrary(db: Database, claim: Claim, library: Library): Promi
       });
     }
     await storeChanges(tx, accountId, games, owned, syncedAt);
+    if (account.syncAchievements) await queueAchievements(tx, accountId);
     // shortcut: a light sync leaves the two-week playtime of a game no longer listed
     // until the weekly full one; clear it here if that figure must be exact.
     if (!library.isFull) {
@@ -521,7 +545,7 @@ async function storeLibrary(db: Database, claim: Claim, library: Library): Promi
     for (const chunk of chunks(goneIds, ROWS_PER_WRITE)) {
       await tx
         .update(gameOwnership)
-        .set({ syncedAt, removedAt: syncedAt })
+        .set({ syncedAt, removedAt: syncedAt, ...UNCOUNTED })
         .where(and(ofAccount, inArray(gameOwnership.externalId, chunk)));
     }
     return succeeded({
@@ -565,6 +589,80 @@ async function syncSteam(run: Run): Promise<void> {
         })),
       );
       await settleAll(run, answers, storeLibrary);
+    });
+  }
+}
+
+/** Leases the accounts and reads which games each one is asked about. */
+function claimAchievements(db: Database) {
+  const leaseId = newId();
+  return db.transaction(async (tx) => {
+    const claims = [];
+    for (const row of await findDueAchievements(tx)) {
+      await tx
+        .update(accountSync)
+        .set({ leaseId, leaseUntil: LEASE })
+        .where(
+          and(
+            eq(accountSync.platformAccountId, row.accountId),
+            eq(accountSync.scope, ACHIEVEMENTS_SCOPE),
+          ),
+        );
+      // Half as many after each failure, so an answer that is too large ends up fitting. Not `>>`,
+      // which starts again at 100 after 32 failures.
+      const limit = Math.max(1, Math.floor(GAMES_PER_COUNT / 2 ** row.failures));
+      const games = await findUncountedGames(tx, row.accountId, limit);
+      claims.push({
+        claim: { ...row, cursor: {}, leaseId },
+        games,
+        hasMore: games.length === limit,
+      });
+    }
+    return claims;
+  });
+}
+
+interface Counted {
+  games: UncountedGame[];
+  hasMore: boolean;
+  /** Null when they are private. */
+  counts: ReadonlyMap<string, AchievementCount | null> | null;
+}
+
+async function storeAchievements(
+  db: Database,
+  claim: Claim,
+  { games, hasMore, counts }: Counted,
+): Promise<number> {
+  await finish(db, claim, async (tx) => {
+    if (counts) await storeCounts(tx, claim.accountId, games, counts);
+    else await eraseAchievements(tx, claim.accountId);
+    return succeeded({
+      sourceState: counts ? "visible" : "private",
+      lastSuccessAt: new Date(),
+      // Out of the queue once every game is counted, until a library sync puts it back.
+      nextSyncAt: counts && hasMore ? sql`now()` : null,
+    });
+  });
+  return games.length;
+}
+
+async function syncAchievements(run: Run): Promise<void> {
+  const claims = await withGamingDb(run, claimAchievements);
+  for (const group of chunks(claims, PARALLEL_CALLS)) {
+    await isolate(run, "syncAchievements", async () => {
+      const answers = await Promise.all(
+        group.map(async ({ claim, games, hasMore }) => ({
+          claim,
+          answer: await ask(async () => {
+            if (games.length === 0) return { games, hasMore, counts: new Map() };
+            const appIds = games.map((game) => game.externalId);
+            const counted = await run.steam.getAchievementCounts(claim.steamId64, appIds);
+            return { games, hasMore, counts: counted.status === "found" ? counted.value : null };
+          }),
+        })),
+      );
+      await settleAll<Counted>(run, answers, storeAchievements);
     });
   }
 }
@@ -791,7 +889,10 @@ export async function runCron(env: GamingEnv): Promise<void> {
     });
     const run: Run = { config, bindings: env, steam, requestId, handled: 0, failures: 0 };
     const promised = [replayOptOuts, deleteExpired, deleteHistory];
-    const steps = config.INGEST_MODE === "paused" ? promised : [syncSteam, matchGames, ...promised];
+    const steps =
+      config.INGEST_MODE === "paused"
+        ? promised
+        : [syncSteam, syncAchievements, matchGames, ...promised];
     for (const step of steps) {
       await isolate(run, step.name, () => step(run));
     }

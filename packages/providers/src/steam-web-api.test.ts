@@ -5,7 +5,12 @@ import {
   type FetchImpl,
   type SteamWebApiClient,
 } from "./index.js";
-import { MOCK_STEAM_IDS, startMockProviderServer, type MockProviderServer } from "./mock-server.js";
+import {
+  MOCK_STEAM_APPS,
+  MOCK_STEAM_IDS,
+  startMockProviderServer,
+  type MockProviderServer,
+} from "./mock-server.js";
 
 let mock: MockProviderServer;
 let steam: SteamWebApiClient;
@@ -126,6 +131,61 @@ it("polls recently played games", async () => {
   });
   expect(await steam.getRecentlyPlayedGames(MOCK_STEAM_IDS.privateLibrary)).toEqual({
     status: "private",
+  });
+});
+
+describe("getAchievementCounts", () => {
+  const { matched, noneUnlocked, zeroAchievements, unknown, omitted } = MOCK_STEAM_APPS;
+  const answering = (body: string, xEresult?: string) =>
+    createSteamWebApiClient({
+      apiKey: "k",
+      fetchImpl: () =>
+        Promise.resolve(
+          new Response(body, { headers: xEresult ? { "x-eresult": xEresult } : undefined }),
+        ),
+    });
+
+  it("tells none unlocked from no achievements, and from a game left out", async () => {
+    const appIds = [matched, noneUnlocked, zeroAchievements, unknown, omitted];
+    const answer = await steam.getAchievementCounts(MOCK_STEAM_IDS.publicLibrary, appIds);
+    expect(answer).toEqual({
+      status: "found",
+      value: new Map([
+        [matched, { unlocked: 12, total: 50 }],
+        [noneUnlocked, { unlocked: 0, total: 80 }],
+        [zeroAchievements, null],
+        [unknown, null],
+      ]),
+    });
+  });
+
+  it("reads only an empty answer with x-eresult 15 as private", async () => {
+    expect(await answering('{"response":{}}', "15").getAchievementCounts("1", ["570"])).toEqual({
+      status: "private",
+    });
+    const game = '{"response":{"games":[{"appid":570}]}}';
+    // Read as private, or as a game without any, these would delete the stored counts.
+    for (const [body, xEresult] of [
+      ['{"response":{}}', "1"],
+      ['{"response":{}}', "2"],
+      ['{"response":{}}', undefined],
+      ['{"response":{"games":[]}}', "15"],
+      ['{"response":{"games":[]}}', "1"],
+      ['{"response":{"error":"busy"}}', "15"],
+      ["{}", "15"],
+      [game, "2"],
+    ] as const) {
+      const call = answering(body, xEresult).getAchievementCounts("1", ["570"]);
+      await expect(call, `${body} ${xEresult}`).rejects.toMatchObject({ code: "BAD_RESPONSE" });
+    }
+  });
+
+  it("refuses an answer over 4 MiB, which fewer games bring below it", async () => {
+    const appIds = Array.from({ length: 100 }, (_, index) => String(2000 + index));
+    const ask = (count: number) =>
+      steam.getAchievementCounts(MOCK_STEAM_IDS.achievementsOversized, appIds.slice(0, count));
+    await expect(ask(100)).rejects.toMatchObject({ code: "TOO_LARGE" });
+    expect(await ask(50)).toMatchObject({ status: "found", value: { size: 50 } });
   });
 });
 

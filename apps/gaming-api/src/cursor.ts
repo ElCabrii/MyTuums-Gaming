@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import * as z from "zod";
 
-export type LibrarySort = "playtime" | "recent" | "name";
+export type LibrarySort = "playtime" | "recent" | "name" | "achievements";
 
 /** Where a page ended: the last row's sort key, then its App ID to break ties. */
 export interface LibraryPosition {
@@ -24,6 +24,7 @@ const keySchemas = {
   // Seconds. `to_timestamp` fails after the year 294276, which is 9.22e12.
   recent: z.number().nonnegative().max(9e12),
   name: z.string().regex(/^[^\0]*$/),
+  achievements: z.int32().min(-1),
 } satisfies Record<LibrarySort, z.ZodType<string | number>>;
 
 /** A plain checksum: a forged cursor only moves within a library the caller may already read. */

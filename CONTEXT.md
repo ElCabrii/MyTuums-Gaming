@@ -35,6 +35,7 @@ nothing ([context](.github/CONTEXT.md)).
 | What an RPC method does                         | `apps/gaming-api/src/internal-service.ts` or `public-service.ts`                                                                              |
 | Who may call, and what each call logs           | `apps/gaming-api/src/rpc.ts`                                                                                                                  |
 | How a library is sorted                         | `librarySorts` in `apps/gaming-api/src/internal-service.ts`, with an index for it                                                             |
+| When achievements are read, or erased           | `apps/gaming-api/src/achievements.ts`                                                                                                         |
 | Steam sync, IGDB matching, cleanup              | `apps/gaming-api/src/cron.ts`                                                                                                                 |
 | Opting out of Riot, and its journal             | `apps/gaming-api/src/opt-out.ts`                                                                                                              |
 | What a match card or a profile shows            | `apps/gaming-api/src/matches.ts` and `riot-profile.ts`                                                                                        |

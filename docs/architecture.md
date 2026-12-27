@@ -169,7 +169,7 @@ cause is in Gaming's logs, and never in the error that the caller sees.
 
 **Source of truth:** `apps/gaming-api/src/cron.ts`
 
-Each minute runs five steps. One that fails does not stop the next.
+Each minute runs six steps. One that fails does not stop the next.
 
 1. **Steam.** It leases up to 40 due syncs for five minutes, then asks Steam for five
    libraries at a time and stores what changed. An account is read once a day. The full list
@@ -177,13 +177,17 @@ Each minute runs five steps. One that fails does not stop the next.
    turns private is read again after 15 minutes, then after twice as long each time, up to a
    day: when Steam is in trouble, it can answer the same for a public one. A manual refresh
    does not count as one of those times.
-2. **IGDB.** It matches up to 500 Steam apps, 250 in one request. An app that IGDB does not
+2. **Achievements.** For up to ten accounts whose owner turned them on, it asks Steam how many
+   achievements up to 100 games have and how many are unlocked, the last played first. A game is
+   counted after it is played, and once a month. After a failure, the next question has half as many
+   games.
+3. **IGDB.** It matches up to 500 Steam apps, 250 in one request. An app that IGDB does not
    know is asked about again after 30 days.
-3. **Opt-outs.** It carries out those of the [journal](#opting-out) that the database does not know,
+4. **Opt-outs.** It carries out those of the [journal](#opting-out) that the database does not know,
    up to ten.
-4. **Deletions.** Ended links go after 90 days, used sign-in nonces after one, and
+5. **Deletions.** Ended links go after 90 days, used sign-in nonces after one, and
    libraries once they have been private for seven days.
-5. **Old matches.** Matches and rank points go after 13 months.
+6. **Old matches.** Matches and rank points go after 13 months.
 
 The last three also run while the providers are paused.
 

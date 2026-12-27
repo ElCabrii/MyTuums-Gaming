@@ -17,6 +17,7 @@ a call, in a link and in a run of the Cron is in
 | `src/sync-state.ts`       | what `account_sync` says of an account, and asking for a sync sooner                     |
 | `src/opt-out.ts`          | the sign-in of an opt-out, its journal, and what it deletes                              |
 | `src/cursor.ts`           | the cursors of pages                                                                     |
+| `src/achievements.ts`     | which achievements are due, their counts, and turning them on and off                    |
 | `src/cron.ts`             | Steam syncs, IGDB matches, opt-outs that were cut off, and the deletions we promise      |
 | `src/config.ts`           | the Worker's variables and secrets, checked                                              |
 | `tests/`                  | the suites that need Postgres; the built Worker is tested in `e2e/three-workers.test.ts` |
@@ -32,8 +33,8 @@ a call, in a link and in a run of the Cron is in
 - **Lock `platform_account` before its `account_sync` rows, and take
   `game_external_id` rows in the text order of their IDs** (`byText`). Two writers
   could otherwise deadlock.
-- **Steam's claim names `STEAM_SYNC_SCOPES`.** Its index holds only those, so Riot's queue costs it
-  nothing.
+- **Steam's claim names `STEAM_SYNC_SCOPES`.** Its index holds only those, so Riot's queue and that of
+  achievements cost it nothing.
 - **A sync writes only what changed.** It compares Steam's answer with the stored rows
   while it holds the account's lock, so `synced_at` is when a row last changed.
 - **Only a full reading removes a game**, a library is empty only when two of them in a
@@ -42,6 +43,13 @@ a call, in a link and in a run of the Cron is in
   sets it a day after the last success, or to now without one. After a reading that
   failed, was private or found nobody it is a day from now. Neither touches
   `private_since`.
+- **Nothing asks for achievements without `sync_achievements`.** Turning it off erases the counts, also
+  of a game that waits to be counted again, and ends the lease, so that an answer on its way is dropped.
+  Without `syncAchievements`, `updateLinkPreferences` changes nothing of it.
+- **Only a private answer erases stored achievements**: `200`, `x-eresult: 15` and `{}`. After any other
+  failure they stay, and the next question has half as many games.
+- **A game without achievements has empty counts and an `achievements_checked_at`**, so nobody asks about
+  it again before it is played.
 - **`recent` sorts and compares on `lastPlayedOrNever`**, the expression in
   `game_ownership_recent_idx`. With any other, Postgres reads and sorts the whole
   library for each page.

@@ -186,6 +186,49 @@ describe("since 1.1.0", () => {
   });
 });
 
+describe("since 1.2.0", () => {
+  const account = {
+    linkId: LINK_ID,
+    provider: "steam",
+    displayName: "Player",
+    publicPath: null,
+    steam: { gameCount: 2, totalPlaytimeMinutes: 60 },
+    topRanks: [],
+    sync,
+  };
+  const game = {
+    appId: 570,
+    name: "Dota 2",
+    igdbId: null,
+    playtimeMinutes: 60,
+    playtime2wMinutes: 0,
+    lastPlayedAt: null,
+  };
+  type Counts = { unlocked: number; total: number } | null;
+  const library = (item: { achievements?: Counts }) =>
+    ok({ items: [{ ...game, ...item }], nextCursor: null, sync });
+
+  it("still accepts what a 1.1.0 caller sends and a 1.1.0 service answers", () => {
+    const input = { linkId: LINK_ID, linkRevision: 1, publicProfile: false, syncLibrary: true };
+    const older = { ...input, paused: false };
+    // Absent must stay absent: false would erase the counts.
+    expect(updateLinkPreferences.input.parse(older)).toEqual(older);
+    const summary = ok({ accounts: [account] });
+    expect(getUserGamingSummary.result.parse(summary)).toEqual(summary);
+    expect(getSteamLibrary.result.parse(library({}))).toEqual(library({}));
+  });
+
+  it("carries two counts of a game, or null for one without achievements", () => {
+    for (const achievements of [{ unlocked: 0, total: 80 }, null]) {
+      expect(getSteamLibrary.result.parse(library({ achievements }))).toEqual(
+        library({ achievements }),
+      );
+    }
+    const none = library({ achievements: { unlocked: 0, total: 0 } });
+    expect(getSteamLibrary.result.safeParse(none).success).toBe(false);
+  });
+});
+
 describe("a Riot link", () => {
   const redirectUri = "https://mytuums.com/settings/gaming/callback/riot";
   const proof = {
