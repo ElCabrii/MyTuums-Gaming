@@ -1534,6 +1534,16 @@ describe("one game, for its page on MyTuums", () => {
     expect(await read([player])).toEqual(new Map([[player.linkId, item(600, 3, 40)]]));
   });
 
+  test("takes the first app by its ID when Steam hides the playtime of both", async () => {
+    await apps(["9", "10"], "matched");
+    const player = await account();
+    const hidden = { playtimeMinutes: 0, achievementsTotal: 50 };
+    await own(player, "9", { ...hidden, achievementsUnlocked: 1 });
+    await own(player, "10", { ...hidden, achievementsUnlocked: 2 });
+    // IDs are text, so "10" comes before "9".
+    expect(await read([player])).toEqual(new Map([[player.linkId, item(0, 2)]]));
+  });
+
   test("shows achievements only with their consent, and as the library does", async () => {
     await apps(["570"], "matched");
     const cases = [
@@ -1700,7 +1710,7 @@ test("a library page and the private sweep read only what they need, whatever th
   }
 });
 
-test("one game of ten accounts costs the same, however many others own it", async () => {
+test("one game of ten accounts costs the same, however many own it or how much they own", async () => {
   await withDb(database.migratorUrl, async (db) => {
     await db.execute(sql`
       insert into platform_account
@@ -1716,12 +1726,13 @@ test("one game of ten accounts costs the same, however many others own it", asyn
     await db.execute(sql`
       insert into game_external_id (provider, external_id, igdb_status, game_title_id)
       select 'steam', n, 'matched', 'igdb-' || n from generate_series(1, 5000) as n`);
-    // Everyone owns game 1, and the ten that are asked about own 1,000 games each.
+    // Everyone owns game 1, and the ten that are asked about own 3,000 games each. The playtimes
+    // differ, or Postgres has no reason to walk a library in their order.
     await db.execute(sql`
-      insert into game_ownership (platform_account_id, provider, external_id, synced_at)
-      select lpad(account::text, 16, '0'), 'steam', game, now()
+      insert into game_ownership (platform_account_id, provider, external_id, playtime_minutes, synced_at)
+      select lpad(account::text, 16, '0'), 'steam', game, (game * 7919 + account) % 10007, now()
       from generate_series(1, 20000) as account,
-        generate_series(1, case when account <= 10 then 1000 else 1 end) as game`);
+        generate_series(1, case when account <= 10 then 3000 else 1 end) as game`);
     await db.execute(
       sql`analyze platform_account, account_sync, game_title, game_external_id, game_ownership`,
     );
@@ -1729,8 +1740,14 @@ test("one game of ten accounts costs the same, however many others own it", asyn
   const linkIds = Array.from({ length: 10 }, (_, index) => String(index + 1).padStart(16, "0"));
   const plan = await explain((db) => findSteamGame(db, { linkIds, igdbId: 1 }));
   expect(plan).not.toContain("Seq Scan");
+  expect(plan).toContain(
+    "using game_ownership_platform_account_id_provider_external_id_pk on game_ownership",
+  );
   const [, rows, loops] = / on game_ownership .*actual .*rows=(\S+) loops=(\d+)/.exec(plan) ?? [];
   expect(Number(rows) * Number(loops)).toBe(10);
+  // The first line of the plan counts the pages of all the others. It is about 85.
+  const [, hit, read = 0] = /Buffers: shared hit=(\d+)(?: read=(\d+))?/.exec(plan) ?? [];
+  expect(Number(hit) + Number(read)).toBeLessThan(150);
   expect(await inDb((db) => findSteamGame(db, { linkIds, igdbId: 1 }))).toHaveLength(10);
 });
 

@@ -670,8 +670,9 @@ const RIOT_GAMES = new Map<number, RiotGame>([
 
 /**
  * What each account has of one Steam game. IGDB can tie several apps to it: the most played counts.
- * The apps come first, as an array, and then each account by its key. As plain joins, Postgres reads
- * everyone who owns a popular game, or every game of the accounts.
+ * The apps come first, as an array, and then each account by its primary key. As plain joins, Postgres
+ * reads everyone who owns a popular game. With `removed_at is null` in the lookup it can use the
+ * partial indexes, and walks the whole library: so removed games come last there, and are dropped after.
  */
 export function findSteamGame(
   db: Pick<Database, "select">,
@@ -693,6 +694,7 @@ export function findSteamGame(
       playtimeMinutes: gameOwnership.playtimeMinutes,
       unlocked: gameOwnership.achievementsUnlocked,
       total: gameOwnership.achievementsTotal,
+      removedAt: gameOwnership.removedAt,
     })
     .from(gameOwnership)
     .where(
@@ -700,10 +702,13 @@ export function findSteamGame(
         eq(gameOwnership.provider, "steam"),
         sql`${gameOwnership.externalId} = any(array${apps})`,
         eq(gameOwnership.platformAccountId, platformAccount.id),
-        isNull(gameOwnership.removedAt),
       ),
     )
-    .orderBy(desc(gameOwnership.playtimeMinutes), asc(gameOwnership.externalId))
+    .orderBy(
+      sql`${gameOwnership.removedAt} is not null`,
+      desc(gameOwnership.playtimeMinutes),
+      asc(gameOwnership.externalId),
+    )
     .limit(1)
     .as("most_played");
   return db
@@ -722,6 +727,7 @@ export function findSteamGame(
         inArray(platformAccount.linkId, linkIds),
         eq(platformAccount.paused, false),
         ne(accountSync.sourceState, "private"),
+        isNull(mostPlayed.removedAt),
       ),
     );
 }
@@ -740,7 +746,8 @@ async function readRiotGame(
         inArray(platformAccount.linkId, linkIds),
         isReadable,
         eq(accountSync.scope, game),
-        // Before its first reading, no rank does not mean unranked.
+        // Before its first complete reading, no rank does not mean unranked. gaming-ingest stores the
+        // ranks before it reads matches, so if those fail, known ranks wait too: that is the safe side.
         isNotNull(accountSync.lastSuccessAt),
       ),
     );
