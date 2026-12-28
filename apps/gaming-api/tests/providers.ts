@@ -6,6 +6,7 @@ export async function startProviders() {
   const mock = await startMockProviderServer({ port: 0 });
   const requests: string[] = [];
   const during = new Map<string, () => Promise<void>>();
+  const nextAnswer = new Map<string, Response>();
 
   const server = createServer((request, response) => {
     void (async () => {
@@ -26,12 +27,16 @@ export async function startProviders() {
         const value = request.headers[header];
         if (value !== undefined) headers.set(header, String(value));
       }
-      const answer = await fetch(mock.origin + path, {
-        method: request.method,
-        headers,
-        body: request.method === "POST" ? body : undefined,
-        redirect: "manual",
-      });
+      const canned = nextAnswer.get(name);
+      nextAnswer.delete(name);
+      const answer =
+        canned ??
+        (await fetch(mock.origin + path, {
+          method: request.method,
+          headers,
+          body: request.method === "POST" ? body : undefined,
+          redirect: "manual",
+        }));
       response
         .writeHead(answer.status, Object.fromEntries(answer.headers))
         .end(await answer.text());
@@ -46,6 +51,8 @@ export async function startProviders() {
     requests,
     /** Runs while the provider is being asked, before it answers. */
     during,
+    /** Answers the next request of that name once, instead of the mock. */
+    nextAnswer,
     env: {
       STEAM_API_BASE_URL: origin,
       STEAM_OPENID_ENDPOINT: `${origin}/openid/login`,

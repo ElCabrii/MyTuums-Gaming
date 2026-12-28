@@ -176,7 +176,8 @@ Each minute runs six steps. One that fails does not stop the next.
    of games is read once a week, and what was played lately on the other days. A library that
    turns private is read again after 15 minutes, then after twice as long each time, up to a
    day: when Steam is in trouble, it can answer the same for a public one. A manual refresh
-   does not count as one of those times.
+   does not count as one of those times. The first library is asked about alone: when Steam is down
+   or limits our key, the run asks it nothing more, and the accounts that were left stay due.
 2. **Achievements.** For up to ten accounts whose owner turned them on, it asks Steam how many
    achievements up to 100 games have and how many are unlocked, the last played first. A game is
    counted after it is played, and once a month. After a failure, the next question has half as many
