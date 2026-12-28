@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { createServer, type Server, type Socket } from "node:net";
 import type { GamingInternalProps } from "@mytuums-gaming/contract";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -141,9 +142,7 @@ test("a call whose deadline has passed opens no connection", async () => {
 test("a database that never answers is given up at the deadline, with no connection left", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const open = new Set<Socket>();
-  let accepted = 0;
   const silent = createServer((socket) => {
-    accepted += 1;
     open.add(socket);
     socket.on("close", () => open.delete(socket)).resume();
   });
@@ -152,18 +151,23 @@ test("a database that never answers is given up at the deadline, with no connect
   if (!(address instanceof Object)) throw new Error("No port.");
   const DATABASE_URL = `postgres://user:hunter@127.0.0.1:${address.port}/gating_test`;
   const service = createInternalService({ ...env, DATABASE_URL }, app);
-  // Many, because Node fires about one timer in ten a millisecond early, before the deadline.
-  const calls = Array.from({ length: 50 }, (_, index) => ({
-    ...call(),
-    deadline: new Date(Date.now() + 200 + index).toISOString(),
-  }));
-  const answers = await Promise.all(
-    calls.map((late) => service.getUserGamingSummary(late, { linkIds: [linkId] })),
-  );
-  for (const answer of answers) {
-    expect(answer).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+
+  // The clock stands still until the server has the connection, however busy this machine is.
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const accepted = once(silent, "connection");
+    const late = { ...call(), deadline: new Date(Date.now() + 200).toISOString() };
+    const answer = service.getUserGamingSummary(late, { linkIds: [linkId] });
+    await accepted;
+    expect(open.size).toBe(1);
+    // Node fires about one timer in ten a millisecond early: here the timers run one ahead.
+    vi.setSystemTime(Date.now() - 1);
+    vi.advanceTimersToNextTimer();
+    expect(Date.now()).toBe(Date.parse(late.deadline));
+    expect(await answer).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+  } finally {
+    vi.useRealTimers();
   }
-  expect(accepted).toBe(calls.length);
   await expect.poll(() => open.size).toBe(0);
   silent.close();
   log.mockRestore();
