@@ -17,6 +17,7 @@ test.each<[string, Partial<LibraryQuery>]>([
   ["sort", { sort: "recent" }],
   ["search", { q: "dota" }],
   ["filter", { matchedOnly: true }],
+  ["game", { appId: 570 }],
   ["account", { linkId: "b".repeat(16) }],
 ])("a cursor is refused under another %s", (_name, change) => {
   expect(decodeLibraryCursor({ ...query, ...change }, cursor)).toBeNull();

@@ -16,6 +16,7 @@ export interface LibraryQuery {
   q?: string;
   matchedOnly?: boolean;
   minPlaytimeMinutes?: number;
+  appId?: number;
 }
 
 /** Each key is cast to its column's type in SQL, so nothing that would fail the cast may pass. */
@@ -29,9 +30,13 @@ const keySchemas = {
 
 /** A plain checksum: a forged cursor only moves within a library the caller may already read. */
 function checksum(query: LibraryQuery, { key, externalId }: LibraryPosition): string {
-  const { linkId, sort, q = "", matchedOnly = false, minPlaytimeMinutes = 0 } = query;
+  const { linkId, sort, q = "", matchedOnly = false, minPlaytimeMinutes = 0, appId } = query;
+  // Appended only when given, so that cursors from before contract 1.5.0 stay good.
+  const game = appId === undefined ? [] : [appId];
   return createHash("sha256")
-    .update(JSON.stringify([linkId, sort, q, matchedOnly, minPlaytimeMinutes, key, externalId]))
+    .update(
+      JSON.stringify([linkId, sort, q, matchedOnly, minPlaytimeMinutes, key, externalId, ...game]),
+    )
     .digest("base64url")
     .slice(0, 16);
 }
