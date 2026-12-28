@@ -1,5 +1,12 @@
 import type { Locale, MatchCardDto } from "@mytuums-gaming/contract";
-import { activeTraits, formatDate, formatDay, formatName, formatQueue } from "../format.js";
+import {
+  activeTraits,
+  formatDate,
+  formatDay,
+  formatKda,
+  formatName,
+  formatQueue,
+} from "../format.js";
 import { m } from "../paraglide/messages.js";
 import { Icon } from "./ui.js";
 
@@ -35,7 +42,6 @@ export function MatchRow({
   /** The page of the match. The whole row leads there, and also names the mode. A sample has none. */
   href?: string;
 }) {
-  const o = { locale };
   const { stats, unit } = match;
   const result = matchResult(match, locale);
   const played = unit
@@ -48,10 +54,7 @@ export function MatchRow({
     <span
       role="img"
       class="whitespace-nowrap"
-      aria-label={m.match_kda(
-        { kills: stats.kills, deaths: stats.deaths, assists: stats.assists },
-        o,
-      )}
+      aria-label={formatKda(stats, locale)}
     >{`${stats.kills} / ${stats.deaths} / ${stats.assists}`}</span>
   );
 

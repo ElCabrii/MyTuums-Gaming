@@ -124,6 +124,21 @@ describe("a profile", () => {
     },
   );
 
+  // It said "1 deaths".
+  it.each([
+    ["en", [0, 1, 2], "0 kills, 1 death, 2 assists"],
+    ["en", [1, 2, 0], "1 kill, 2 deaths, 0 assists"],
+    ["en", [2, 0, 1], "2 kills, 0 deaths, 1 assist"],
+    ["fr", [0, 1, 2], "0 élimination, 1 mort, 2 assistances"],
+    ["fr", [1, 2, 0], "1 élimination, 2 morts, 0 assistance"],
+    ["fr", [2, 0, 1], "2 éliminations, 0 mort, 1 assistance"],
+  ] as const)("reads a score out in %s, %j as words", async (locale, score, label) => {
+    const [kills, deaths, assists] = score;
+    const recentMatches = [lolMatch({ stats: { kills, deaths, assists, cs: 0 } })];
+    const page = await profile(lolProfile({ recentMatches }), locale);
+    expect(page).toContain(`aria-label="${label}"`);
+  });
+
   it("walks through the older matches by address", async () => {
     const first = await profile(lolProfile());
     expect(first).toContain('href="?cursor=b2xkZXI"');
@@ -259,6 +274,8 @@ describe("Riot's own words", () => {
   it("names a queue by its word or its number, and an unknown one too", () => {
     for (const queue of ["RANKED_FLEX_SR", "440"])
       expect(formatQueue(queue, "en")).toBe("Ranked Flex");
+    for (const queue of ["1700", "1710", "1750"])
+      for (const locale of LOCALES) expect(formatQueue(queue, locale)).toBe("Arena");
     expect(formatQueue("3140", "fr")).toBe("Autre mode");
   });
 

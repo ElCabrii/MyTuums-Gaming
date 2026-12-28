@@ -19,6 +19,7 @@ const PERCENTS = perLocale(
 const MINUTES = perLocale(
   (language) => new Intl.NumberFormat(language, { style: "unit", unit: "minute" }),
 );
+const PLURALS = perLocale((language) => new Intl.PluralRules(language));
 
 /** Plain text, because Riot does not allow its logos. */
 export const GAME_NAMES = {
@@ -91,6 +92,19 @@ export function formatRecord(
   return wins === 1 ? m.profile_first_place({}, o) : m.sample_first_places({ count: wins }, o);
 }
 
+const KDA = [
+  ["kills", m.match_kill, m.match_kills],
+  ["deaths", m.match_death, m.match_deaths],
+  ["assists", m.match_assist, m.match_assists],
+] as const;
+
+/** In words, for a screen reader. French has "0 mort" where English has "0 deaths". */
+export const formatKda = (stats: NonNullable<MatchCardDto["stats"]>, locale: Locale) =>
+  KDA.map(([stat, one, other]) => {
+    const count = stats[stat];
+    return (PLURALS[locale].select(count) === "one" ? one : other)({ count }, { locale });
+  }).join(", ");
+
 /** The queue that a rank of the game is about, before any other. */
 export const MAIN_QUEUE = {
   lol: "RANKED_SOLO_5x5",
@@ -114,7 +128,7 @@ const QUEUE_NAMES = new Map<string, Message>(
       [["870", "880", "890"], m.queue_bots],
       [["900"], () => "ARURF"],
       [["1900"], () => "URF"],
-      [["1700", "1710"], m.queue_arena],
+      [["1700", "1710", "1750"], m.queue_arena],
       [["RANKED_TFT", "1100"], m.queue_tft_ranked],
       [["1090"], m.queue_tft_normal],
       [["1130"], () => "Hyper Roll"],
