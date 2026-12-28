@@ -677,16 +677,16 @@ describe("the library", () => {
   });
 
   test("a write that times out backs off, and every other account is still synced", async () => {
-    // Claimed in this order, five at a time: the last one is alone in the second group.
+    // Claimed in this order: the first alone, then the five others together.
     const { publicLibrary, serverError, malformedJson, rateLimited } = MOCK_STEAM_IDS;
     const { privateLibrary, emptyLibrary } = MOCK_STEAM_IDS;
     const steamIds = [
+      emptyLibrary,
       publicLibrary,
       serverError,
       malformedJson,
       rateLimited,
       privateLibrary,
-      emptyLibrary,
     ];
     await inDb(async (db) => {
       const accounts = steamIds.map((providerAccountId) => ({
@@ -709,7 +709,7 @@ describe("the library", () => {
     });
     await inDb((db) =>
       db.transaction(async (tx) => {
-        // Only the first account's library needs this row.
+        // Only the public library needs this row.
         await tx.select().from(gameExternalId).for("update");
         await runCron(env);
       }),
@@ -737,7 +737,7 @@ describe("the library", () => {
   }, 30_000);
 
   test("a failed sync backs off and says so, without stopping the others", async () => {
-    const failing = await linked(MOCK_STEAM_IDS.rateLimited);
+    const failing = await linked(MOCK_STEAM_IDS.malformedJson);
     const working = await linked(MOCK_STEAM_IDS.publicLibrary);
     await runCron(env);
     expect(await library(failing)).toMatchObject({ items: [], sync: { status: "failed" } });
@@ -748,8 +748,158 @@ describe("the library", () => {
         .from(accountSync)
         .where(and(eq(accountSync.failures, 1), eq(accountSync.scope, "library"))),
     );
-    expect(sync).toMatchObject({ lastErrorCode: "RATE_LIMITED", leaseId: null });
+    expect(sync).toMatchObject({ lastErrorCode: "BAD_RESPONSE", leaseId: null });
     expect(sync?.nextSyncAt?.getTime()).toBeGreaterThan(Date.now() + 4 * 60_000);
+  });
+
+  describe("of several accounts due in one run", () => {
+    /** Links them all, and makes only `scope` due, in this order. */
+    const due = async (steamIds: string[], scope: "library" | "achievements" = "library") => {
+      for (const steamId of steamIds) await linked(steamId);
+      await inDb(async (db) => {
+        if (scope === "achievements") {
+          await db.update(platformAccount).set({ syncAchievements: true });
+          const accounts = await db.select({ id: platformAccount.id }).from(platformAccount);
+          await db
+            .insert(accountSync)
+            .values(accounts.map(({ id }) => ({ platformAccountId: id, scope })));
+          await db
+            .insert(gameExternalId)
+            .values({ provider: "steam", externalId: MOCK_STEAM_APPS.matched });
+          await db.insert(gameOwnership).values(
+            accounts.map(({ id }) => ({
+              platformAccountId: id,
+              provider: "steam" as const,
+              externalId: MOCK_STEAM_APPS.matched,
+              playtimeMinutes: 5,
+              syncedAt: new Date(),
+            })),
+          );
+        }
+        await db.update(accountSync).set({ nextSyncAt: null });
+        for (const [index, steamId] of steamIds.entries()) {
+          await db
+            .update(accountSync)
+            // Whatever a run must leave alone: a wait that had grown, and days spent private.
+            .set({ nextSyncAt: new Date(index), failures: 3, privateSince: new Date(1e12) })
+            .where(
+              and(
+                eq(accountSync.scope, scope),
+                sql`platform_account_id = (select id from platform_account where provider_account_id = ${steamId})`,
+              ),
+            );
+        }
+      });
+      providers.requests.length = 0;
+    };
+    const syncOf = async (steamId: string, scope: "library" | "achievements" = "library") => {
+      const [row] = await inDb((db) =>
+        db
+          .select({ sync: accountSync })
+          .from(accountSync)
+          .innerJoin(platformAccount, eq(platformAccount.id, accountSync.platformAccountId))
+          .where(and(eq(platformAccount.providerAccountId, steamId), eq(accountSync.scope, scope))),
+      );
+      return row?.sync;
+    };
+    const { publicLibrary, emptyLibrary, privateLibrary } = MOCK_STEAM_IDS;
+
+    test.each([
+      { answer: "RATE_LIMITED", first: MOCK_STEAM_IDS.rateLimited, scope: "library" as const },
+      { answer: "SERVER_ERROR", first: MOCK_STEAM_IDS.serverError, scope: "library" as const },
+      { answer: "RATE_LIMITED", first: MOCK_STEAM_IDS.rateLimited, scope: "achievements" as const },
+    ])(
+      "$answer for the first of the $scope syncs leaves the others due and untouched",
+      async ({ answer, first, scope }) => {
+        const others = [publicLibrary, emptyLibrary];
+        await due([first, ...others], scope);
+        const before = await Promise.all(others.map((steamId) => syncOf(steamId, scope)));
+        expect(before).toMatchObject([
+          { failures: 3, leaseId: null, leaseUntil: null },
+          { failures: 3, leaseId: null, leaseUntil: null },
+        ]);
+        await runCron(env);
+        const asked = scope === "library" ? "GetOwnedGames" : "GetTopAchievementsForGames";
+        expect(providers.requests.filter((name) => name.startsWith("Get"))).toEqual([asked]);
+        expect(await syncOf(first, scope)).toMatchObject({
+          failures: 4,
+          lastErrorCode: answer,
+          leaseId: null,
+        });
+        expect(await Promise.all(others.map((steamId) => syncOf(steamId, scope)))).toEqual(before);
+
+        // Steam is back: the next run takes them at once.
+        await runCron(env);
+        for (const steamId of others) {
+          expect(await syncOf(steamId, scope)).toMatchObject({ failures: 0, leaseId: null });
+        }
+      },
+    );
+
+    test("an outage that starts later stops the groups after it, and achievements", async () => {
+      const { serverError, hiddenPlaytime, achievementsPrivate, achievementsEmpty } =
+        MOCK_STEAM_IDS;
+      const { achievementsOversized } = MOCK_STEAM_IDS;
+      const asked = [
+        publicLibrary,
+        serverError,
+        emptyLibrary,
+        hiddenPlaytime,
+        achievementsPrivate,
+        achievementsEmpty,
+      ];
+      await due([...asked, achievementsOversized]);
+      const before = await syncOf(achievementsOversized);
+      await inDb(async (db) => {
+        await db.update(platformAccount).set({ syncAchievements: true });
+        const [account] = await db.select().from(platformAccount);
+        if (!account) throw new Error("No account.");
+        await db.insert(accountSync).values({
+          platformAccountId: account.id,
+          scope: "achievements",
+          nextSyncAt: new Date(0),
+        });
+      });
+      await runCron(env);
+      const calls = providers.requests.filter((name) => name.startsWith("Get"));
+      expect(calls).toEqual(asked.map(() => "GetOwnedGames"));
+      expect(await syncOf(achievementsEmpty)).toMatchObject({
+        sourceState: "visible",
+        failures: 0,
+      });
+      expect(await syncOf(achievementsOversized)).toEqual(before);
+    });
+
+    test("no network for the names leaves every library due and untouched", async () => {
+      await due([publicLibrary, emptyLibrary]);
+      const before = await Promise.all([publicLibrary, emptyLibrary].map((id) => syncOf(id)));
+      await inDb((db) =>
+        db
+          .update(accountSync)
+          .set({ nextSyncAt: new Date(0) })
+          .where(eq(accountSync.scope, "profile")),
+      );
+      providers.during.set("GetPlayerSummaries", () => Promise.reject(new Error("Cut off.")));
+      await runCron(env);
+      expect(providers.requests.filter((name) => name.startsWith("Get"))).toEqual([
+        "GetPlayerSummaries",
+      ]);
+      expect(await Promise.all([publicLibrary, emptyLibrary].map((id) => syncOf(id)))).toEqual(
+        before,
+      );
+    });
+
+    test.each([privateLibrary, MOCK_STEAM_IDS.malformedJson])(
+      "what is wrong with the first alone (%s) stops nobody else",
+      async (first) => {
+        await due([first, publicLibrary, emptyLibrary]);
+        await runCron(env);
+        expect(providers.requests.filter((name) => name === "GetOwnedGames")).toHaveLength(3);
+        for (const steamId of [publicLibrary, emptyLibrary]) {
+          expect(await syncOf(steamId)).toMatchObject({ sourceState: "visible", failures: 0 });
+        }
+      },
+    );
   });
 
   test("a paused or opted-out account is not synced", async () => {

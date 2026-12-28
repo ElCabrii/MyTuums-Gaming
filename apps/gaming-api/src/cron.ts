@@ -202,6 +202,14 @@ const GAME_FAULTS: ReadonlySet<string> = new Set<ProviderErrorCode>([
   "BAD_RESPONSE",
 ]);
 
+/** What a Steam that is down, or that limits our key, answers whoever is asked about. */
+const OUTAGES: ReadonlySet<string> = new Set<ProviderErrorCode>([
+  "RATE_LIMITED",
+  "SERVER_ERROR",
+  "TIMEOUT",
+  "NETWORK",
+]);
+
 function recordFailure(db: Database, claim: Claim, code: string, retryAfterSeconds = 0) {
   const failures = claim.failures + 1;
   const backoffMs = Math.min(5 * MINUTE_MS * 2 ** Math.min(failures - 1, 10), DAY_MS);
@@ -225,6 +233,8 @@ interface Run {
   config: GamingConfig;
   bindings: GamingBindings;
   steam: SteamWebApiClient;
+  /** Set by the first answer in `OUTAGES`. The run then asks Steam nothing more. */
+  isSteamDown: boolean;
   requestId: string;
   handled: number;
   failures: number;
@@ -271,6 +281,7 @@ async function settle<T>(
   if ("error" in answer) {
     const { code, status, operation, retryAfterSeconds } = answer.error;
     run.failures += 1;
+    run.isSteamDown ||= OUTAGES.has(code);
     emitStructuredEvent({
       ...event,
       event: "steam_sync_failed",
@@ -329,6 +340,49 @@ async function ask<T>(call: () => Promise<T>): Promise<{ value: T } | { error: P
     if (error instanceof ProviderError) return { error };
     throw error;
   }
+}
+
+/**
+ * Asks Steam about a few accounts at a time, and stores a group before it asks about the next: a
+ * run cut short keeps what it had, and memory stays low. The first goes alone, so that when Steam
+ * is down only that account backs off. The ones not asked about stay due, as if never claimed.
+ */
+async function askInGroups<Due extends { claim: Claim }, T>(
+  run: Run,
+  operation: string,
+  due: Due[],
+  question: (one: Due) => Promise<T>,
+  store: Store<T>,
+): Promise<void> {
+  let left = due;
+  while (left.length > 0 && !run.isSteamDown) {
+    const size = left === due ? 1 : PARALLEL_CALLS;
+    const group = left.slice(0, size);
+    left = left.slice(size);
+    await isolate(run, operation, async () => {
+      const answers = await Promise.all(
+        group.map(async (one) => ({ claim: one.claim, answer: await ask(() => question(one)) })),
+      );
+      await settleAll(run, answers, store);
+    });
+  }
+  const claim = left[0]?.claim;
+  if (!claim) return;
+  await withGamingDb(run, (db) =>
+    db
+      .update(accountSync)
+      .set({ leaseId: null, leaseUntil: null })
+      .where(
+        and(
+          eq(accountSync.scope, claim.scope),
+          eq(accountSync.leaseId, claim.leaseId),
+          inArray(
+            accountSync.platformAccountId,
+            left.map((one) => one.claim.accountId),
+          ),
+        ),
+      ),
+  );
 }
 
 async function storeProfile(
@@ -598,21 +652,13 @@ async function syncSteam(run: Run): Promise<void> {
     });
   }
 
-  // Stored a few at a time: a run cut short keeps what it had, and memory stays low.
-  for (const group of chunks(
-    claims.filter((claim) => claim.scope === "library"),
-    PARALLEL_CALLS,
-  )) {
-    await isolate(run, "syncSteam", async () => {
-      const answers = await Promise.all(
-        group.map(async (claim) => ({
-          claim,
-          answer: await ask(() => readLibrary(steam, claim)),
-        })),
-      );
-      await settleAll(run, answers, storeLibrary);
-    });
-  }
+  await askInGroups(
+    run,
+    "syncSteam",
+    claims.filter((claim) => claim.scope === "library").map((claim) => ({ claim })),
+    ({ claim }) => readLibrary(steam, claim),
+    storeLibrary,
+  );
 }
 
 /** Leases the accounts and reads which games each one is asked about. */
@@ -670,23 +716,19 @@ async function storeAchievements(
 }
 
 async function syncAchievements(run: Run): Promise<void> {
-  const claims = await withGamingDb(run, claimAchievements);
-  for (const group of chunks(claims, PARALLEL_CALLS)) {
-    await isolate(run, "syncAchievements", async () => {
-      const answers = await Promise.all(
-        group.map(async ({ claim, games, hasMore }) => ({
-          claim,
-          answer: await ask(async () => {
-            if (games.length === 0) return { games, hasMore, counts: new Map() };
-            const appIds = games.map((game) => game.externalId);
-            const counted = await run.steam.getAchievementCounts(claim.steamId64, appIds);
-            return { games, hasMore, counts: counted.status === "found" ? counted.value : null };
-          }),
-        })),
-      );
-      await settleAll<Counted>(run, answers, storeAchievements);
-    });
-  }
+  if (run.isSteamDown) return;
+  await askInGroups(
+    run,
+    "syncAchievements",
+    await withGamingDb(run, claimAchievements),
+    async ({ claim, games, hasMore }): Promise<Counted> => {
+      if (games.length === 0) return { games, hasMore, counts: new Map() };
+      const appIds = games.map((game) => game.externalId);
+      const counted = await run.steam.getAchievementCounts(claim.steamId64, appIds);
+      return { games, hasMore, counts: counted.status === "found" ? counted.value : null };
+    },
+    storeAchievements,
+  );
 }
 
 /**
@@ -909,7 +951,15 @@ export async function runCron(env: GamingEnv): Promise<void> {
       apiKey: config.STEAM_WEB_API_KEY,
       baseUrl: config.STEAM_API_BASE_URL,
     });
-    const run: Run = { config, bindings: env, steam, requestId, handled: 0, failures: 0 };
+    const run: Run = {
+      config,
+      bindings: env,
+      steam,
+      isSteamDown: false,
+      requestId,
+      handled: 0,
+      failures: 0,
+    };
     const promised = [replayOptOuts, deleteExpired, deleteHistory];
     const steps =
       config.INGEST_MODE === "paused"
