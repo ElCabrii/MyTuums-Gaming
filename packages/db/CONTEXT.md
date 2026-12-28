@@ -12,6 +12,7 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
 | `src/environment-identity.ts`  | the check that a connected database and login are the right ones                                                                       |
 | `src/request-database.ts`      | `withDb`: one connection for one unit of work, its deadline, retries                                                                   |
 | `src/gaming-db.ts`             | `withGamingDb`: `withDb` on the database of this environment only, until the caller's deadline                                         |
+| `src/pgpass-stub.cts`          | what both Workers bundle in the place of `pgpass` (`alias` in their `wrangler*.jsonc`)                                                 |
 | `src/match-lifetime.ts`        | `detachMatches` for an unlink or an opt-out, and the deletion after 13 months                                                          |
 | `src/link-lock.ts`             | the lock that linking and unlinking share                                                                                              |
 | `src/grants.ts`                | what the app login may do                                                                                                              |

@@ -127,7 +127,7 @@ type Claim = NonNullable<Awaited<ReturnType<typeof claimSync>>>;
 
 /**
  * Ends the lease with what `work` returns. Does nothing when the account was unlinked, or its lease
- * taken over, while Riot was asked; drops the answer when it was paused.
+ * taken over, while Riot was asked; drops the answer when it was paused, or moved to another region.
  */
 function finish(
   db: Database,
@@ -146,9 +146,14 @@ function finish(
       .from(platformAccount)
       .where(eq(platformAccount.id, claim.accountId))
       .for("no key update");
-    const leased = await tx.select({ scope: accountSync.scope }).from(accountSync).where(row);
-    if (!account || leased.length === 0) return;
-    const update = account.paused || !account.syncLibrary ? {} : await work(tx);
+    const [leased] = await tx
+      .select({ platform: accountSync.platformRouting })
+      .from(accountSync)
+      .where(row);
+    if (!account || !leased) return;
+    // The account moved while this read the old region: the row stays due for the new one.
+    const hasMoved = leased.platform !== claim.platform;
+    const update = account.paused || !account.syncLibrary || hasMoved ? {} : await work(tx);
     await tx
       .update(accountSync)
       .set({ leaseId: null, leaseUntil: null, ...update })
@@ -319,6 +324,8 @@ async function syncGame(run: Run, claim: Claim, game: Game): Promise<number> {
         return succeeded(GAME_SYNC_MS, update);
       }),
     );
+  /** Only ends the lease: after a pause and a resume, the next sync still looks for what is unread. */
+  const release = () => inDb(run, (db) => finish(db, claim, () => ({})));
   // The account's own sync has not found this game, so there is no host to ask.
   if (!isRiotPlatform(platform)) {
     await end({ sourceState: "not_found" });
@@ -335,21 +342,25 @@ async function syncGame(run: Run, claim: Claim, game: Game): Promise<number> {
   const isThere = await inDb(run, (db) => storeRanks(db, target, { game, region, entries }));
   // Unlinked or paused in the meantime: nothing more is asked about it.
   if (!isThere) {
-    await end({});
+    await release();
     return 0;
   }
 
   const matchIds = await listNewMatches(run, target);
   const count = await readMatches(run, target, matchIds.slice(0, MATCHES_PER_SYNC));
+  if (count === null) {
+    await release();
+    return 0;
+  }
   const isComplete = matchIds.length <= MATCHES_PER_SYNC;
-  if (count !== null && !isComplete) await startBackfill(run, target);
+  if (!isComplete) await startBackfill(run, target);
   await end({
     sourceState: "visible",
     lastSuccessAt: readAt,
     // Until a backfill has read the rest, the next sync looks for it again.
     cursor: isComplete ? { readUntil: readAt.toISOString() } : claim.cursor,
   });
-  return count ?? 0;
+  return count;
 }
 
 function recordFailure(db: Database, claim: Claim, code: string): Promise<void> {

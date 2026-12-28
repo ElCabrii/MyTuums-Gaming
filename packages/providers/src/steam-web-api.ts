@@ -49,7 +49,8 @@ const summariesSchema = z.object({
 
 const gameSchema = z
   .object({
-    appid: z.int().positive(),
+    /** Steam's own type is an unsigned 32-bit number, and IGDB is asked for ten digits at most. */
+    appid: z.uint32().positive(),
     name: z.string().optional(),
     /** Despite its name, a hash. */
     img_icon_url: imageHash,

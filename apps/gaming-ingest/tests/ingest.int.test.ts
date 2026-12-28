@@ -453,6 +453,30 @@ describe("a later sync", () => {
     expect(sent).toEqual([]);
   });
 
+  test("a region that changes while the old one is read stays due", async () => {
+    const id = await linkAndSync("lolOnly");
+    await makeDue(id);
+    // What the account's own sync does when Riot names another region.
+    afterAnswer.set("lol_league", async () => {
+      await inDb((db) =>
+        db
+          .update(accountSync)
+          .set({ region: "na", platformRouting: "na1", priorityTier: 0, nextSyncAt: sql`now()` })
+          .where(and(eq(accountSync.platformAccountId, id), eq(accountSync.scope, "lol"))),
+      );
+    });
+    expect(await deliver(syncOf(id, "lol"))).toBe("acked");
+    afterAnswer.clear();
+    const row = await syncRow(id, "lol");
+    expect(row).toMatchObject({ platformRouting: "na1", priorityTier: 0, leaseId: null });
+    expect(row?.nextSyncAt?.getTime()).toBeLessThanOrEqual(Date.now());
+
+    asked.length = 0;
+    expect(await deliver(syncOf(id, "lol"))).toBe("acked");
+    expect(asked[0]).toBe("shared:na1 lol_league");
+    expect((await syncRow(id, "lol"))?.nextSyncAt?.getTime()).toBeGreaterThan(Date.now());
+  });
+
   test("a message for a row that is not due, or that is being read, does nothing", async () => {
     const id = await linkAndSync("lolOnly");
     asked.length = 0;

@@ -5,7 +5,7 @@ export interface StatsEnv {
   ASSETS: Pick<Fetcher, "fetch">;
   /** Absent only where the Worker runs alone, as in tests. */
   GAMING_PUBLIC?: StatsPublicService;
-  /** Counts the public refreshes of each IP address. Without it, all of them are refused. */
+  /** Counts the public refreshes and the opt-outs of each visitor. Without it, all are refused. */
   REFRESH_LIMIT?: Pick<RateLimit, "limit">;
   ENVIRONMENT: string;
   STATS_ORIGIN: string;
