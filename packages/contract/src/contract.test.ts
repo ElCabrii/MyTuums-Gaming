@@ -456,3 +456,12 @@ describe("StatsPublicService", () => {
     expect(completeOptOut.result.safeParse(ok({ status: "unknown_account" })).success).toBe(false);
   });
 });
+
+it("since 1.5.0, asks a library for one game by its App ID, or for all without one", () => {
+  const input = { linkId: LINK_ID, sort: "playtime", limit: 1 };
+  expect(getSteamLibrary.input.parse(input)).toEqual(input);
+  expect(getSteamLibrary.input.parse({ ...input, appId: 70 })).toEqual({ ...input, appId: 70 });
+  for (const appId of [0, 1.5, "70"]) {
+    expect(getSteamLibrary.input.safeParse({ ...input, appId }).success).toBe(false);
+  }
+});

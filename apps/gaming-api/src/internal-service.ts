@@ -571,7 +571,7 @@ export function findLibraryPage(
   query: Input<"getSteamLibrary">,
   after: LibraryPosition | null,
 ) {
-  const { sort, matchedOnly, minPlaytimeMinutes, limit } = query;
+  const { sort, matchedOnly, minPlaytimeMinutes, appId, limit } = query;
   // Postgres refuses a NUL, and this one comes from a person.
   const q = stripNul(query.q ?? "");
   const { by, key, from, descending } = librarySorts[sort];
@@ -606,6 +606,11 @@ export function findLibraryPage(
           ? undefined
           : gte(gameOwnership.playtimeMinutes, sql`${minPlaytimeMinutes}::bigint`),
         matchedOnly ? isNotNull(gameExternalId.gameTitleId) : undefined,
+        // As a subquery: from the ID of a popular game, Postgres expects many rows instead of one,
+        // and walks the whole library in the order of the page.
+        appId === undefined
+          ? undefined
+          : eq(gameOwnership.externalId, sql`(select ${String(appId)}::text)`),
         q === "" ? undefined : sql`strpos(lower(${gameName}), lower(${q})) > 0`,
         after
           ? sql`(${by}, ${gameOwnership.externalId}) ${comparison} (${from(after.key)}, ${after.externalId})`

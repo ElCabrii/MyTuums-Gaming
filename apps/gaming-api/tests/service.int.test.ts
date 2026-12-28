@@ -1049,6 +1049,51 @@ describe("the library", () => {
       }),
     ).toMatchObject(code("BAD_CURSOR"));
   });
+
+  test("answers one game by its App ID, and nothing for one the account does not show", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    await runCron(env);
+    const otherLinkId = await linked(MOCK_STEAM_IDS.emptyLibrary);
+    await inDb(async (db) => {
+      await db.insert(gameExternalId).values([
+        { provider: "steam", externalId: "1000", providerName: "Unmatched" },
+        { provider: "steam", externalId: "2000", providerName: "Somebody else's" },
+      ]);
+      const accounts = await db.select().from(platformAccount);
+      const own = (owner: string, externalId: string) => ({
+        platformAccountId: accounts.find((account) => account.linkId === owner)?.id ?? "",
+        provider: "steam" as const,
+        externalId,
+        syncedAt: new Date(),
+      });
+      await db.insert(gameOwnership).values([own(linkId, "1000"), own(otherLinkId, "2000")]);
+    });
+    const read = async (appId: number, owner = linkId) => {
+      const query = { linkId: owner, sort: "playtime" as const, limit: 1, appId };
+      const answer = await service.getSteamLibrary(call(), query);
+      if (!answer.ok) throw new Error(answer.error.code);
+      // The library has more games than the page, but none of them is another page of this one.
+      expect(answer.data.nextCursor).toBeNull();
+      return answer.data.items;
+    };
+
+    expect(await read(570)).toMatchObject([{ appId: 570, igdbId: 2963, playtimeMinutes: 1200 }]);
+    expect(await read(1000)).toMatchObject([{ appId: 1000, name: "Unmatched", igdbId: null }]);
+    expect(await read(2000)).toEqual([]);
+    expect(await read(2000, otherLinkId)).toMatchObject([{ appId: 2000 }]);
+
+    expect(await read(730)).toHaveLength(1);
+    await inDb((db) =>
+      db
+        .update(gameOwnership)
+        .set({ removedAt: new Date() })
+        .where(eq(gameOwnership.externalId, "730")),
+    );
+    expect(await read(730)).toEqual([]);
+
+    await changeSync({ sourceState: "private", privateSince: new Date() });
+    expect(await read(570)).toEqual([]);
+  });
 });
 
 describe("achievements", () => {
@@ -1596,6 +1641,11 @@ const explain = async (build: (db: Database) => SQLWrapper) => {
   );
   return rows.map((row) => row["QUERY PLAN"]).join("\n");
 };
+/** The pages a query read: the first line of its plan counts those of all the others. */
+const buffersOf = (plan: string) => {
+  const [, hit, read = 0] = /Buffers: shared hit=(\d+)(?: read=(\d+))?/.exec(plan) ?? [];
+  return Number(hit) + Number(read);
+};
 
 test("20,000 due Riot rows cost the Steam queue nothing", async () => {
   await withDb(database.migratorUrl, async (db) => {
@@ -1754,10 +1804,20 @@ test("one game of 10 or 200 accounts costs the same, however many own it or how 
     );
     const [, rows, loops] = / on game_ownership .*actual .*rows=(\S+) loops=(\d+)/.exec(plan) ?? [];
     expect(Number(rows) * Number(loops)).toBe(links);
-    // The first line of the plan counts the pages of all the others.
-    const [, hit, read = 0] = /Buffers: shared hit=(\d+)(?: read=(\d+))?/.exec(plan) ?? [];
-    expect(Number(hit) + Number(read)).toBeLessThan(maxBuffers);
+    expect(buffersOf(plan)).toBeLessThan(maxBuffers);
     expect(await inDb((db) => findSteamGame(db, { linkIds, igdbId: 1 }))).toHaveLength(links);
+  }
+  // So does one game of a library, by its App ID: neither its other games nor its other owners are read.
+  const accountId = "1".padStart(16, "0");
+  for (const sort of ["playtime", "recent", "name", "achievements"] as const) {
+    const query = { linkId: accountId, sort, limit: 1, appId: 1 };
+    const plan = await explain((db) => findLibraryPage(db, accountId, query, null));
+    expect(plan).not.toContain("Seq Scan");
+    expect(plan).toContain(
+      "using game_ownership_platform_account_id_provider_external_id_pk on game_ownership",
+    );
+    expect(buffersOf(plan)).toBeLessThan(50);
+    expect(await inDb((db) => findLibraryPage(db, accountId, query, null))).toHaveLength(1);
   }
 }, 30_000);
 

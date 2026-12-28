@@ -61,6 +61,9 @@ a call, in a link and in a run of the Cron is in
 - **`recent` sorts and compares on `lastPlayedOrNever`**, the expression in
   `game_ownership_recent_idx`. With any other, Postgres reads and sorts the whole
   library for each page.
+- **`getSteamLibrary` with an `appId` answers that game alone, or no game, since contract `1.5.0`.** The query
+  passes the ID as a subquery. As a plain value, Postgres expects many rows for a popular game, and
+  walks the whole library instead of reading one row by the primary key.
 
 - **One gate decides what the public sees:** `publicProfileOf`. Every method of `StatsPublicService`
   goes through it, and what it hides answers the same as what does not exist.
