@@ -63,7 +63,10 @@ beforeEach(async () => {
     await db.delete(endedLink);
   });
 });
-afterEach(() => providers.during.clear());
+afterEach(() => {
+  providers.during.clear();
+  providers.nextAnswer.clear();
+});
 
 const inDb = <T>(work: (db: Database) => Promise<T>) => withDb(database.appUrl, work);
 const call = (deadlineInMs = 10_000): Call => ({
@@ -677,17 +680,9 @@ describe("the library", () => {
   });
 
   test("a write that times out backs off, and every other account is still synced", async () => {
-    // Claimed in this order: the first alone, then the five others together.
-    const { publicLibrary, serverError, malformedJson, rateLimited } = MOCK_STEAM_IDS;
-    const { privateLibrary, emptyLibrary } = MOCK_STEAM_IDS;
-    const steamIds = [
-      emptyLibrary,
-      publicLibrary,
-      serverError,
-      malformedJson,
-      rateLimited,
-      privateLibrary,
-    ];
+    // Claimed in this order: a slow database is no outage of Steam, so the others are still asked.
+    const { publicLibrary, privateLibrary, emptyLibrary } = MOCK_STEAM_IDS;
+    const steamIds = [publicLibrary, privateLibrary, emptyLibrary];
     await inDb(async (db) => {
       const accounts = steamIds.map((providerAccountId) => ({
         id: newId(),
@@ -870,23 +865,77 @@ describe("the library", () => {
       expect(await syncOf(achievementsOversized)).toEqual(before);
     });
 
-    test("no network for the names leaves every library due and untouched", async () => {
+    test.each([
+      { status: 429, calls: ["GetPlayerSummaries"], failures: 3 },
+      { status: 503, calls: ["GetPlayerSummaries", "GetOwnedGames", "GetOwnedGames"], failures: 0 },
+    ])("a $status for the names makes the calls $calls", async ({ status, calls, failures }) => {
       await due([publicLibrary, emptyLibrary]);
-      const before = await Promise.all([publicLibrary, emptyLibrary].map((id) => syncOf(id)));
       await inDb((db) =>
         db
           .update(accountSync)
           .set({ nextSyncAt: new Date(0) })
           .where(eq(accountSync.scope, "profile")),
       );
-      providers.during.set("GetPlayerSummaries", () => Promise.reject(new Error("Cut off.")));
+      providers.nextAnswer.set("GetPlayerSummaries", new Response(null, { status }));
       await runCron(env);
-      expect(providers.requests.filter((name) => name.startsWith("Get"))).toEqual([
-        "GetPlayerSummaries",
-      ]);
-      expect(await Promise.all([publicLibrary, emptyLibrary].map((id) => syncOf(id)))).toEqual(
-        before,
+      expect(providers.requests.filter((name) => name.startsWith("Get"))).toEqual(calls);
+      for (const steamId of [publicLibrary, emptyLibrary]) {
+        expect(await syncOf(steamId)).toMatchObject({ failures, leaseId: null });
+      }
+    });
+
+    test("a timeout leaves the others alone, also one that another run has taken over", async () => {
+      await due([publicLibrary, emptyLibrary, privateLibrary]);
+      const before = await syncOf(emptyLibrary);
+      const taken = { leaseId: "another-run", leaseUntil: new Date(Date.now() + 300_000) };
+      const clock = new AbortController();
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(clock.signal);
+      providers.during.set("GetOwnedGames", async () => {
+        await inDb((db) =>
+          db
+            .update(accountSync)
+            .set(taken)
+            .where(
+              sql`scope = 'library' and platform_account_id = (select id from platform_account where provider_account_id = ${privateLibrary})`,
+            ),
+        );
+        clock.abort();
+      });
+      try {
+        await runCron(env);
+      } finally {
+        timeout.mockRestore();
+      }
+      expect(await syncOf(publicLibrary)).toMatchObject({ failures: 4, lastErrorCode: "TIMEOUT" });
+      expect(await syncOf(emptyLibrary)).toEqual(before);
+      expect(await syncOf(privateLibrary)).toMatchObject({ failures: 3, ...taken });
+    });
+
+    test.each([
+      { code: "UNAUTHORIZED", answer: () => new Response(null, { status: 403 }) },
+      { code: "TOO_LARGE", answer: () => new Response("x".repeat(16 * 1024 * 1024 + 1)) },
+    ])("$code for the first alone stops nobody else", async ({ code: lastErrorCode, answer }) => {
+      await due([publicLibrary, emptyLibrary]);
+      providers.nextAnswer.set("GetOwnedGames", answer());
+      await runCron(env);
+      expect(await syncOf(publicLibrary)).toMatchObject({ failures: 4, lastErrorCode });
+      expect(await syncOf(emptyLibrary)).toMatchObject({ sourceState: "visible", failures: 0 });
+    });
+
+    test("a write the database refuses does not stop the rest of its group", async () => {
+      await due([emptyLibrary, publicLibrary, privateLibrary]);
+      const asOwner = (statement: string) =>
+        withDb(database.migratorUrl, (db) => db.execute(sql.raw(statement)));
+      await asOwner(
+        "alter table game_external_id add constraint refuse_570 check (external_id <> '570')",
       );
+      try {
+        await runCron(env);
+      } finally {
+        await asOwner("alter table game_external_id drop constraint refuse_570");
+      }
+      expect(await syncOf(publicLibrary)).toMatchObject({ failures: 4, lastErrorCode: "23514" });
+      expect(await syncOf(privateLibrary)).toMatchObject({ sourceState: "private", failures: 0 });
     });
 
     test.each([privateLibrary, MOCK_STEAM_IDS.malformedJson])(

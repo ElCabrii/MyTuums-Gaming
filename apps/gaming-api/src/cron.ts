@@ -233,7 +233,7 @@ interface Run {
   config: GamingConfig;
   bindings: GamingBindings;
   steam: SteamWebApiClient;
-  /** Set by the first answer in `OUTAGES`. The run then asks Steam nothing more. */
+  /** Set by `settle`. The run then asks Steam nothing more. */
   isSteamDown: boolean;
   requestId: string;
   handled: number;
@@ -281,7 +281,8 @@ async function settle<T>(
   if ("error" in answer) {
     const { code, status, operation, retryAfterSeconds } = answer.error;
     run.failures += 1;
-    run.isSteamDown ||= OUTAGES.has(code);
+    // Names come from another part of Steam, which can be down alone: then the first library finds out.
+    run.isSteamDown ||= claim.scope === "profile" ? code === "RATE_LIMITED" : OUTAGES.has(code);
     emitStructuredEvent({
       ...event,
       event: "steam_sync_failed",

@@ -37,8 +37,10 @@ a call, in a link and in a run of the Cron is in
   achievements cost it nothing.
 - **A `429`, a `5xx`, a timeout or no network ends Steam for that run of the Cron.** Only the accounts
   that were asked about back off. The others lose their lease and stay due, with their failures and
-  `private_since` as they were. The first account of a batch is asked about alone, so that an outage
-  costs one account its turn each minute, and not five.
+  `private_since` as they were. The first library is asked about alone, so that an outage costs one
+  library its turn each minute, and not five. Up to 40 profiles share one call for their names, and
+  back off together. Of its failures only a `429` ends Steam for the run: that part of Steam can be
+  down alone.
 - **A sync writes only what changed.** It compares Steam's answer with the stored rows
   while it holds the account's lock, so `synced_at` is when a row last changed.
 - **Only a full reading removes a game**, a library is empty only when two of them in a

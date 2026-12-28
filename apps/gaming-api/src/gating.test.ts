@@ -140,7 +140,6 @@ test("a call whose deadline has passed opens no connection", async () => {
 });
 
 test("a database that never answers is given up at the deadline, with no connection left", async () => {
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const open = new Set<Socket>();
   const silent = createServer((socket) => {
     open.add(socket);
@@ -153,12 +152,14 @@ test("a database that never answers is given up at the deadline, with no connect
   const service = createInternalService({ ...env, DATABASE_URL }, app);
 
   // The clock stands still until the server has the connection, however busy this machine is.
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   try {
     const accepted = once(silent, "connection");
     const late = { ...call(), deadline: new Date(Date.now() + 200).toISOString() };
     const answer = service.getUserGamingSummary(late, { linkIds: [linkId] });
-    await accepted;
+    // An answer before that is a failure, and must not leave the test waiting.
+    await Promise.race([accepted, answer]);
     expect(open.size).toBe(1);
     // Node fires about one timer in ten a millisecond early: here the timers run one ahead.
     vi.setSystemTime(Date.now() - 1);
@@ -167,10 +168,10 @@ test("a database that never answers is given up at the deadline, with no connect
     expect(await answer).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
   } finally {
     vi.useRealTimers();
+    log.mockRestore();
+    silent.close();
   }
   await expect.poll(() => open.size).toBe(0);
-  silent.close();
-  log.mockRestore();
 });
 
 test("beginLink sends Steam the exact return address and its origin as the realm", async () => {
