@@ -67,6 +67,8 @@ describe("getOwnedGames", () => {
     '{"response":{"game_count":3}}',
     '{"response":{"game_count":3,"games":[]}}',
     '{"response":{"game_count":2,"games":[{"appid":570,"playtime_forever":1}]}}',
+    // An app ID above 32 bits, which would stop the IGDB matching of its whole batch.
+    '{"response":{"game_count":1,"games":[{"appid":4294967296,"playtime_forever":1}]}}',
     // Read as private, these would hide the library and start the count to its deletion.
     '{"response":{"games":[]}}',
     '{"response":{"error":"busy"}}',

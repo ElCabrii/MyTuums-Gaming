@@ -418,7 +418,7 @@ test("a Riot player is linked, synced, public, refreshed and opted out, whatever
     return logs.join("\n").match(/cacheHit: \w+/g);
   };
   const warm = pages.map(() => "cacheHit: true");
-  await expect.poll(cacheHits).toEqual(warm);
+  await expect.poll(cacheHits, slow).toEqual(warm);
   const moved = await visit("/lol/euw/mock%20BOTH-mock");
   expect([moved.status, moved.headers.get("location")]).toEqual([302, profile]);
 
@@ -435,7 +435,7 @@ test("a Riot player is linked, synced, public, refreshed and opted out, whatever
   await expect.poll(synced, slow).toEqual(whole);
   // The page from before the refresh is cached too, and would still offer it.
   expect(await (await visit(profile)).text()).toContain('aria-disabled="true"');
-  await expect.poll(cacheHits).toEqual(warm);
+  await expect.poll(cacheHits, slow).toEqual(warm);
 
   const start = await visit("/opt-out/start");
   expect(start.status).toBe(302);

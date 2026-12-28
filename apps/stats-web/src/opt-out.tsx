@@ -1,6 +1,7 @@
 import { optOutPath, statsPublicPhase1bContract as contract } from "@mytuums-gaming/contract";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import type { StatsEnv } from "./env.js";
 import { ask } from "./gaming.js";
 import { OptOutConfirmPage, OptOutResultPage } from "./pages/opt-out-callback.js";
 import { sameOrigin, unlisted, type AppContext, type AppEnv, type LiveSite } from "./routes.js";
@@ -12,7 +13,11 @@ const REDEEM_TIMEOUT_MS = 12_000;
 const MAX_FORM_BYTES = 16 * 1024;
 
 /** The opt-out through Riot's sign-in, in one language. While that is closed, it has no address. */
-export function addOptOut(pages: Hono<AppEnv>, { context, gaming, send }: LiveSite) {
+export function addOptOut(
+  pages: Hono<AppEnv>,
+  site: LiveSite & { refreshLimit: StatsEnv["REFRESH_LIMIT"] },
+) {
+  const { context, gaming, refreshLimit, send, unavailable } = site;
   if (!context.isRiotLive) return;
   const { locale, origin } = context;
   const [start, callback] = [optOutPath("start"), optOutPath("callback")];
@@ -53,6 +58,10 @@ export function addOptOut(pages: Hono<AppEnv>, { context, gaming, send }: LiveSi
       const form = new URLSearchParams(await c.req.text());
       const proof = readProof(form.get("code"), form.get("state"));
       if (!proof) return result(c, "invalid");
+      // Anyone can get a state, and each code tried is a call to Riot with our client.
+      const key = `opt-out:${c.req.header("cf-connecting-ip") ?? "unknown"}`;
+      // A Worker without the binding refuses everyone.
+      if (!(await refreshLimit?.limit({ key }))?.success) return unavailable(c, 429);
       const { requestId } = c.env;
       const call = { method: "completeOptOut", requestId, timeoutMs: REDEEM_TIMEOUT_MS };
       const answer = await ask(call, contract.completeOptOut.result, (options) =>

@@ -60,7 +60,7 @@ Riot's limits hold for each key. An application more than one for each game, to 
 forbidden.
 
 `stats-web` takes no secret. Its binding `REFRESH_LIMIT` lets each IP address refresh 20 profiles a
-minute, counted by each Cloudflare location. Its `namespace_id`, `2001` in preview and `2002` in
+minute, and send the opt-out form 20 times, counted by each Cloudflare location. Its `namespace_id`, `2001` in preview and `2002` in
 production, must be one of a kind in the Cloudflare account.
 
 A value typed in the Cloudflare dashboard is lost at the next deploy, except for a secret.

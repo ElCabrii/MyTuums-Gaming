@@ -101,7 +101,7 @@ export function createApp(site: Site) {
     };
     const release = version?.id ?? "local";
     addProfiles(pages, { ...live, scope, release, refreshLimit });
-    addOptOut(pages, live);
+    addOptOut(pages, { ...live, refreshLimit });
 
     if (locale === "fr") pages.get("*", (c) => notFound(c, locale));
     app.route(locale === "en" ? "/" : "/fr", pages);

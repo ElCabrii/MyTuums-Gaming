@@ -44,9 +44,9 @@ Gaming. Apart from that hash, Gaming keeps only the account's ID and name.
 
 1. Gaming exchanges it directly at `https://auth.riotgames.com/token`, with the exact return address
    and the PKCE verifier of this sign-in. Riot takes a code once.
-2. Gaming proves who it is with a JWT that it signs for each exchange, valid for 60 seconds. Riot's
-   ready-made one lasts 100 years, so it is never used. A client secret works too, if Riot gives
-   that instead.
+2. Gaming proves who it is with a JWT that it signs with its own key for each exchange, valid for 60
+   seconds (`private_key_jwt`). Riot's ready-made one lasts 100 years, so it is never used. The Worker
+   has no client secret.
 3. The ID token must name Riot, our client and the `nonce` of this sign-in, and not have ended more
    than a minute ago. It comes straight from
    Riot over TLS, so its signature is not checked again (OpenID Connect Core, 3.1.3.7).
