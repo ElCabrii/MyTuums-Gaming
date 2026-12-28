@@ -428,15 +428,16 @@ describe.each(LOCALES)("the opt-out in %s", (locale) => {
     const response = await post(callback, proof);
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("60");
+    expect(await response.text()).toMatch(/may not have been removed|n’ont peut-être pas été/);
     expect(calls).toEqual([]);
 
     // Its own key, so that it takes nothing from the public refresh.
     const limit = vi.fn(() => Promise.resolve({ success: true }));
     const counted = createHandler({ ...LIVE, REFRESH_LIMIT: { limit } });
-    const headers = { origin: ORIGIN, "cf-connecting-ip": "192.0.2.1" };
+    const headers = { origin: ORIGIN, "cf-connecting-ip": "2001:db8:abcd:12::1" };
     const init = { method: "POST", headers, body: new URLSearchParams(proof) };
     expect((await visit(callback, init, counted)).status).toBe(200);
-    expect(limit).toHaveBeenCalledExactlyOnceWith({ key: "opt-out:192.0.2.1" });
+    expect(limit).toHaveBeenCalledExactlyOnceWith({ key: "opt-out:2001:db8:abcd:12::/64" });
   });
 
   it("has no address while Riot linking is not open", async () => {

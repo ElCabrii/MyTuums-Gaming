@@ -9,6 +9,7 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 | `src/app.tsx`                          | the routes, the health checks, the text files                     |
 | `src/profiles.tsx`                     | the pages of real players: the gate, the cache, the refresh       |
 | `src/opt-out.tsx`                      | the opt-out through Riot's sign-in, and its form                  |
+| `src/client-ip.ts`                     | what the limit of the opt-out counts as one visitor               |
 | `src/gaming.ts`                        | one call to `gaming-api`: its deadline, and its answer parsed     |
 | `src/routes.ts`                        | what those pages share: never listed, same-origin forms           |
 | `src/site.ts`                          | the paths, which of them are indexed, the site's name and contact |
@@ -40,7 +41,8 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
   Browsers keep no copy: only the Worker's own cache does.
 - **Only two addresses take a `POST`**: a profile, to refresh it, and `/opt-out/callback`. `Origin` must
   be this site. There is no cookie, so nothing else protects a form.
-  `REFRESH_LIMIT` counts both for each IP address, each under its own key.
+  `REFRESH_LIMIT` counts both, each under its own key: a refresh for each IP address, an opt-out for
+  each IPv4 address or IPv6 `/64`.
 - **`GET /opt-out/callback` changes nothing.** It has `referrer-policy: same-origin`, because Riot's
   code is in its address, and under `no-referrer` its form would send `Origin: null` and be refused.
 - **The opt-out starts from a link.** `form-action 'self'` stops a form that is redirected to Riot.

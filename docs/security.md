@@ -8,7 +8,7 @@ What protects the service, and where each check lives. To report a problem, see
 | Who sends it                        | What is checked                                                        | Where                                                                        |
 | ----------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | a visitor of the public site        | the address, the method and, in preview, Access                        | `apps/stats-web/src/handler.ts`                                              |
-| a form of the public site           | that it comes from this site, its size and, for a refresh, how often   | `apps/stats-web/src/routes.ts`, `profiles.tsx` and `opt-out.tsx`             |
+| a form of the public site           | that it comes from this site, its size and how often it is sent        | `apps/stats-web/src/routes.ts`, `profiles.tsx` and `opt-out.tsx`             |
 | another Worker, over its binding    | who it is, its environment, the method it may use, and its input       | `apps/gaming-api/src/rpc.ts`                                                 |
 | Steam, through the person's browser | the sign-in proof, below                                               | `packages/providers/src/steam-openid.ts`                                     |
 | Riot, through the person's browser  | the sign-in code, below                                                | `packages/providers/src/riot-rso.ts`, `apps/gaming-api/src/opt-out.ts`       |
@@ -45,8 +45,8 @@ Gaming. Apart from that hash, Gaming keeps only the account's ID and name.
 1. Gaming exchanges it directly at `https://auth.riotgames.com/token`, with the exact return address
    and the PKCE verifier of this sign-in. Riot takes a code once.
 2. Gaming proves who it is with a JWT that it signs with its own key for each exchange, valid for 60
-   seconds (`private_key_jwt`). Riot's ready-made one lasts 100 years, so it is never used. The Worker
-   has no client secret.
+   seconds (`private_key_jwt`). Riot's ready-made one lasts 100 years, so it is never used. `gaming-api`
+   has no Riot client secret.
 3. The ID token must name Riot, our client and the `nonce` of this sign-in, and not have ended more
    than a minute ago. It comes straight from
    Riot over TLS, so its signature is not checked again (OpenID Connect Core, 3.1.3.7).
@@ -89,7 +89,9 @@ ends, and the journal no longer finds its accounts after a restore. `KEY_VERSION
 - **That is asked of the database on every request**, before the cache, so a page that is still cached
   is never shown after an opt-out.
 - **Two forms change something**: the refresh of a profile and the end of an opt-out. The browser's
-  `Origin` must be this site. The refresh is also limited, for each IP address and each account.
+  `Origin` must be this site. `REFRESH_LIMIT` limits both: the refresh for each IP address, and
+  the end of an opt-out for each IPv4 address or IPv6 `/64`. The refresh also has a limit for each
+  account.
 - **`/health` opens a connection at most once every five seconds** for each running copy of
   the Worker while all is well, however often it is asked.
 

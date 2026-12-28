@@ -17,7 +17,7 @@ export type Page = Parameters<Context["html"]>[0];
 export type LiveSite = {
   context: PageContext;
   gaming: StatsEnv["GAMING_PUBLIC"];
-  send: (c: AppContext, page: Page, status?: 200 | 503) => Response | Promise<Response>;
+  send: (c: AppContext, page: Page, status?: 200 | 429 | 503) => Response | Promise<Response>;
   notFound: (c: AppContext) => Response | Promise<Response>;
   /** 429 for a visitor who asked too often, 503 when gaming-api does not answer. */
   unavailable: (c: AppContext, status?: 429 | 503) => Response | Promise<Response>;
