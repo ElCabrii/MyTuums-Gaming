@@ -285,6 +285,12 @@ describe("the limit of the look-ups", () => {
     expect(calls).toEqual([]);
   });
 
+  it("refuses a refresh too, which looks the player up", async () => {
+    isWithinPageLimit = false;
+    expect((await post(profilePath())).status).toBe(429);
+    expect(calls).toEqual([]);
+  });
+
   it("counts every address of one IPv6 /64 as one visitor", async () => {
     const limit = vi.fn(() => Promise.resolve({ success: true }));
     const counted = createHandler({ ...LIVE, PAGE_LIMIT: { limit } });

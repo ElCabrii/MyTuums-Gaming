@@ -34,7 +34,7 @@
   // bindings with the same one would share their counts.
   "ratelimits": [
     { "name": "REFRESH_LIMIT", "namespace_id": "1000", "simple": { "limit": 20, "period": 60 } },
-    { "name": "PAGE_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+    { "name": "PAGE_LIMIT", "namespace_id": "1003", "simple": { "limit": 120, "period": 60 } },
   ],
   "vars": {
     "ENVIRONMENT": "development",

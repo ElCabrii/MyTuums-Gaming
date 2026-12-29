@@ -68,7 +68,8 @@ export function addProfiles(
 
   /** The gate: asks gaming-api, before any cache, whose page this is. `below` follows its address. */
   async function resolve(c: AppContext, game: RiotGame, below = "") {
-    // Each look-up opens a database connection, also for a player who does not exist.
+    // A look-up opens a database connection, also for a player who does not exist. Counted before the
+    // address is read, so that a scan of malformed ones is limited too.
     const key = `page:${clientRateLimitBucket(c.req.header("cf-connecting-ip"))}`;
     // A Worker without the binding refuses everyone.
     if (!(await pageLimit?.limit({ key }))?.success) return unavailable(c, 429);

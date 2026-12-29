@@ -85,7 +85,7 @@ it("counts the refreshes and the look-ups of each environment apart", () => {
   });
   // Cloudflare adds up the counts of two bindings that have the same ID.
   expect(files.map((file) => read(file).ratelimits)).toEqual([
-    [limits("REFRESH_LIMIT", "1000", 20), limits("PAGE_LIMIT", "1001", 120)],
+    [limits("REFRESH_LIMIT", "1000", 20), limits("PAGE_LIMIT", "1003", 120)],
     [limits("REFRESH_LIMIT", "2001", 20), limits("PAGE_LIMIT", "2003", 120)],
     [limits("REFRESH_LIMIT", "2002", 20), limits("PAGE_LIMIT", "2004", 120)],
   ]);
