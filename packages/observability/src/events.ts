@@ -25,7 +25,7 @@ const EVENTS = [
 const LEVELS = ["info", "warn", "error"] as const;
 const SERVICES = ["gaming-api", "gaming-ingest", "stats-web"] as const;
 const CALLERS = ["core-app", "core-jobs", "stats-web"] as const;
-const PROVIDERS = ["steam", "riot", "igdb"] as const;
+const PROVIDERS = ["steam", "riot", "igdb", "chesscom"] as const;
 const SYNC_SCOPES = ["profile", "library", "achievements", "riot_account", "lol", "tft"] as const;
 
 export type ObservabilityEventName = (typeof EVENTS)[number];

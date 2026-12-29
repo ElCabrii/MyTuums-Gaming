@@ -70,6 +70,8 @@ a call, in a link and in a run of the Cron is in
 - **`getSteamLibrary` with an `appId` answers that game alone, or no game, since contract `1.5.0`.** The query
   passes the ID as a subquery. As a plain value, Postgres expects many rows for a popular game, and
   walks the whole library instead of reading one row by the primary key.
+- **Contract `1.6.0` knows `chesscom`, and nothing here links it yet.** `beginLink` answers
+  `PROVIDER_DISABLED` and `linkAccount` answers `PROOF_INVALID`. The database refuses the provider too.
 
 - **One gate decides what the public sees:** `publicProfileOf`. Every method of `StatsPublicService`
   goes through it, and what it hides answers the same as what does not exist.

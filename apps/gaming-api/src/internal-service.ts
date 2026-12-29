@@ -104,6 +104,8 @@ function beginLink({ config }: RpcContext, input: Input<"beginLink">) {
     });
     return Promise.resolve(success({ authorizeUrl }));
   }
+  // The contract knows Chess.com before its sign-in exists, and Steam's is what follows here.
+  if (provider === "chesscom") return Promise.resolve(failure("PROVIDER_DISABLED"));
   const authorizeUrl = buildSteamAuthorizeUrl({
     returnTo,
     realm: new URL(returnTo).origin,
@@ -307,7 +309,10 @@ async function linkAccount(context: RpcContext, link: Input<"linkAccount">) {
     decided ??
     (link.provider === "steam"
       ? await linkSteamAccount(context, link)
-      : await linkRiotAccount(context, link));
+      : link.provider === "riot"
+        ? await linkRiotAccount(context, link)
+        : // Nobody could begin a Chess.com link, so this is not a proof of ours.
+          failure("PROOF_INVALID"));
   if (result.ok) {
     emitStructuredEvent({
       event: "link_completed",

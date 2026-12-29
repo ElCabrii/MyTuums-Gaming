@@ -209,6 +209,21 @@ test("nobody is sent to Riot while its sign-in is closed", async () => {
   expect(connections).toBe(0);
 });
 
+test("nobody who asks for Chess.com is sent to Steam, or anywhere else", async () => {
+  const input = {
+    provider: "chesscom" as const,
+    state: "s".repeat(32),
+    nonce: "n".repeat(32),
+    codeChallenge: "c".repeat(43),
+    returnTo: "https://mytuums.com/settings/gaming/callback/chesscom",
+  };
+  expect(await createInternalService(env, app).beginLink(call(), input)).toEqual({
+    ok: false,
+    error: { code: "PROVIDER_DISABLED" },
+  });
+  expect(connections).toBe(0);
+});
+
 test("a dead database throws without details, and health reports UNAVAILABLE", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   await expect(createInternalService(env, app).unlinkAccount(call(), { linkId })).rejects.toThrow(
