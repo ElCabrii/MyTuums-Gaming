@@ -509,7 +509,7 @@ export async function deploy(options: DeployOptions, system: System = realSystem
       `${workerName(app, target)} has its secrets`,
       () => checkSecrets(app, target, system),
     ]),
-    ["the EU buckets exist", () => checkBuckets(target, system)],
+    ["the EU bucket exists", () => checkBuckets(target, system)],
     ["the EU queues exist", () => checkQueues(target, system)],
     ["stats-web can verify Access, where it needs to", () => checkAccess(target, system)],
   ];
