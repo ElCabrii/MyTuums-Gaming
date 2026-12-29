@@ -87,7 +87,9 @@ ends, and the journal no longer finds its accounts after a restore. `KEY_VERSION
 - **A profile that is unknown, private, paused or opted out is the same 404**, so nobody can
   tell that a person opted out. The reason stays in `publicationDecision()`.
 - **That is asked of the database on every request**, before the cache, so a page that is still cached
-  is never shown after an opt-out.
+  is never shown after an opt-out. `PAGE_LIMIT` comes first: 120 a minute for each IPv4 address or
+  IPv6 `/64`, then a `429` without a question to the database. That slows one host, but not many
+  hosts together.
 - **Two forms change something**: the refresh of a profile and the end of an opt-out. The browser's
   `Origin` must be this site. `REFRESH_LIMIT` limits both: the refresh for each IP address, and
   the end of an opt-out for each IPv4 address or IPv6 `/64`. The refresh also has a limit for each

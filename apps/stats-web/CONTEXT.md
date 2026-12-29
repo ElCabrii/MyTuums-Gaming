@@ -9,7 +9,7 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
 | `src/app.tsx`                          | the routes, the health checks, the text files                     |
 | `src/profiles.tsx`                     | the pages of real players: the gate, the cache, the refresh       |
 | `src/opt-out.tsx`                      | the opt-out through Riot's sign-in, and its form                  |
-| `src/client-ip.ts`                     | what the limit of the opt-out counts as one visitor               |
+| `src/client-ip.ts`                     | what the limits of pages and opt-outs count as one visitor        |
 | `src/gaming.ts`                        | one call to `gaming-api`: its deadline, and its answer parsed     |
 | `src/routes.ts`                        | what those pages share: never listed, same-origin forms           |
 | `src/site.ts`                          | the paths, which of them are indexed, the site's name and contact |
@@ -34,6 +34,9 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
   the opt-out through Riot has no address, and every page says that Riot waits.
 - **`resolveProfile` answers before the cache is read, on every request.** So an opt-out or a pause
   shows at once, whatever is cached. Never move the cache in front of it.
+- **`PAGE_LIMIT` answers before `resolveProfile`**, which opens a database connection: 120 a minute for
+  each IPv4 address or IPv6 `/64`, then a `429`. It is in `resolve()`, which profiles, matches and the
+  refresh all pass. Without the binding, all are refused. The sample pages ask nothing and have no limit.
 - **The key of a cached page has the release, the address, the cursor, `accountId`, `rev` and
   `privacyEpoch`.** It lives 5 minutes at most, 30 seconds while a sync waits or runs, because a sync
   that fails does not raise `rev`, and never past `nextRefreshAt`, or the refresh button would stay closed.

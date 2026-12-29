@@ -37,6 +37,7 @@ let change: Partial<Gaming>;
 type Kept = { copy: Response; until: number };
 let cache: Map<string, Kept>;
 let isWithinLimit: boolean;
+let isWithinPageLimit: boolean;
 let work: Promise<unknown>[];
 
 const gaming: Gaming = {
@@ -84,6 +85,7 @@ const LIVE: StatsEnv = {
   RIOT_LINKING_STATUS: "live",
   GAMING_PUBLIC: recorded,
   REFRESH_LIMIT: { limit: () => Promise.resolve({ success: isWithinLimit }) },
+  PAGE_LIMIT: { limit: () => Promise.resolve({ success: isWithinPageLimit }) },
 };
 
 const site = createHandler(LIVE);
@@ -116,6 +118,7 @@ beforeEach(() => {
   work = [];
   cache = new Map();
   isWithinLimit = true;
+  isWithinPageLimit = true;
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   vi.stubGlobal("caches", {
     default: {
@@ -256,6 +259,39 @@ describe("the cache", () => {
     const broken = () => Promise.reject(new Error("synthetic"));
     vi.stubGlobal("caches", { default: { match: broken, put: broken } });
     expect((await visit(profilePath())).status).toBe(200);
+  });
+});
+
+describe("the limit of the look-ups", () => {
+  it.each([
+    { page: "profile", path: profilePath() },
+    { page: "match", path: matchPath() },
+  ])("refuses a $page before gaming-api is asked, cached or not", async ({ path }) => {
+    isWithinPageLimit = false;
+    const response = await visit(path);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("60");
+    expect(calls).toEqual([]);
+    expect(cache.size).toBe(0);
+
+    isWithinPageLimit = true;
+    expect((await visit(path)).status).toBe(200);
+    isWithinPageLimit = false;
+    expect((await visit(path)).status).toBe(429);
+    expect(calls).toEqual([]);
+
+    const uncounted = createHandler({ ...LIVE, PAGE_LIMIT: undefined });
+    expect((await visit(path, undefined, uncounted)).status).toBe(429);
+    expect(calls).toEqual([]);
+  });
+
+  it("counts every address of one IPv6 /64 as one visitor", async () => {
+    const limit = vi.fn(() => Promise.resolve({ success: true }));
+    const counted = createHandler({ ...LIVE, PAGE_LIMIT: { limit } });
+    for (const ip of ["2001:db8:abcd:12::1", "2001:db8:abcd:12:ffff::2"])
+      await visit(profilePath(), { headers: { "cf-connecting-ip": ip } }, counted);
+    const key = "page:2001:db8:abcd:12::/64";
+    expect(limit.mock.calls).toEqual([[{ key }], [{ key }]]);
   });
 });
 
