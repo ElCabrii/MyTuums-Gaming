@@ -13,6 +13,7 @@ import {
 } from "@mytuums-gaming/contract";
 import { emitStructuredEvent } from "@mytuums-gaming/observability";
 import type { Hono } from "hono";
+import { clientRateLimitBucket } from "./client-ip.js";
 import type { StatsEnv } from "./env.js";
 import { ask } from "./gaming.js";
 import { MatchPage } from "./pages/match.js";
@@ -52,9 +53,11 @@ export function addProfiles(
     /** A new version of the Worker draws every page again. */
     release: string;
     refreshLimit: StatsEnv["REFRESH_LIMIT"];
+    pageLimit: StatsEnv["PAGE_LIMIT"];
   },
 ) {
-  const { context, gaming, scope, release, refreshLimit, send, notFound, unavailable } = site;
+  const { context, gaming, scope, release, refreshLimit, pageLimit, send, notFound, unavailable } =
+    site;
   const { locale, origin } = context;
 
   const rpc = (c: AppContext, method: string) => ({
@@ -65,6 +68,11 @@ export function addProfiles(
 
   /** The gate: asks gaming-api, before any cache, whose page this is. `below` follows its address. */
   async function resolve(c: AppContext, game: RiotGame, below = "") {
+    // A look-up opens a database connection, also for a player who does not exist. Counted before the
+    // address is read, so that a scan of malformed ones is limited too.
+    const key = `page:${clientRateLimitBucket(c.req.header("cf-connecting-ip"))}`;
+    // A Worker without the binding refuses everyone.
+    if (!(await pageLimit?.limit({ key }))?.success) return unavailable(c, 429);
     const region = regionSchema.safeParse(c.req.param("region")).data;
     const riotId = parseRiotIdSlug(c.req.param("slug") ?? "");
     if (!region || !riotId) return notFound(c);

@@ -31,6 +31,7 @@ export const PREVIEW: StatsEnv = {
   ACCESS_MODE: "access",
   ACCESS_TEAM_DOMAIN: TEAM,
   ACCESS_AUDIENCE: AUDIENCE,
+  PAGE_LIMIT: { limit: () => Promise.resolve({ success: true }) },
   PUBLIC_PROFILE_SCOPE: "opted-in",
   STEAM_LINKING_STATUS: "live",
   RIOT_LINKING_STATUS: "coming-soon",

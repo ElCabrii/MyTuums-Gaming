@@ -7,6 +7,8 @@ export interface StatsEnv {
   GAMING_PUBLIC?: StatsPublicService;
   /** Counts the public refreshes and the opt-outs of each visitor. Without it, all are refused. */
   REFRESH_LIMIT?: Pick<RateLimit, "limit">;
+  /** Counts the look-ups of players of each visitor. Without it, all are refused. */
+  PAGE_LIMIT?: Pick<RateLimit, "limit">;
   ENVIRONMENT: string;
   STATS_ORIGIN: string;
   ACCESS_MODE: string;

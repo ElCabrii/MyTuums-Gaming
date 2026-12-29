@@ -59,10 +59,16 @@ and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)).
 Riot's limits hold for each key. An application more than one for each game, to get more calls, is
 forbidden.
 
-`stats-web` takes no secret. Its binding `REFRESH_LIMIT` lets each IP address refresh 20 profiles a
-minute, and each IPv4 address or IPv6 `/64` send the opt-out form 20 times a minute, counted by each
-Cloudflare location. Its `namespace_id`, `2001` in preview and `2002` in production, must be one of
-a kind in the Cloudflare account.
+`stats-web` takes no secret. It has two rate-limit bindings, which each Cloudflare location counts
+apart. Without one, what it limits is refused with a `429`:
+
+- `REFRESH_LIMIT`: each IP address refreshes 20 profiles a minute, and each IPv4 address or IPv6
+  `/64` sends the opt-out form 20 times a minute. Its `namespace_id` is `2001` in preview and `2002`
+  in production.
+- `PAGE_LIMIT`: each IPv4 address or IPv6 `/64` asks for 120 pages of players a minute, refreshes
+  included. Its `namespace_id` is `2003` in preview and `2004` in production.
+
+Each `namespace_id` must be one of a kind in the Cloudflare account.
 
 A value typed in the Cloudflare dashboard is lost at the next deploy, except for a secret.
 

@@ -36,12 +36,23 @@ type Site = {
   assets: StatsEnv["ASSETS"];
   gaming: StatsEnv["GAMING_PUBLIC"];
   refreshLimit: StatsEnv["REFRESH_LIMIT"];
+  pageLimit: StatsEnv["PAGE_LIMIT"];
   riotToken: StatsEnv["RIOT_VERIFY_TOKEN"];
   version: StatsEnv["CF_VERSION_METADATA"];
 };
 
 export function createApp(site: Site) {
-  const { environment, scope, origin, assets, gaming, refreshLimit, riotToken, version } = site;
+  const {
+    environment,
+    scope,
+    origin,
+    assets,
+    gaming,
+    refreshLimit,
+    pageLimit,
+    riotToken,
+    version,
+  } = site;
   const { isSteamLive, isRiotLive } = site;
   const app = new Hono<AppEnv>();
   const isProduction = environment === "production";
@@ -100,7 +111,7 @@ export function createApp(site: Site) {
       },
     };
     const release = version?.id ?? "local";
-    addProfiles(pages, { ...live, scope, release, refreshLimit });
+    addProfiles(pages, { ...live, scope, release, refreshLimit, pageLimit });
     addOptOut(pages, { ...live, refreshLimit });
 
     if (locale === "fr") pages.get("*", (c) => notFound(c, locale));

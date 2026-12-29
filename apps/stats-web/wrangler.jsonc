@@ -29,10 +29,12 @@
       "props": { "caller": "stats-web", "environment": "development" },
     },
   ],
-  // The public refresh and the opt-out form, each counted for each visitor and Cloudflare location.
-  // The ID is one of a kind in the account: two Workers with the same one would share their counts.
+  // REFRESH_LIMIT: the public refresh and the opt-out form. PAGE_LIMIT: each look-up of a player.
+  // Both count for each visitor and Cloudflare location. An ID is one of a kind in the account: two
+  // bindings with the same one would share their counts.
   "ratelimits": [
     { "name": "REFRESH_LIMIT", "namespace_id": "1000", "simple": { "limit": 20, "period": 60 } },
+    { "name": "PAGE_LIMIT", "namespace_id": "1003", "simple": { "limit": 120, "period": 60 } },
   ],
   "vars": {
     "ENVIRONMENT": "development",

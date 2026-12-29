@@ -27,7 +27,7 @@ export function NotFoundPage(context: PageContext) {
   return <MessagePage {...context} title={title} text={text} />;
 }
 
-/** When gaming-api does not answer, and for a visitor who refreshes too often. */
+/** When gaming-api does not answer, and for a visitor who opens or refreshes too many pages. */
 export function UnavailablePage(context: PageContext) {
   const o = { locale: context.locale };
   const [title, text] = [m.unavailable_title(undefined, o), m.unavailable_text(undefined, o)];

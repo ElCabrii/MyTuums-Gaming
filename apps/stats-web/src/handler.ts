@@ -56,6 +56,7 @@ function configure(env: StatsEnv, fetchKeys?: typeof fetch) {
       assets: env.ASSETS,
       gaming: env.GAMING_PUBLIC,
       refreshLimit: env.REFRESH_LIMIT,
+      pageLimit: env.PAGE_LIMIT,
       riotToken: env.RIOT_VERIFY_TOKEN,
       version: env.CF_VERSION_METADATA,
     }),
