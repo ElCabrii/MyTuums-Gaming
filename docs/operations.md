@@ -5,16 +5,20 @@ this, and a paid resource needs their approval first.
 
 ## Resources
 
-|               | Preview                                                                                          | Production                                                                                         |
-| ------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| Site          | `preview-stats.mytuums.com`, behind Access                                                       | `stats.mytuums.com`                                                                                |
-| Workers       | `mytuums-gaming-preview-` and `ingest`, `api` or `stats`                                         | `mytuums-gaming-production-` and `ingest`, `api` or `stats`                                        |
-| Postgres 18   | the database `mytuums_gaming` on MyTuums's own preview branch, `5cvdpl88im3b`: **$0**            | its own PlanetScale cluster `mytuums-gaming`, one PS-5 node, branch `8turrfs1kds0`: **$5 a month** |
-| EU R2 buckets | `mytuums-gaming-preview-public`, `mytuums-gaming-preview-state`                                  | `mytuums-gaming-production-public`, `mytuums-gaming-production-state`                              |
-| EU queues     | `mytuums-gaming-preview-` and `interactive`, `background`, `interactive-dlq` or `background-dlq` | `mytuums-gaming-production-` and the same four                                                     |
+|              | Preview                                                                                          | Production                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Site         | `preview-stats.mytuums.com`, behind Access                                                       | `stats.mytuums.com`                                                                                |
+| Workers      | `mytuums-gaming-preview-` and `ingest`, `api` or `stats`                                         | `mytuums-gaming-production-` and `ingest`, `api` or `stats`                                        |
+| Postgres 18  | the database `mytuums_gaming` on MyTuums's own preview branch, `5cvdpl88im3b`: **$0**            | its own PlanetScale cluster `mytuums-gaming`, one PS-5 node, branch `8turrfs1kds0`: **$5 a month** |
+| EU R2 bucket | `mytuums-gaming-preview-state`                                                                   | `mytuums-gaming-production-state`                                                                  |
+| EU queues    | `mytuums-gaming-preview-` and `interactive`, `background`, `interactive-dlq` or `background-dlq` | `mytuums-gaming-production-` and the same four                                                     |
 
 A Durable Object for each Riot key and host, and the Workflow of the backfills come with `gaming-ingest`: its
 deploy creates them, in the EU.
+
+`mytuums-gaming-preview-public` and `mytuums-gaming-production-public` also exist in R2, but the
+wrangler files no longer name them, and no code ever used them. Keep them while a `gaming-api` from
+before that change may have to [come back](#roll-back): its version still names them.
 
 One node has no standby: while PlanetScale repairs or resizes it, the database is away.
 
@@ -130,19 +134,17 @@ and only to port `6432`, so a long migration is safe.
 Preview shares its PgBouncer with MyTuums, which reports both as set since 2026-12-05. Check
 them there, and change nothing without looking at MyTuums too.
 
-### 3. The buckets
+### 3. The bucket
 
 ```bash
-pnpm --filter @mytuums-gaming/gaming-api exec wrangler r2 bucket create \
-  mytuums-gaming-preview-public --jurisdiction eu
 pnpm --filter @mytuums-gaming/gaming-api exec wrangler r2 bucket create \
   mytuums-gaming-preview-state --jurisdiction eu
 pnpm --filter @mytuums-gaming/gaming-api exec wrangler r2 bucket lifecycle add \
   mytuums-gaming-preview-state opt-outs opt-out/ --expire-days 90 --jurisdiction eu
 ```
 
-For production, write `production` in the place of `preview` in all three. The jurisdiction can never
-be changed later. A deploy never creates a bucket: it stops when one of the two is missing. It does
+For production, write `production` in the place of `preview` in both. The jurisdiction can never
+be changed later. A deploy never creates a bucket: it stops when this one is missing. It does
 not check the rule, so look at it once:
 
 ```bash
@@ -237,7 +239,7 @@ to run.
 | every migration still to run is dated after those that already ran                                                                                  | stops       | stops      |
 | `gaming-api` and `stats-web` have the same `RIOT_LINKING_STATUS`                                                                                    | stops       | stops      |
 | `gaming-ingest` and `gaming-api` have their secrets: with `RIOT_LINKING_STATUS` on `live`, also the three of Riot's sign-in and a key for each game | stops       | stops      |
-| the two EU buckets exist                                                                                                                            | stops       | stops      |
+| the EU bucket exists                                                                                                                                | stops       | stops      |
 | the four queues exist, in the EU                                                                                                                    | stops       | stops      |
 | `ACCESS_AUDIENCE` is set                                                                                                                            | stops       | not needed |
 

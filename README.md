@@ -104,8 +104,9 @@ steps.
    [prove the domain to Riot](docs/operations.md#prove-the-domain-to-riot).
 
 Already done, checked on 2026-12-25: the production cluster, the roles and the database of each
-environment, the time limits of PgBouncer, the two EU buckets, the Access application of preview
-and the Twitch application for IGDB.
+environment, the time limits of PgBouncer, the Access application of preview and the Twitch
+application for IGDB. Checked on 2026-12-29: the EU bucket of each environment,
+`mytuums-gaming-preview-state` and `mytuums-gaming-production-state`.
 
 ## Documentation
 

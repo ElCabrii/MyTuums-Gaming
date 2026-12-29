@@ -190,7 +190,7 @@ function pretend(change: Partial<World> = {}) {
           return {
             vars: { RIOT_LINKING_STATUS: world.apiLinking },
             secrets: { required: SECRETS },
-            r2_buckets: [bucket("public"), bucket("state")],
+            r2_buckets: [bucket("state")],
             queues: { producers: [interactive] },
           };
         case "stats-web":
@@ -625,7 +625,7 @@ describe("before anything changes, a deploy refuses", () => {
     [
       "a missing bucket",
       { bucket: new DeployError("The specified bucket does not exist. [code: 10006]") },
-      /no EU bucket mytuums-gaming-preview-public\. .*create \S+ --jurisdiction eu/,
+      /no EU bucket mytuums-gaming-preview-state\. .*create \S+ --jurisdiction eu/,
     ],
     ["an unreadable bucket", { bucket: new DeployError("fetch failed") }, /fetch failed/],
     ["an empty Access audience", { audience: "" }, /ACCESS_AUDIENCE is empty/],

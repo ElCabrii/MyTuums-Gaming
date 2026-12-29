@@ -19,7 +19,6 @@ test.each([
     upload_source_maps: true,
     triggers: { crons: ["* * * * *"] },
     r2_buckets: [
-      { bucket_name: `mytuums-gaming-${bucket}-public`, jurisdiction: "eu" },
       {
         binding: "STATE_BUCKET",
         bucket_name: `mytuums-gaming-${bucket}-state`,

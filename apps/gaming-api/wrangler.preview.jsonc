@@ -13,12 +13,6 @@
   "triggers": { "crons": ["* * * * *"] },
   "r2_buckets": [
     {
-      "binding": "PUBLIC_BUCKET",
-      "bucket_name": "mytuums-gaming-preview-public",
-      "jurisdiction": "eu",
-      "remote": false,
-    },
-    {
       // The journal of opt-outs. A lifecycle rule of the bucket deletes it after 90 days.
       "binding": "STATE_BUCKET",
       "bucket_name": "mytuums-gaming-preview-state",

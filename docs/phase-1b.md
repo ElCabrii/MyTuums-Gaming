@@ -3,7 +3,7 @@
 What Riot accounts still need. The three Workers, their deploy and the script that tries live data on
 preview are built, and tested together on the mock. No hosted environment lets anyone sign in at
 Riot yet. The steps that only the owner can take are in [operations.md](operations.md): the
-[buckets, queues and secrets](operations.md#set-up-an-environment),
+[bucket, queues and secrets](operations.md#set-up-an-environment),
 [live data on preview](operations.md#try-live-riot-data-on-preview), and
 [opening the sign-in](operations.md#open-riot-linking) once Riot has approved it. Remove a point once
 it is done, and this file with the last one.
