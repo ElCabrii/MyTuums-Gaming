@@ -25,6 +25,7 @@ function setUp(keys: Partial<IngestVariables>) {
     MAINTENANCE_MODE: "off",
     INGEST_MODE: "on",
     DATABASE_URL: "unused",
+    STEAM_WEB_API_KEY: "unused",
     ...keys,
   });
   const queue = { sendBatch: () => Promise.resolve() };

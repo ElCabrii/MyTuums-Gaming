@@ -12,8 +12,10 @@ import {
 const MIGRATION_URL =
   "postgres://gaming_migrator.5cvdpl88im3b:hunter2@aws-eu-central-1-2.pg.psdb.cloud:5432/mytuums_gaming?sslmode=verify-full";
 const PRODUCTION_MIGRATION_URL = MIGRATION_URL.replace("5cvdpl88im3b", "8turrfs1kds0");
-const SECRETS = ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"];
-const INGEST_SECRETS = ["DATABASE_URL", "RIOT_API_KEY"];
+const SECRETS = ["DATABASE_URL", "STEAM_WEB_API_KEY"];
+/** What the wrangler files of gaming-ingest ask for. The keys of Riot come on top. */
+const STEAM_CRON = [...SECRETS, "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"];
+const INGEST_SECRETS = [...STEAM_CRON, "RIOT_API_KEY"];
 const RIOT_GAME_KEYS = ["RIOT_LOL_API_KEY", "RIOT_TFT_API_KEY"];
 const RIOT_SIGN_IN = ["RSO_CLIENT_ID", "RSO_PRIVATE_KEY", "PRIVACY_HMAC_KEY"];
 const listed = (names: string[]) =>
@@ -87,7 +89,7 @@ const OPEN = {
   apiLinking: "live",
   statsLinking: "live",
   secrets: listed([...SECRETS, ...RIOT_SIGN_IN]),
-  ingestSecrets: listed(["DATABASE_URL", ...RIOT_GAME_KEYS]),
+  ingestSecrets: listed([...STEAM_CRON, ...RIOT_GAME_KEYS]),
 } satisfies Partial<World>;
 
 /** A world where a deploy succeeds, changed by `change`, and what was done to it. */
@@ -176,7 +178,7 @@ function pretend(change: Partial<World> = {}) {
         case "gaming-ingest":
           return {
             vars: {},
-            secrets: { required: ["DATABASE_URL"] },
+            secrets: { required: STEAM_CRON },
             r2_buckets: [],
             queues: {
               producers: [interactive],
@@ -535,10 +537,11 @@ describe("before anything changes, a deploy refuses", () => {
       { migrationUrl: MIGRATION_URL.replace("gaming_migrator", "gaming_app") },
       /must log in as gaming_migrator/,
     ],
+    ["a missing secret", { secrets: listed(["DATABASE_URL"]) }, /-api has no STEAM_WEB_API_KEY\./],
     [
-      "a missing secret",
-      { secrets: '[{"name":"DATABASE_URL"},{"name":"IGDB_CLIENT_ID"}]' },
-      /has no STEAM_WEB_API_KEY, IGDB_CLIENT_SECRET\./,
+      "a gaming-ingest from before it read Steam",
+      { ingestSecrets: listed(["DATABASE_URL", "RIOT_API_KEY"]) },
+      /-ingest has no STEAM_WEB_API_KEY, IGDB_CLIENT_ID, IGDB_CLIENT_SECRET\. .*\/gaming-ingest exec wrangler secret put/,
     ],
     [
       "a Worker that does not exist yet",
@@ -547,12 +550,12 @@ describe("before anything changes, a deploy refuses", () => {
     ],
     [
       "a missing key of Riot",
-      { ingestSecrets: listed(["DATABASE_URL"]) },
+      { ingestSecrets: listed(STEAM_CRON) },
       /-ingest has no RIOT_API_KEY\. .*\/gaming-ingest exec wrangler secret put/,
     ],
     [
       "a key of Riot for one game alone",
-      { ingestSecrets: listed(["DATABASE_URL", "RIOT_LOL_API_KEY"]) },
+      { ingestSecrets: listed([...STEAM_CRON, "RIOT_LOL_API_KEY"]) },
       /-ingest has no RIOT_TFT_API_KEY\./,
     ],
     [
@@ -568,7 +571,7 @@ describe("before anything changes, a deploy refuses", () => {
     [
       "a gaming-ingest that does not exist yet",
       { ingestSecrets: new DeployError('Worker "mytuums-gaming-preview-ingest" not found.') },
-      /-ingest has no DATABASE_URL, RIOT_API_KEY/,
+      /-ingest has no DATABASE_URL, STEAM_WEB_API_KEY, .*, RIOT_API_KEY\./,
     ],
     [
       "a Riot sign-in that only gaming-api opens",

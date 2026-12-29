@@ -52,6 +52,7 @@ const GENERATED = [
 const ELSEWHERE = new Set([
   ...GENERATED,
   "apps/gaming-api/.dev.vars",
+  "apps/gaming-ingest/.dev.vars",
   // In the MyTuums repository.
   "apps/server",
   "apps/jobs",

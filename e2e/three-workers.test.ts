@@ -109,8 +109,6 @@ beforeAll(async () => {
           STATS_ORIGIN: ORIGIN,
           STEAM_API_BASE_URL: providers.origin,
           STEAM_OPENID_ENDPOINT: providers.openIdEndpoint,
-          IGDB_API_BASE_URL: providers.origin,
-          IGDB_TOKEN_URL: providers.tokenUrl,
           RIOT_AUTHORIZE_URL: providers.riotAuthorizeUrl,
           RIOT_TOKEN_URL: providers.riotTokenUrl,
           RIOT_ACCOUNT_BASE_URL: providers.origin,
@@ -118,8 +116,6 @@ beforeAll(async () => {
         secrets: {
           DATABASE_URL: line.url,
           STEAM_WEB_API_KEY: "mock-key",
-          IGDB_CLIENT_ID: "mock-id",
-          IGDB_CLIENT_SECRET: "mock-secret",
           RSO_CLIENT_ID: "mock-client",
           RSO_PRIVATE_KEY: generateKeyPairSync("ec", {
             namedCurve: "P-256",
@@ -132,8 +128,20 @@ beforeAll(async () => {
       {
         configPath: path("../apps/gaming-ingest/wrangler.jsonc"),
         prebuiltWorkerDir: path("../apps/gaming-ingest/.wrangler/dist"),
-        vars: { ENVIRONMENT: "test", RIOT_API_BASE_URL: providers.origin },
-        secrets: { DATABASE_URL: database.pooledUrl, RIOT_API_KEY: "mock-key" },
+        vars: {
+          ENVIRONMENT: "test",
+          RIOT_API_BASE_URL: providers.origin,
+          STEAM_API_BASE_URL: providers.origin,
+          IGDB_API_BASE_URL: providers.origin,
+          IGDB_TOKEN_URL: providers.tokenUrl,
+        },
+        secrets: {
+          DATABASE_URL: database.pooledUrl,
+          STEAM_WEB_API_KEY: "mock-key",
+          IGDB_CLIENT_ID: "mock-id",
+          IGDB_CLIENT_SECRET: "mock-secret",
+          RIOT_API_KEY: "mock-key",
+        },
       },
       {
         config: {
@@ -266,7 +274,7 @@ test("a Steam account is linked, synced by the Cron and read back over RPC", asy
     data: { created: true },
   });
 
-  await harness.getWorker(API).scheduled({ cron: "* * * * *" });
+  await harness.getWorker(INGEST).scheduled({ cron: "* * * * *" });
   const library = await rpc("APP", "getSteamLibrary", { linkId, sort: "playtime", limit: 1 });
   expect(gamingInternalContract.getSteamLibrary.result.parse(library)).toMatchObject({
     ok: true,

@@ -182,7 +182,7 @@ either.
 An account that still has matches cannot be deleted: the foreign key has no cascade, because a
 cascade would leave matches that belong to nobody. `detachMatches` goes first. It deletes each match
 with no other linked player, and the account's row in the rest. `deleteExpiredHistory`
-deletes what is older than 13 months, a batch at a time. The Cron of `gaming-api` calls it.
+deletes what is older than 13 months, a batch at a time. The Cron of `gaming-ingest` calls it.
 
 ## Phase 1B: ready for partitions
 

@@ -30,7 +30,7 @@ flowchart LR
   Visitor --> Stats[stats-web]
   Stats -- StatsPublicService --> Api[gaming-api]
   Core[MyTuums app and jobs] -- GamingInternalService --> Api
-  Cron[Cron, every minute] --> Api
+  Replay[Cron, every minute] --> Api
   Api --> Pool[PgBouncer] --> PG[(Postgres 18)]
   Minute[Cron, every minute] --> Ingest[gaming-ingest]
   Ingest <--> Queues[Two queues]
@@ -38,11 +38,12 @@ flowchart LR
   Ingest --> Backfill[RiotBackfill Workflow]
   Ingest --> Pool
   Ingest --> Riot
+  Ingest --> Steam
+  Ingest --> IGDB
   Api -- a sync is due --> Queues
   Api -- opt-outs --> Journal[(R2)]
   Api -- sign-in --> Riot
-  Api --> Steam
-  Api --> IGDB
+  Api -- sign-in --> Steam
 ```
 
 - **`gaming-api` has no address.** Only a Service Binding reaches it, and the props of that
@@ -83,7 +84,7 @@ For Steam:
    the account's name.
 4. One transaction stores the account and queues its first sync. It verifies the
    caller's deadline right before it commits.
-5. The next run of the Cron reads the library.
+5. The next run of the Cron of `gaming-ingest` reads the library.
 
 Linking and unlinking the same `linkId` wait for each other. An unlink leaves its ID in
 `ended_link` for 90 days, so a link that arrives late is refused. An account that
@@ -113,7 +114,7 @@ Anyone can remove their Riot account from the public site, without an account on
 5. The answer is `done`, whether the account was known or not. MyTuums learns which link ended from
    `reconcileLinks`, once a day, and deletes it with the match cards posted from it.
 
-Each minute, the Cron compares the journal with `suppression` and carries out what is missing: an
+Each minute, the Cron of `gaming-api` compares the journal with `suppression` and carries out what is missing: an
 opt-out that was cut off after step 3, or all of those that a restored database has forgotten. An
 account that was linked again since is left alone.
 
@@ -167,9 +168,11 @@ cause is in Gaming's logs, and never in the error that the caller sees.
 
 ## The Cron
 
-**Source of truth:** `apps/gaming-api/src/cron.ts`
+**Source of truth:** `apps/gaming-ingest/src/steam-cron.ts`, `apps/gaming-api/src/cron.ts`
 
-Each minute runs six steps. One that fails does not stop the next.
+Each private Worker has one. That of `gaming-api` only finishes [opt-outs](#opting-out), up to ten a
+minute, because the journal and its key are there. That of `gaming-ingest` first queues what is due of
+[Riot](#reading-riot), and then runs five steps. One that fails does not stop the next.
 
 1. **Steam.** It leases up to 40 due syncs for five minutes, then asks Steam for five
    libraries at a time and stores what changed. An account is read once a day. The full list
@@ -184,13 +187,14 @@ Each minute runs six steps. One that fails does not stop the next.
    games.
 3. **IGDB.** It matches up to 500 Steam apps, 250 in one request. An app that IGDB does not
    know is asked about again after 30 days.
-4. **Opt-outs.** It carries out those of the [journal](#opting-out) that the database does not know,
-   up to ten.
-5. **Deletions.** Ended links go after 90 days, used sign-in nonces after one, and
+4. **Deletions.** Ended links go after 90 days, used sign-in nonces after one, and
    libraries once they have been private for seven days.
-6. **Old matches.** Matches and rank points go after 13 months.
+5. **Old matches.** Matches and rank points go after 13 months.
 
-The last three also run while the providers are paused.
+The last two, and the opt-outs, also run while the providers are paused.
+
+Two runs may overlap: a slow one and the next, or those of two versions during a deploy. Rows are
+leased or locked before anything is asked, so no account is read twice.
 
 No database connection stays open while Steam or IGDB is asked.
 

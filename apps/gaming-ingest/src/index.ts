@@ -5,6 +5,7 @@ import type { RateLimitCoordinator } from "./coordinator.js";
 import { runCron, runQueue } from "./ingest.js";
 import type { RiotBackfillParams, RiotSyncMessage } from "./messages.js";
 import { startRun, type IngestBindings } from "./run.js";
+import { runSteamCron } from "./steam-cron.js";
 
 export { RateLimitCoordinator } from "./coordinator.js";
 
@@ -39,8 +40,10 @@ export default {
   fetch() {
     return new Response(null, { status: 404 });
   },
-  scheduled(_controller, env) {
-    return runCron(env, bindingsOf(env));
+  async scheduled(_controller, env) {
+    // Riot first: it only queues what is due, while Steam's syncs can take minutes. Neither throws.
+    await runCron(env, bindingsOf(env));
+    await runSteamCron(env);
   },
   queue(batch, env) {
     return runQueue(env, bindingsOf(env), batch);

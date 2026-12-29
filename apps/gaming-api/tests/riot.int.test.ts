@@ -9,6 +9,7 @@ import {
 import { newId, riotSearchKey, schema, withDb, type Database } from "@mytuums-gaming/db";
 import { createTestDatabase, type TestDatabase } from "@mytuums-gaming/db/testing";
 import { QUEUED_LEASE, riotSyncMessageSchema } from "@mytuums-gaming/gaming-ingest/messages";
+import { runSteamCron } from "@mytuums-gaming/gaming-ingest/testing";
 import {
   buildMockRiotCallback,
   MOCK_RIOT_ACCOUNTS as PUUIDS,
@@ -1075,7 +1076,7 @@ describe("opting out", () => {
   });
 });
 
-test("the Cron deletes matches and rank points after 13 months, and links that ended after 90 days", async () => {
+test("the Cron of gaming-ingest deletes matches and rank points after 13 months, and links that ended after 90 days", async () => {
   const both = await linked("both");
   await played("EUW1_1", [both], { daysAgo: 1 });
   await played("EUW1_2", [both], { daysAgo: 400 });
@@ -1100,8 +1101,9 @@ test("the Cron deletes matches and rank points after 13 months, and links that e
     ]);
   });
   const rows = async () => [await count(match), await count(rankSnapshot), await count(endedLink)];
-  await runCron({ ...env, MAINTENANCE_MODE: "writes-blocked" });
+  const ingest = { ...env, RIOT_API_KEY: "mock-key" };
+  await runSteamCron({ ...ingest, MAINTENANCE_MODE: "writes-blocked" });
   expect(await rows()).toEqual([2, 2, 2]);
-  await runCron({ ...env, INGEST_MODE: "paused" });
+  await runSteamCron({ ...ingest, INGEST_MODE: "paused" });
   expect(await rows()).toEqual([1, 1, 1]);
 });

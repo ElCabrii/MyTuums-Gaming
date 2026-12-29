@@ -13,9 +13,6 @@ const configSchema = z
     INGEST_MODE: z.enum(["on", "paused"]),
     DATABASE_URL: z.string().min(1),
     STEAM_WEB_API_KEY: z.string().min(1),
-    /** Without both, games keep waiting for their IGDB match and everything else works. */
-    IGDB_CLIENT_ID: z.string().optional(),
-    IGDB_CLIENT_SECRET: z.string().optional(),
     /** "live" once Riot has approved its sign-in. It then needs the four below. */
     RIOT_LINKING_STATUS: z.enum(["coming-soon", "live"]).default("coming-soon"),
     RSO_CLIENT_ID: z.string().min(1).optional(),
@@ -29,8 +26,6 @@ const configSchema = z
       .optional(),
     STEAM_API_BASE_URL: mockUrl,
     STEAM_OPENID_ENDPOINT: mockUrl,
-    IGDB_API_BASE_URL: mockUrl,
-    IGDB_TOKEN_URL: mockUrl,
     RIOT_AUTHORIZE_URL: mockUrl,
     RIOT_TOKEN_URL: mockUrl,
     RIOT_ACCOUNT_BASE_URL: mockUrl,
@@ -47,8 +42,6 @@ const configSchema = z
     const overrides = {
       STEAM_API_BASE_URL: env.STEAM_API_BASE_URL,
       STEAM_OPENID_ENDPOINT: env.STEAM_OPENID_ENDPOINT,
-      IGDB_API_BASE_URL: env.IGDB_API_BASE_URL,
-      IGDB_TOKEN_URL: env.IGDB_TOKEN_URL,
       RIOT_AUTHORIZE_URL: env.RIOT_AUTHORIZE_URL,
       RIOT_TOKEN_URL: env.RIOT_TOKEN_URL,
       RIOT_ACCOUNT_BASE_URL: env.RIOT_ACCOUNT_BASE_URL,

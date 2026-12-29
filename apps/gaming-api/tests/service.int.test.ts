@@ -6,6 +6,13 @@ import {
 import { newId, schema, withDb, type Database } from "@mytuums-gaming/db";
 import { createTestDatabase, type TestDatabase } from "@mytuums-gaming/db/testing";
 import {
+  findDueAchievements,
+  findDueSyncs,
+  findUnreadPrivateLibraries,
+  runSteamCron as runCron,
+  type IngestVariables,
+} from "@mytuums-gaming/gaming-ingest/testing";
+import {
   buildMockSteamCallback,
   MOCK_STEAM_APPS,
   MOCK_STEAM_IDS,
@@ -15,8 +22,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { fakeBindings } from "./bindings.js";
 import { startProviders } from "./providers.js";
 import type { GamingEnv } from "../src/config.js";
-import { findDueAchievements } from "../src/achievements.js";
-import { findDueSyncs, findUnreadPrivateLibraries, runCron } from "../src/cron.js";
 import { createInternalService, findLibraryPage, findSteamGame } from "../src/internal-service.js";
 import { createPublicService } from "../src/public-service.js";
 
@@ -25,7 +30,8 @@ const { platformAccount } = schema;
 
 let database: TestDatabase;
 let providers: Awaited<ReturnType<typeof startProviders>>;
-let env: GamingEnv;
+/** For both Workers: gaming-api answers, and the Cron of gaming-ingest reads Steam in between. */
+let env: GamingEnv & IngestVariables;
 let service: ReturnType<typeof createInternalService>;
 const app: GamingInternalProps = { caller: "core-app", environment: "test" };
 const logged: string[] = [];
@@ -41,6 +47,7 @@ beforeAll(async () => {
     STEAM_WEB_API_KEY: "mock-key",
     IGDB_CLIENT_ID: "mock-id",
     IGDB_CLIENT_SECRET: "mock-secret",
+    RIOT_API_KEY: "mock-key",
     ...providers.env,
   };
   service = createInternalService(env, app);
@@ -174,6 +181,26 @@ describe("linking", () => {
     // Without this line, nobody could tell why no one can sign in.
     const reported = logged.find((line) => line.includes('"check_authentication"'));
     expect(reported).toContain('"outcome":"SERVER_ERROR","status":500');
+  });
+
+  test("a link ID that another provider holds is no retry, so its proof is refused", async () => {
+    const linkId = await linked(MOCK_STEAM_IDS.publicLibrary);
+    const riot = {
+      provider: "riot" as const,
+      linkId,
+      existingUserLinkIds: [linkId],
+      proof: {
+        kind: "riot_rso" as const,
+        code: "code",
+        codeVerifier: "v".repeat(43),
+        nonce: "n".repeat(32),
+        redirectUri: "https://mytuums.com/link/riot",
+      },
+    };
+    expect(await service.linkAccount(call(), riot)).toMatchObject(code("PROOF_INVALID"));
+    // Once the link has ended, that is the answer again, whoever asks.
+    await service.unlinkAccount(call(), { linkId });
+    expect(await service.linkAccount(call(), riot)).toMatchObject(code("LINK_ENDED"));
   });
 
   test("nothing is stored once the deadline has passed", async () => {
@@ -2091,7 +2118,7 @@ test("a new game is looked up before one IGDB did not know", async () => {
   expect(providers.requests).toEqual(["external_games"]);
 });
 
-test.each<[string, Partial<GamingEnv>, boolean]>([
+test.each<[string, Partial<IngestVariables>, boolean]>([
   ["deletes", {}, true],
   ["deletes, while ingestion is paused,", { INGEST_MODE: "paused" }, true],
   ["keeps, while writes are blocked,", { MAINTENANCE_MODE: "writes-blocked" }, false],

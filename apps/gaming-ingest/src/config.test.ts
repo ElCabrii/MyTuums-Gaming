@@ -6,11 +6,12 @@ const env: IngestVariables = {
   MAINTENANCE_MODE: "off",
   INGEST_MODE: "on",
   DATABASE_URL: "postgres://secret-login",
+  STEAM_WEB_API_KEY: "secret-key",
   RIOT_API_KEY: "secret-key",
 };
 const mock = "http://127.0.0.1:3019";
 
-test("only a local environment may ask another host, and only one on this machine", () => {
+test("the IGDB credentials are optional, and only a local environment may ask another host, and only one on this machine", () => {
   expect(readConfig(env)).toMatchObject(env);
   expect(readConfig({ ...env, ENVIRONMENT: "test", RIOT_API_BASE_URL: mock })).toBeTruthy();
 });
@@ -18,6 +19,10 @@ test("only a local environment may ask another host, and only one on this machin
 test.each<[string, Partial<IngestVariables>]>([
   ["RIOT_API_BASE_URL", { ENVIRONMENT: "preview", RIOT_API_BASE_URL: mock }],
   ["RIOT_API_BASE_URL", { ENVIRONMENT: "test", RIOT_API_BASE_URL: "https://evil.example" }],
+  ["STEAM_API_BASE_URL", { ENVIRONMENT: "preview", STEAM_API_BASE_URL: mock }],
+  ["IGDB_API_BASE_URL", { IGDB_API_BASE_URL: mock }],
+  ["IGDB_TOKEN_URL", { ENVIRONMENT: "test", IGDB_TOKEN_URL: "https://evil.example/token" }],
+  ["STEAM_WEB_API_KEY", { STEAM_WEB_API_KEY: "" }],
   ["RIOT_API_KEY", { RIOT_API_KEY: "" }],
   ["RIOT_API_KEY", { RIOT_API_KEY: " \n" }],
   ["RIOT_LOL_API_KEY, RIOT_TFT_API_KEY", { RIOT_API_KEY: undefined }],
