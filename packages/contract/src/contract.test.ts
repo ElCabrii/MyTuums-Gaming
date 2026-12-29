@@ -465,3 +465,83 @@ it("since 1.5.0, asks a library for one game by its App ID, or for all without o
     expect(getSteamLibrary.input.safeParse({ ...input, appId }).success).toBe(false);
   }
 });
+
+describe("since 1.6.0", () => {
+  const rating = { current: 1500, best: 1612, wins: 40, losses: 38, draws: 5 };
+  const chess = {
+    title: null,
+    league: "Legend",
+    rapid: rating,
+    blitz: { ...rating, best: null },
+    bullet: null,
+    daily: null,
+    puzzleHighest: 2400,
+    puzzleRushBest: null,
+  };
+  const account = {
+    linkId: LINK_ID,
+    provider: "chesscom",
+    displayName: "Player",
+    publicPath: null,
+    steam: null,
+    topRanks: [],
+    sync,
+  };
+  const summary = <T>(chess: T) => ok({ accounts: [{ ...account, chess }] });
+
+  it("carries the numbers of a Chess.com account, or none before its first sync", () => {
+    for (const answer of [summary(chess), summary(null), ok({ accounts: [account] })]) {
+      expect(getUserGamingSummary.result.parse(answer)).toEqual(answer);
+    }
+  });
+
+  it("strips what else Chess.com says of a player", () => {
+    const leaked = { ...chess, status: "closed:fair_play_violations", country: "FR" };
+    expect(getUserGamingSummary.result.parse(summary(leaked))).toEqual(summary(chess));
+  });
+
+  it("bounds a title, a league and a rating", () => {
+    for (const bad of [
+      { title: "x".repeat(9) },
+      { league: "x".repeat(33) },
+      { rapid: { ...rating, current: -1 } },
+      { rapid: { ...rating, wins: 1.5 } },
+      { daily: undefined },
+    ]) {
+      const answer = summary({ ...chess, ...bad });
+      expect(getUserGamingSummary.result.safeParse(answer).success).toBe(false);
+    }
+  });
+
+  it("starts and ends a Chess.com link, and takes no other provider's proof", () => {
+    const redirectUri = "https://mytuums.com/settings/gaming/callback/chesscom";
+    const proof = {
+      kind: "chesscom_oauth",
+      code: "chesscom-code",
+      codeVerifier: "v".repeat(43),
+      nonce: "n".repeat(32),
+      redirectUri,
+    };
+    const start = {
+      provider: "chesscom",
+      state: "s".repeat(32),
+      nonce: proof.nonce,
+      codeChallenge: "c".repeat(43),
+      returnTo: redirectUri,
+    };
+    const link = { linkId: LINK_ID, provider: "chesscom", existingUserLinkIds: [], proof };
+    expect(beginLink.input.parse(start)).toEqual(start);
+    expect(linkAccount.input.parse(link)).toEqual(link);
+    for (const bad of [
+      steamProof,
+      { ...proof, kind: "riot_rso" },
+      { ...proof, code: "" },
+      { ...proof, codeVerifier: "v".repeat(42) },
+      { ...proof, nonce: undefined },
+      { ...proof, redirectUri: "javascript:alert(1)" },
+    ]) {
+      expect(linkAccount.input.safeParse({ ...link, proof: bad }).success).toBe(false);
+    }
+    expect(linkAccount.input.safeParse({ ...link, provider: "riot" }).success).toBe(false);
+  });
+});

@@ -24,6 +24,10 @@ stats URL codec. MyTuums holds a copy of `src`. The design is in
   included: about 560 KiB before minification.
 - **Changes are additive.** The two sides deploy at different times, so a breaking
   change needs a second service, `GamingInternalServiceV2`.
+- **A new value of an enum in an answer goes live in MyTuums first**, such as a provider or an error
+  code. MyTuums refuses the whole answer over one that it does not know, so the other accounts of that
+  person vanish too. A new optional field is safe: it is dropped. So `chesscom` is in the contract since
+  `1.6.0`, before Gaming can link such an account.
 - **An expected failure is a returned code**, listed with its method. A throw always
   means that the infrastructure failed.
 - **`gamingInternalPhase1bContract` and `statsPublicPhase1bContract` are apart** from the methods

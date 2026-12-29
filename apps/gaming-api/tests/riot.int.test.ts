@@ -322,6 +322,21 @@ describe("linking a Riot account", () => {
     expect(await count(platformAccount)).toBe(1);
   });
 
+  test("a Chess.com proof is refused and stores nothing, even with a code that Riot would take", async () => {
+    const { proof, ...link } = await linkInput("friend");
+    providers.requests.length = 0;
+    const answer = await service.linkAccount(call(), {
+      ...link,
+      provider: "chesscom",
+      proof: { ...proof, kind: "chesscom_oauth" },
+    });
+    expect(answer).toEqual(code("PROOF_INVALID"));
+    expect(providers.requests).toEqual([]);
+    expect(fakes.sent).toEqual([]);
+    expect(await count(platformAccount)).toBe(0);
+    expect(await count(accountSync)).toBe(0);
+  });
+
   test("the owner gets the surviving link back; anyone else is refused", async () => {
     const { linkId } = await linked("both");
     expect(await service.linkAccount(call(), await linkInput("both", [linkId]))).toMatchObject({
