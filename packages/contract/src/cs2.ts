@@ -33,7 +33,7 @@ export const cs2MatchCardDtoSchema = z.object({
   v: z.literal(1),
   matchId: cs2MatchIdSchema,
   /** For the link to FACEIT's page of the match. */
-  roomId: z.string().max(64),
+  roomId: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
   /** Such as "de_mirage". */
   map: z.string().max(64),
   /** FACEIT gives no start for it. */

@@ -8,6 +8,7 @@ import {
   callSchema,
   gamingInternalContract,
   gamingInternalPhase1bContract,
+  optOutStateLocale,
   statsPublicPhase1bContract,
   type GamingInternalService,
   type StatsPublicService,
@@ -674,6 +675,9 @@ describe("since 1.7.0", () => {
     for (const bad of [
       { v: 2 },
       { result: "remake" },
+      { roomId: "" },
+      { roomId: "../x" },
+      { roomId: "x".repeat(65) },
       { finishedAt: "2026-12-24" },
       { roundsLost: -1 },
       { adr: undefined },
@@ -741,6 +745,14 @@ describe("since 1.7.0", () => {
       expect(method.result.parse(hidden)).toEqual(ok({ [field]: "not_found" }));
       expect(method.result.safeParse(ok({ [field]: "ok" })).success).toBe(false);
     }
+  });
+
+  it("reads the language of an opt-out from its state, and English from any other text", () => {
+    const states = ["fr.abc", "en.abc", "", undefined, "de.abc", "fr", "french.abc", "FR.abc"];
+    expect(states.map(optOutStateLocale)).toEqual([
+      "fr",
+      ...Array<string>(states.length - 1).fill("en"),
+    ]);
   });
 
   it("names the provider of an opt-out, which only Riot and FACEIT have", () => {

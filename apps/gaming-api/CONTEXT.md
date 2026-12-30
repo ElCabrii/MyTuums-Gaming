@@ -60,8 +60,8 @@ a call, in a link and in a run of the Cron is in
   answers `PROVIDER_DISABLED`, as for any provider but Steam and Riot, and `linkAccount` answers
   `PROOF_INVALID`. The database refuses both providers too. An opt-out with the provider `faceit`
   answers `PROVIDER_DISABLED`, then `unavailable`, and never reaches Riot. `Cs2InternalMethod` and
-  `Cs2PublicMethod` name the seven CS2 methods that no Worker answers yet: delete each type with its
-  methods.
+  `Cs2PublicMethod` name the seven CS2 methods that no Worker answers yet: when their methods
+  come, delete both types, and the copy of the second in `apps/stats-web/tests/live.test.ts`.
 
 - **One gate decides what the public sees:** `publicProfileOf`. Every method of `StatsPublicService`
   goes through it, and what it hides answers the same as what does not exist.

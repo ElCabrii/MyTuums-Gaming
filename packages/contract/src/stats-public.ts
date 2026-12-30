@@ -85,7 +85,7 @@ const optOutProvider = z.enum(["riot", "faceit"]).optional();
 
 /**
  * Made and checked by Gaming alone, and single-use with the provider's code. Whatever stats-web
- * passes on came from the address bar.
+ * passes on came from the address bar. It may read the language with `optOutStateLocale`.
  */
 const optOutState = z.string().regex(/^[A-Za-z0-9._-]{32,512}$/);
 
