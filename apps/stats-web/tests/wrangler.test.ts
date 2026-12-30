@@ -47,8 +47,8 @@ describe.each([
       STEAM_LINKING_STATUS: steam,
       // Until Riot approves its sign-in.
       RIOT_LINKING_STATUS: "coming-soon",
-      // Until FACEIT has given us its clients. It opens in all three Workers together.
-      FACEIT_LINKING_STATUS: "coming-soon",
+      // It opens in all three Workers together.
+      FACEIT_LINKING_STATUS: environment === "preview" ? "live" : "coming-soon",
     });
   });
 

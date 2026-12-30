@@ -31,29 +31,33 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 
 <!-- docs:check=worker-variables -->
 
-| Name                    | Worker                        | What it does                                                                                      |
-| ----------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------- |
-| `ENVIRONMENT`           | all                           | `development`, `test`, `preview` or `production`                                                  |
-| `MAINTENANCE_MODE`      | `gaming-api`, `gaming-ingest` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers))                       |
-| `INGEST_MODE`           | `gaming-api`, `gaming-ingest` | `on` or `paused`                                                                                  |
-| `DATABASE_URL`          | `gaming-api`, `gaming-ingest` | secret: the app login on the pooled port `6432`, with `sslmode=require`                           |
-| `STEAM_WEB_API_KEY`     | `gaming-api`, `gaming-ingest` | secret, the same for both: the name of a new link, and the syncs                                  |
-| `IGDB_CLIENT_ID`        | `gaming-ingest`               | secret, from a Twitch application of its own, not the one MyTuums uses                            |
-| `IGDB_CLIENT_SECRET`    | `gaming-ingest`               | secret, from the same application                                                                 |
-| `RIOT_LINKING_STATUS`   | `gaming-api`, `stats-web`     | `coming-soon` or `live` ([when to change it](#open-riot-linking))                                 |
-| `FACEIT_LINKING_STATUS` | all                           | `coming-soon` or `live`, the same in all three ([when to change it](#open-faceit-linking))        |
-| `STATS_ORIGIN`          | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot and FACEIT send people back after an opt-out |
-| `ACCESS_MODE`           | `stats-web`                   | `access` in preview, `public` in production                                                       |
-| `ACCESS_TEAM_DOMAIN`    | `stats-web`                   | preview only: the Access team                                                                     |
-| `ACCESS_AUDIENCE`       | `stats-web`                   | preview only: the audience tag of the Access application                                          |
-| `PUBLIC_PROFILE_SCOPE`  | `stats-web`                   | which profiles can be public at most: `sample` or `opted-in`                                      |
-| `STEAM_LINKING_STATUS`  | `stats-web`                   | `coming-soon` or `live` ([when to change it](#open-steam-linking))                                |
-| `RIOT_VERIFY_TOKEN`     | `stats-web`                   | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))                             |
+| Name                           | Worker                        | What it does                                                                                        |
+| ------------------------------ | ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| `ENVIRONMENT`                  | all                           | `development`, `test`, `preview` or `production`                                                    |
+| `MAINTENANCE_MODE`             | `gaming-api`, `gaming-ingest` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers))                         |
+| `INGEST_MODE`                  | `gaming-api`, `gaming-ingest` | `on` or `paused`                                                                                    |
+| `DATABASE_URL`                 | `gaming-api`, `gaming-ingest` | secret: the app login on the pooled port `6432`, with `sslmode=require`                             |
+| `STEAM_WEB_API_KEY`            | `gaming-api`, `gaming-ingest` | secret, the same for both: the name of a new link, and the syncs                                    |
+| `IGDB_CLIENT_ID`               | `gaming-ingest`               | secret, from a Twitch application of its own, not the one MyTuums uses                              |
+| `IGDB_CLIENT_SECRET`           | `gaming-ingest`               | secret, from the same application                                                                   |
+| `RIOT_LINKING_STATUS`          | `gaming-api`, `stats-web`     | `coming-soon` or `live` ([when to change it](#open-riot-linking))                                   |
+| `FACEIT_LINKING_STATUS`        | all                           | `coming-soon` or `live`, the same in all three ([when to change it](#open-faceit-linking))          |
+| `FACEIT_CLIENT_ID`             | `gaming-api`                  | secret, only where FACEIT linking is open: the client to link ([how](#open-faceit-linking))         |
+| `FACEIT_CLIENT_SECRET`         | `gaming-api`                  | secret, from the same client                                                                        |
+| `FACEIT_OPT_OUT_CLIENT_ID`     | `gaming-api`                  | secret, only where FACEIT linking is open: the client to opt out                                    |
+| `FACEIT_OPT_OUT_CLIENT_SECRET` | `gaming-api`                  | secret, from the same client                                                                        |
+| `PRIVACY_HMAC_KEY`             | `gaming-api`                  | secret, only where Riot or FACEIT linking is open. Never replace it ([why](security.md#opting-out)) |
+| `FACEIT_API_KEY`               | `gaming-ingest`               | secret, only where FACEIT linking is open: the key of its Data API                                  |
+| `STATS_ORIGIN`                 | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot and FACEIT send people back after an opt-out   |
+| `ACCESS_MODE`                  | `stats-web`                   | `access` in preview, `public` in production                                                         |
+| `ACCESS_TEAM_DOMAIN`           | `stats-web`                   | preview only: the Access team                                                                       |
+| `ACCESS_AUDIENCE`              | `stats-web`                   | preview only: the audience tag of the Access application                                            |
+| `PUBLIC_PROFILE_SCOPE`         | `stats-web`                   | which profiles can be public at most: `sample` or `opted-in`                                        |
+| `STEAM_LINKING_STATUS`         | `stats-web`                   | `coming-soon` or `live` ([when to change it](#open-steam-linking))                                  |
+| `RIOT_VERIFY_TOKEN`            | `stats-web`                   | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))                               |
 
 `gaming-api` takes three more secrets once Riot linking is open: `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY`
-and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)). Once FACEIT linking is open, it takes four secrets of
-FACEIT's clients and `PRIVACY_HMAC_KEY`, and `gaming-ingest` takes `FACEIT_API_KEY`
-([how](#open-faceit-linking)).
+and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)).
 
 `gaming-ingest` also takes the keys of Riot's API, as secrets. Riot gives
 [each game a key of its own](https://developer.riotgames.com/docs/faqs):
@@ -495,7 +499,7 @@ linked stay. The Cron still finishes the journal as long as `PRIVACY_HMAC_KEY` i
 
 ## Open FACEIT linking
 
-FACEIT is built and closed. Do this for preview, try it there, and then for production. The status of `stats-web` opens the
+FACEIT is built. The files of preview say `live`, and those of production `coming-soon`. Do this for preview, try it there, and then for production. The status of `stats-web` opens the
 pages of CS2 and the opt-out, and names FACEIT on the home page and in the terms. The privacy notice describes FACEIT already, and
 stops saying that its linking is closed. People must be able to opt out from the first link on. The deploy replaces `stats-web` last, so **nobody links before it has ended**:
 MyTuums offers FACEIT only after that.
@@ -527,7 +531,7 @@ One pull request, with all of this:
 - [ ] Production: `PUBLIC_PROFILE_SCOPE` of `stats-web` is `opted-in`. Riot stays closed by its own status,
       its public pages included.
 - [ ] `apps/stats-web/src/site.ts`: `LEGAL_UPDATED` is the day of the production deploy.
-- [ ] The three tests that pin `coming-soon` until then, `apps/gaming-api/src/wrangler-config.test.ts`,
+- [ ] The three tests that pin the status and the secrets of each environment, `apps/gaming-api/src/wrangler-config.test.ts`,
       `apps/gaming-ingest/src/wrangler-config.test.ts` and `apps/stats-web/tests/wrangler.test.ts`, and the new names in
       the table of [Configuration](#configuration). `pnpm verify` fails without them.
 

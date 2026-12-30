@@ -51,7 +51,7 @@
     "RIOT_LINKING_STATUS": "coming-soon",
     // The same in all three Workers, which the deploy checks. "live" opens the pages of CS2 and the
     // opt-out through FACEIT, and names FACEIT in the texts. Move LEGAL_UPDATED in src/site.ts too.
-    "FACEIT_LINKING_STATUS": "coming-soon",
+    "FACEIT_LINKING_STATUS": "live",
     "RIOT_VERIFY_TOKEN": "",
   },
   "observability": {
