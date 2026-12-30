@@ -21,8 +21,8 @@ workspace you change: it has the invariants.
 Phase 1A is live. Phase 1B is built: `apps/gaming-ingest` reads Riot, `apps/gaming-api` links,
 serves and opts out Riot accounts, and `stats-web` shows them. But `RIOT_LINKING_STATUS` and
 `PUBLIC_PROFILE_SCOPE` keep that closed in production ([what is left](docs/phase-1b.md)).
-CS2 on FACEIT is built the same way, public pages included, and `FACEIT_LINKING_STATUS` keeps it
-closed in both hosted environments ([how it opens](docs/operations.md#open-faceit-linking)). Only the owner deploys
+CS2 on FACEIT is built the same way, public pages included, and `FACEIT_LINKING_STATUS` opens it
+in preview and keeps it closed in production ([how it opens](docs/operations.md#open-faceit-linking)). Only the owner deploys
 ([how](docs/operations.md#deploy)). CI runs the same checks as `pnpm verify` and deploys
 nothing ([context](.github/CONTEXT.md)).
 
