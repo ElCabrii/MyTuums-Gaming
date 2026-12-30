@@ -79,7 +79,11 @@ test("the Cron does not even look at the journal while writes are blocked", asyn
   await runCron({ ...ready, MAINTENANCE_MODE: "writes-blocked" });
   expect(list).not.toHaveBeenCalled();
   await runCron({ ...ready, INGEST_MODE: "paused" });
-  expect(list).toHaveBeenCalledOnce();
+  const { calls } = list.mock;
+  expect(calls.map(([options]) => options?.prefix)).toEqual([
+    "opt-out/riot/global/1/",
+    "opt-out/faceit/global/1/",
+  ]);
 });
 
 test("a refresh is refused, without using up its cooldown, while ingestion is paused", async () => {
@@ -186,6 +190,24 @@ test("beginLink sends Steam the exact return address and its origin as the realm
   expect(url.origin + url.pathname).toBe("https://steamcommunity.com/openid/login");
   expect(url.searchParams.get("openid.return_to")).toBe(input.returnTo);
   expect(url.searchParams.get("openid.realm")).toBe("https://mytuums.com");
+});
+
+test("while FACEIT is closed nothing of it is read, for MyTuums or for stats-web", async () => {
+  const service = createInternalService(env, app);
+  const page = { items: [], nextCursor: null };
+  const links = { viewerLinkIds: [linkId], targetLinkIds: [linkId] };
+  expect(await service.listCs2Matches(call(), { linkIds: [linkId], limit: 5 })).toEqual({
+    ok: true,
+    data: page,
+  });
+  expect(await service.getSharedCs2Matches(call(), { ...links, limit: 5 })).toEqual({
+    ok: true,
+    data: { ...page, total: 0, totalIsCapped: false },
+  });
+  expect(await service.getCs2MatchCard(call(), { linkId, matchId: "1-room" })).toMatchObject({
+    error: { code: "NOT_FOUND" },
+  });
+  expect(connections).toBe(0);
 });
 
 test("nobody is sent to Riot while its sign-in is closed", async () => {

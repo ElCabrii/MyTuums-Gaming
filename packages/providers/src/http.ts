@@ -146,7 +146,7 @@ export async function fetchCappedResponse({
   maxBytes,
   acceptStatus,
   fetchImpl = fetch,
-}: ProviderRequest): Promise<{ text: string; headers: Headers }> {
+}: ProviderRequest): Promise<{ text: string; status: number; headers: Headers }> {
   const signal = AbortSignal.timeout(timeoutMs);
   const transportError = () =>
     new ProviderError({ provider, operation, code: signal.aborted ? "TIMEOUT" : "NETWORK" });
@@ -175,7 +175,7 @@ export async function fetchCappedResponse({
       ...rateLimitsOf(provider, response.headers),
     });
   }
-  if (response.body === null) return { text: "", headers: response.headers };
+  if (response.body === null) return { text: "", status, headers: response.headers };
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -184,7 +184,9 @@ export async function fetchCappedResponse({
   try {
     while (true) {
       const chunk = await reader.read();
-      if (chunk.done) return { text: text + decoder.decode(), headers: response.headers };
+      if (chunk.done) {
+        return { text: text + decoder.decode(), status, headers: response.headers };
+      }
       const bytes: unknown = chunk.value;
       if (!(bytes instanceof Uint8Array)) throw new TypeError("Expected bytes.");
       size += bytes.byteLength;

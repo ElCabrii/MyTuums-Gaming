@@ -9,9 +9,12 @@ const tables = Object.values(schema)
   .filter((value) => is(value, PgTable))
   .map((table) => getTableConfig(table));
 
-test("the tables are those of Phase 1A and 1B", () => {
+test("the tables are those of Phase 1A, 1B and FACEIT", () => {
   expect(tables.map((table) => table.name).sort()).toEqual([
     "account_sync",
+    "cs2_elo_snapshot",
+    "cs2_match",
+    "cs2_profile",
     "current_rank",
     "ended_link",
     "environment_identity",
@@ -36,6 +39,7 @@ test("columns use plain types: no enum, and every instant is timestamptz(3)", ()
     "date",
     "integer",
     "jsonb",
+    "real",
     "smallint",
     "text",
     "timestamp (3) with time zone",
@@ -59,6 +63,22 @@ test("a match holds nothing that names a player who is not linked", () => {
     "assists",
     "cs",
     "traits",
+  ]);
+  expect(columnsOf("cs2_match")).toEqual([
+    "platform_account_id",
+    "room_id",
+    "map_number",
+    "finished_at",
+    "map",
+    "result",
+    "rounds_won",
+    "rounds_lost",
+    "kills",
+    "deaths",
+    "assists",
+    "headshot_percent",
+    "mvps",
+    "adr",
   ]);
 });
 

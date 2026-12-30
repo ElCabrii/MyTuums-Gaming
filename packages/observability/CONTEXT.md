@@ -13,12 +13,12 @@ every Worker bundles it.
 
 ## Invariants
 
-- **Fields are a closed list.** None may hold a link ID, SteamID, PUUID, display name,
+- **Fields are a closed list.** None may hold a link ID, SteamID, PUUID, FACEIT ID, display name,
   URL, message, SQL or secret. A new field needs its check in `FIELD_CHECKS`.
 - **Types are not trusted.** Each value is checked again when it is logged: a wrong one
   becomes `[redacted]`, and an unlisted field is dropped.
 - **A route word is shown only if `ROUTE_WORDS` lists it.** Anything else logs as `*`,
-  and so does everything below a region, `p` or `assets`.
+  and so does everything below a region, `cs2`, `p` or `assets`.
 - **Logging never throws**, and never replaces the error it describes.
 - **Class and function names reach the logs**, as `errorClass` and as the Cron's
   `operation`. A minified Worker must keep them, which is wrangler's default

@@ -3,14 +3,14 @@
  * what to hide: a route missing here logs as `*`, never as a value.
  */
 const ROUTE_WORDS = new Set(
-  `.well-known assets favicon.ico fr health legal live lol opt-out p privacy refresh riot.txt
+  `.well-known assets cs2 faceit favicon.ico fr health legal live lol opt-out p privacy refresh riot.txt
   robots.txt sample security.txt sitemap.xml steam terms tft
   br eune euw jp kr lan las me na oce ru sg tr tw vn`.split(/\s+/),
 );
 
-/** Below these come a Riot ID, a profile ID or a file name, which can equal a route word. */
+/** Below these come a Riot ID, a FACEIT nickname, a profile ID or a file name, which can equal a route word. */
 const PRIVATE_BELOW = new Set(
-  "assets p br eune euw jp kr lan las me na oce ru sg tr tw vn".split(" "),
+  "assets cs2 p br eune euw jp kr lan las me na oce ru sg tr tw vn".split(" "),
 );
 
 const MAX_SEGMENTS = 6;

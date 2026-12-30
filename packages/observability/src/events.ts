@@ -16,6 +16,8 @@ const EVENTS = [
   "riot_ingest_failed",
   "riot_rate_limited",
   "riot_backfill_step",
+  "faceit_sync_completed",
+  "faceit_sync_failed",
   "opt_out_completed",
   "opt_out_replay_completed",
   "opt_out_replay_failed",
@@ -28,7 +30,15 @@ const LEVELS = ["info", "warn", "error"] as const;
 const SERVICES = ["gaming-api", "gaming-ingest", "stats-web"] as const;
 const CALLERS = ["core-app", "core-jobs", "stats-web"] as const;
 const PROVIDERS = ["steam", "riot", "igdb", "chesscom", "faceit"] as const;
-const SYNC_SCOPES = ["profile", "library", "achievements", "riot_account", "lol", "tft"] as const;
+const SYNC_SCOPES = [
+  "profile",
+  "library",
+  "achievements",
+  "riot_account",
+  "lol",
+  "tft",
+  "faceit",
+] as const;
 
 export type ObservabilityEventName = (typeof EVENTS)[number];
 export type ObservabilityService = (typeof SERVICES)[number];

@@ -889,7 +889,7 @@ function deleteExpired(run: Run): Promise<void> {
 }
 
 /**
- * Riot's matches and rank points end after 13 months. One batch a minute is far more than a day
+ * Matches, rank points and Elo points end after 13 months. One batch a minute is far more than a day
  * brings, so nothing has to run twice.
  */
 async function deleteHistory(run: Run): Promise<void> {

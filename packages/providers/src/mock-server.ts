@@ -1,5 +1,5 @@
 /**
- * Stands in for Steam, Riot, Twitch and IGDB on this machine, so no test or local run
+ * Stands in for Steam, Riot, FACEIT, Twitch and IGDB on this machine, so no test or local run
  * reaches a live provider. `pnpm --filter @mytuums-gaming/providers mock` starts it.
  */
 import { createHash, createHmac } from "node:crypto";
@@ -93,6 +93,46 @@ export const MOCK_RIOT_CODES = {
   redirect: "mock-redirect-code",
   /** Gives a token that `accounts/me` refuses. */
   refusedToken: "mock-refused-token-code",
+} as const;
+
+const mockFaceitId = (number: number) =>
+  `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+
+/** The scenario is chosen by player ID. All of them can sign in; only the last five fail after it. */
+export const MOCK_FACEIT_PLAYERS = {
+  player: mockFaceitId(1),
+  /** Was in three maps of `player`: with them, against them, and in a draw. */
+  friend: mockFaceitId(2),
+  /** Played 340 maps, one a day: more than FACEIT lists. */
+  veteran: mockFaceitId(3),
+  /** Never played CS2. */
+  unplayed: mockFaceitId(4),
+  /** Took another nickname after signing in. */
+  renamed: mockFaceitId(5),
+  /** Closed since the sign-in. */
+  closed: mockFaceitId(6),
+  rateLimited: mockFaceitId(7),
+  /** Our key is refused. */
+  forbidden: mockFaceitId(8),
+  serverError: mockFaceitId(9),
+  malformedJson: mockFaceitId(10),
+} as const;
+
+/** What `player` was in, newest first, a day apart. */
+export const MOCK_FACEIT_ROOMS = {
+  withFriend: "1-mock-room-with-friend",
+  againstFriend: "1-mock-room-against-friend",
+  drawnWithFriend: "1-mock-room-drawn",
+  /** Two maps. */
+  series: "1-mock-room-series",
+} as const;
+
+/** What FACEIT also sends, and what must never be read. */
+export const MOCK_FACEIT_PRIVATE = {
+  team: "team_mock_captain",
+  winner: "00000000-0000-4000-8000-00000000dead",
+  email: "mock.person@example.test",
+  birthdate: "2001-02-03",
 } as const;
 
 const EXTERNAL_GAMES = [
@@ -648,6 +688,240 @@ function riotApi(request: IncomingMessage, url: URL): MockReply | null {
   }
 }
 
+const FACEIT_ISSUER = "https://api.faceit.com/auth";
+const FACEIT_TOKEN = "mock-faceit-access-token.";
+const faceitPlayers = new Map<string, string>(
+  Object.entries(MOCK_FACEIT_PLAYERS).map(([name, id]) => [id, `mock_${name}`]),
+);
+
+/** What FACEIT adds to the return address after a sign-in that began at `authorizeUrl`. */
+export function buildMockFaceitCallback({
+  authorizeUrl,
+  playerId = MOCK_FACEIT_PLAYERS.player,
+}: {
+  authorizeUrl: string;
+  playerId?: string;
+}): URLSearchParams {
+  const query = new URL(authorizeUrl).searchParams;
+  const code = new URLSearchParams({ playerId, id: crypto.randomUUID() });
+  for (const name of ["client_id", "redirect_uri", "code_challenge"]) {
+    code.set(name, query.get(name) ?? "");
+  }
+  return new URLSearchParams({
+    code: toBase64Url(code.toString()),
+    state: query.get("state") ?? "",
+    iss: FACEIT_ISSUER,
+  });
+}
+
+function faceitAuthorize(url: URL): MockReply {
+  const query = url.searchParams;
+  const redirectUri = query.get("redirect_uri") ?? "";
+  if (
+    query.get("response_type") !== "code" ||
+    query.get("scope") !== "openid" ||
+    query.get("redirect_popup") !== "true" ||
+    query.get("code_challenge_method") !== "S256" ||
+    !URL.canParse(redirectUri)
+  ) {
+    return refuse(400, "invalid_request");
+  }
+  const target = new URL(redirectUri);
+  for (const [name, value] of buildMockFaceitCallback({ authorizeUrl: url.href })) {
+    target.searchParams.set(name, value);
+  }
+  return { status: 302, body: "", headers: { Location: target.href } };
+}
+
+/** The same in the ID token and in the answer about the user (seen 2026-12-30): no `nonce`. */
+const faceitClaims = (playerId: string, clientId: string) => ({
+  iss: FACEIT_ISSUER,
+  sub: playerId,
+  aud: [clientId],
+  iat: Math.floor(Date.now() / 1000),
+  exp: Math.floor(Date.now() / 1000) + 3600,
+  guid: playerId,
+  // Another name than the statistics give: the one from before.
+  nickname:
+    playerId === MOCK_FACEIT_PLAYERS.renamed ? "mock_before" : (faceitPlayers.get(playerId) ?? ""),
+});
+
+function faceitToken(request: IncomingMessage, form: URLSearchParams): MockReply {
+  const basic = /^Basic (.+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
+  const [clientId, secret] = Buffer.from(basic, "base64").toString().split(":");
+  if (!clientId || !secret) return refuse(401, "invalid_client");
+  if (form.get("grant_type") !== "authorization_code") return refuse(400, "unsupported_grant_type");
+  const code = form.get("code") ?? "";
+  const issued = new URLSearchParams(fromBase64Url(code));
+  const playerId = issued.get("playerId") ?? "";
+  const verifier = form.get("code_verifier") ?? "";
+  if (
+    spent.has(code) ||
+    !faceitPlayers.has(playerId) ||
+    issued.get("client_id") !== clientId ||
+    issued.get("redirect_uri") !== form.get("redirect_uri") ||
+    createHash("sha256").update(verifier).digest("base64url") !== issued.get("code_challenge")
+  ) {
+    return refuse(400, "invalid_grant");
+  }
+  spent.add(code);
+  const claims = toBase64Url(JSON.stringify(faceitClaims(playerId, clientId)));
+  return text(
+    200,
+    JSON.stringify({
+      access_token: `${FACEIT_TOKEN}${playerId}`,
+      refresh_token: "mock-faceit-refresh-token",
+      id_token: `${toBase64Url('{"alg":"RS256"}')}.${claims}.mock`,
+      token_type: "Bearer",
+      expires_in: 86_400,
+      scope: "openid",
+    }),
+  );
+}
+
+function faceitUserinfo(request: IncomingMessage): MockReply {
+  const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
+  const playerId = token.startsWith(FACEIT_TOKEN) ? token.slice(FACEIT_TOKEN.length) : "";
+  if (!faceitPlayers.has(playerId)) return refuse(401, "invalid_token");
+  const { email, birthdate } = MOCK_FACEIT_PRIVATE;
+  // The last two did not come with `openid` alone. They stand for what FACEIT could add.
+  return text(200, JSON.stringify({ ...faceitClaims(playerId, "mock"), email, birthdate }));
+}
+
+const DAY_MS = 86_400_000;
+/** So that every map stays within the 13 months, and two players of one end at the same moment. */
+const STARTED = Date.now();
+
+interface FaceitMap {
+  room: string;
+  round?: number;
+  won: number;
+  lost: number;
+}
+const { withFriend, againstFriend, drawnWithFriend, series } = MOCK_FACEIT_ROOMS;
+const FACEIT_MAPS = new Map<string, FaceitMap[]>([
+  [
+    MOCK_FACEIT_PLAYERS.player,
+    [
+      { room: withFriend, won: 13, lost: 7 },
+      { room: againstFriend, won: 16, lost: 14 },
+      { room: drawnWithFriend, won: 12, lost: 12 },
+      { room: series, round: 2, won: 5, lost: 13 },
+      { room: series, won: 13, lost: 11 },
+    ],
+  ],
+  [
+    MOCK_FACEIT_PLAYERS.friend,
+    [
+      { room: withFriend, won: 13, lost: 7 },
+      { room: againstFriend, won: 14, lost: 16 },
+      { room: drawnWithFriend, won: 12, lost: 12 },
+    ],
+  ],
+  [MOCK_FACEIT_PLAYERS.renamed, [{ room: "1-mock-room-renamed", won: 13, lost: 3 }]],
+  [
+    MOCK_FACEIT_PLAYERS.veteran,
+    Array.from({ length: 340 }, (_, index) => ({
+      room: `1-mock-room-veteran-${index}`,
+      won: 13,
+      lost: index % 12,
+    })),
+  ],
+]);
+
+/** Statistics are texts, except for the end of the map. */
+const faceitLine = ({ room, round = 1, won, lost }: FaceitMap, index: number) => ({
+  stats: {
+    "Match Id": room,
+    "Match Round": String(round),
+    "Match Finished At": STARTED - (index + 1) * DAY_MS,
+    "Competition Id": "mock-competition",
+    "Best Of": "1",
+    Game: "cs2",
+    Region: "EU",
+    Map: "de_mirage",
+    Score: `${won} / ${lost}`,
+    Result: won > lost ? "1" : "0",
+    "Final Score": String(won),
+    Rounds: String(won + lost),
+    Kills: "21",
+    Deaths: "15",
+    Assists: "4",
+    "Headshots %": "47.6",
+    MVPs: "3",
+    ADR: "88.4",
+    Team: MOCK_FACEIT_PRIVATE.team,
+    Winner: MOCK_FACEIT_PRIVATE.winner,
+  },
+});
+
+/** Every call of the Data API. Null when the path is none of them. */
+function faceitApi(request: IncomingMessage, url: URL): MockReply | null {
+  const path = /^\/players\/([0-9a-f-]{36})(\/stats\/cs2|\/games\/cs2\/stats)?$/.exec(url.pathname);
+  if (path === null || request.method !== "GET") return null;
+  if (!/^Bearer .+/.test(request.headers.authorization ?? "")) return refuse(401, "Unauthorized");
+  const [, playerId, part] = path;
+  const { closed, rateLimited, forbidden, serverError, malformedJson } = MOCK_FACEIT_PLAYERS;
+  switch (playerId) {
+    case rateLimited:
+      return { ...refuse(429, "Too many requests"), headers: { "Retry-After": "97" } };
+    case forbidden:
+      return refuse(403, "Forbidden");
+    case serverError:
+      return text(500, "mock failure");
+    case malformedJson:
+      return text(200, '{"player_id":');
+    case closed:
+      return refuse(404, "Not found");
+  }
+  const nickname = faceitPlayers.get(playerId);
+  if (nickname === undefined) return refuse(404, "Not found");
+  const isUnplayed = playerId === MOCK_FACEIT_PLAYERS.unplayed;
+
+  if (part === undefined) {
+    const cs2 = {
+      region: "EU",
+      game_player_id: MOCK_STEAM_IDS.publicLibrary,
+      skill_level: 8,
+      faceit_elo: 1688,
+      game_player_name: "Mock Steam name",
+    };
+    const player = {
+      player_id: playerId,
+      nickname,
+      avatar: "https://assets.faceit-cdn.net/avatars/mock.jpg",
+      country: "fr",
+      steam_id_64: MOCK_STEAM_IDS.publicLibrary,
+      friends_ids: [MOCK_FACEIT_PRIVATE.winner],
+      memberships: ["free"],
+      games: isUnplayed ? {} : { cs2 },
+    };
+    return text(200, JSON.stringify(player));
+  }
+  if (part === "/stats/cs2") {
+    if (isUnplayed) return refuse(404, "Not found");
+    const lifetime = {
+      Matches: "394",
+      "Total Matches": "210",
+      "Win Rate %": "52.4",
+      "Average Headshots %": "46.5",
+      "K/D Ratio": "528.13",
+      "Average K/D Ratio": "1.34",
+      "Recent Results": ["1", "0", "1", "1", "0"],
+    };
+    return text(200, JSON.stringify({ player_id: playerId, game_id: "cs2", lifetime }));
+  }
+  const [from, limit, offset] = ["from", "limit", "offset"].map((name) =>
+    Number(url.searchParams.get(name)),
+  );
+  if (limit > 100 || offset > 200) return refuse(400, "At most 100 matches, from the 200th.");
+  const items = (FACEIT_MAPS.get(playerId) ?? [])
+    .map(faceitLine)
+    .filter(({ stats }) => stats["Match Finished At"] >= from)
+    .slice(offset, offset + limit);
+  return text(200, JSON.stringify({ items, start: offset, end: offset + items.length }));
+}
+
 function achievements(query: URLSearchParams): MockReply {
   const steamId = query.get("steamid") ?? "";
   if (!steamIds.has(steamId)) return refuse(501, "The mock has no such SteamID.");
@@ -701,6 +975,8 @@ async function route(request: IncomingMessage): Promise<MockReply> {
 
   const riot = riotApi(request, url);
   if (riot !== null) return { ...riot, headers: { ...RIOT_LIMITS, ...riot.headers } };
+  const faceit = faceitApi(request, url);
+  if (faceit !== null) return faceit;
 
   switch (`${request.method} ${url.pathname}`) {
     case "GET /authorize":
@@ -709,6 +985,12 @@ async function route(request: IncomingMessage): Promise<MockReply> {
       return riotToken(request, new URLSearchParams(body));
     case "GET /riot/account/v1/accounts/me":
       return riotAccountMe(request);
+    case "GET /faceit/authorize":
+      return faceitAuthorize(url);
+    case "POST /faceit/token":
+      return faceitToken(request, new URLSearchParams(body));
+    case "GET /faceit/userinfo":
+      return faceitUserinfo(request);
     case "POST /openid/login":
       return checkAuthentication(new URLSearchParams(body));
     // Only a client that follows redirects gets here, and it would believe this answer.

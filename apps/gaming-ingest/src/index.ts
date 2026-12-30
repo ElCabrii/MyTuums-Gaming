@@ -2,6 +2,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { runBackfill } from "./backfill.js";
 import { isLocal, readConfig, type IngestVariables } from "./config.js";
 import type { RateLimitCoordinator } from "./coordinator.js";
+import { runFaceitCron } from "./faceit.js";
 import { runCron, runQueue } from "./ingest.js";
 import type { RiotBackfillParams, RiotSyncMessage } from "./messages.js";
 import { startRun, type IngestBindings } from "./run.js";
@@ -41,9 +42,10 @@ export default {
     return new Response(null, { status: 404 });
   },
   async scheduled(_controller, env) {
-    // Riot first: it only queues what is due, while Steam's syncs can take minutes. Neither throws.
+    // Riot first: it only queues what is due, while Steam's syncs can take minutes. FACEIT
+    // ends within a minute and a half, and beside Steam neither waits for the other. None of them throws.
     await runCron(env, bindingsOf(env));
-    await runSteamCron(env);
+    await Promise.all([runFaceitCron(env), runSteamCron(env)]);
   },
   queue(batch, env) {
     return runQueue(env, bindingsOf(env), batch);

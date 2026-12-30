@@ -28,6 +28,9 @@ const APP_PRIVILEGES = {
   matchParticipant: "select, insert, update, delete",
   currentRank: "select, insert, update, delete",
   rankSnapshot: "select, insert, update, delete",
+  cs2Profile: "select, insert, update, delete",
+  cs2EloSnapshot: "select, insert, update, delete",
+  cs2Match: "select, insert, delete",
   suppression: "select, insert, delete",
   privacyEpoch: "select, update",
 } satisfies Record<TableName, string>;

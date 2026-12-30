@@ -47,6 +47,8 @@ describe.each([
       STEAM_LINKING_STATUS: steam,
       // Until Riot approves its sign-in.
       RIOT_LINKING_STATUS: "coming-soon",
+      // Until its pages are here and FACEIT has given us its clients.
+      FACEIT_LINKING_STATUS: "coming-soon",
     });
   });
 

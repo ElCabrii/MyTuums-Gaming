@@ -44,6 +44,17 @@ type Writer = (typeof WRITERS)[number];
 type App = Writer | "stats-web";
 /** What `RIOT_LINKING_STATUS=live` of gaming-api needs on top of its `secrets.required`. */
 const RIOT_SIGN_IN_SECRETS = ["RSO_CLIENT_ID", "RSO_PRIVATE_KEY", "PRIVACY_HMAC_KEY"];
+/** What `FACEIT_LINKING_STATUS=live` needs on top, on each Worker. */
+const FACEIT_SECRETS = {
+  "gaming-ingest": ["FACEIT_API_KEY"],
+  "gaming-api": [
+    "FACEIT_CLIENT_ID",
+    "FACEIT_CLIENT_SECRET",
+    "FACEIT_OPT_OUT_CLIENT_ID",
+    "FACEIT_OPT_OUT_CLIENT_SECRET",
+    "PRIVACY_HMAC_KEY",
+  ],
+} satisfies Record<Writer, string[]>;
 /** Riot gives each game a key of its own, so its sign-in opens only with both. */
 const RIOT_GAME_KEYS = ["RIOT_LOL_API_KEY", "RIOT_TFT_API_KEY"];
 /** One for both games, which gaming-ingest uses where a game has none. */
@@ -309,23 +320,32 @@ export function resolveModes(
   } satisfies Record<Writer, Modes>;
 }
 
-/** Two different ones would offer a sign-in that is refused, or refuse one that is offered. */
-function readRiotLinkingStatus(target: Target, system: System): "coming-soon" | "live" {
-  const [api, stats] = (["gaming-api", "stats-web"] as const).map(
-    (app) => system.readConfig(app, target).vars.RIOT_LINKING_STATUS,
-  );
-  const status = z.enum(["coming-soon", "live"]).safeParse(api).data;
-  if (status && api === stats) return status;
+/** The Workers that have each status. gaming-ingest reads Riot while its sign-in is closed. */
+const LINKING_STATUS = {
+  RIOT_LINKING_STATUS: ["gaming-api", "stats-web"],
+  FACEIT_LINKING_STATUS: ["gaming-api", "gaming-ingest", "stats-web"],
+} satisfies Record<string, App[]>;
+type LinkingStatus = keyof typeof LINKING_STATUS;
+
+/** Different ones would offer a sign-in that is refused, or accounts that nobody reads. */
+function readLinkingStatus(name: LinkingStatus, target: Target, system: System) {
+  const files = LINKING_STATUS[name].map((app) => ({
+    app,
+    status: system.readConfig(app, target).vars[name],
+  }));
+  const status = z.enum(["coming-soon", "live"]).safeParse(files[0]?.status).data;
+  if (status && files.every((file) => file.status === status)) return status;
+  const found = files.map((file) => `${JSON.stringify(file.status)} in apps/${file.app}`);
   throw new DeployError(
-    `RIOT_LINKING_STATUS is ${JSON.stringify(api)} in apps/gaming-api/wrangler.${target}.jsonc and ` +
-      `${JSON.stringify(stats)} in that of apps/stats-web. Set both to coming-soon or both to live.`,
+    `${name} is ${found.join(" and ")} (wrangler.${target}.jsonc). Set all to coming-soon or all to live.`,
   );
 }
 
 function checkSecrets(app: Writer, target: Target, system: System): void {
   const required = new Set(system.readConfig(app, target).secrets?.required);
-  // gaming-ingest has no such variable: that of gaming-api says for both whether people can link.
-  const isLive = system.readConfig("gaming-api", target).vars.RIOT_LINKING_STATUS === "live";
+  // Those of gaming-api say for both whether people can link.
+  const { vars } = system.readConfig("gaming-api", target);
+  const isLive = vars.RIOT_LINKING_STATUS === "live";
   let output: string;
   try {
     output = system.read("pnpm", wrangler(app, target, ["secret", "list"]));
@@ -344,6 +364,9 @@ function checkSecrets(app: Writer, target: Target, system: System): void {
     for (const name of isShared ? [RIOT_SHARED_KEY] : RIOT_GAME_KEYS) required.add(name);
   } else if (isLive) {
     for (const name of RIOT_SIGN_IN_SECRETS) required.add(name);
+  }
+  if (vars.FACEIT_LINKING_STATUS === "live") {
+    for (const name of FACEIT_SECRETS[app]) required.add(name);
   }
   const missing = [...required].filter((name) => !names.includes(name));
   if (missing.length === 0) return;
@@ -479,6 +502,8 @@ export async function deploy(options: DeployOptions, system: System = realSystem
     "the commit is main on GitHub",
     () => checkMain(commit, branch, system),
   ];
+  const showLinkingStatus = (name: LinkingStatus) =>
+    console.log(`${name}: ${readLinkingStatus(name, target, system)}`);
   const checks: [name: string, check: () => void | Promise<void>, onlyWarns?: boolean][] = [
     ["the git tree is clean", () => checkTree(commit, system)],
     ...(target === "production" ? [mainCheck] : []),
@@ -503,7 +528,11 @@ export async function deploy(options: DeployOptions, system: System = realSystem
     ],
     [
       "gaming-api and stats-web agree on RIOT_LINKING_STATUS",
-      () => console.log(`RIOT_LINKING_STATUS: ${readRiotLinkingStatus(target, system)}`),
+      () => showLinkingStatus("RIOT_LINKING_STATUS"),
+    ],
+    [
+      "all three Workers agree on FACEIT_LINKING_STATUS",
+      () => showLinkingStatus("FACEIT_LINKING_STATUS"),
     ],
     ...WRITERS.map((app): [string, () => void] => [
       `${workerName(app, target)} has its secrets`,

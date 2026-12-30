@@ -6,21 +6,23 @@ PlanetScale Postgres. The design and its reasons are in [TRD.md](TRD.md), and ho
 work together is in [docs/architecture.md](docs/architecture.md). Read the context of the
 workspace you change: it has the invariants.
 
-| Workspace                                                               | Package                         | Owns                                                                                     |
-| ----------------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------- |
-| `apps/gaming-api` ([context](apps/gaming-api/CONTEXT.md))               | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, sign-in proofs, opt-outs                              |
-| `apps/gaming-ingest` ([context](apps/gaming-ingest/CONTEXT.md))         | `@mytuums-gaming/gaming-ingest` | private Worker: Steam and Riot syncs, IGDB, the Cron, Riot's queues, backfill and limits |
-| `apps/stats-web` ([context](apps/stats-web/CONTEXT.md))                 | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                                              |
-| `packages/db` ([context](packages/db/CONTEXT.md))                       | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI                  |
-| `packages/providers` ([context](packages/providers/CONTEXT.md))         | `@mytuums-gaming/providers`     | Steam, Riot and IGDB clients, the loopback mock                                          |
-| `packages/contract` ([context](packages/contract/CONTEXT.md))           | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec                      |
-| `packages/observability` ([context](packages/observability/CONTEXT.md)) | `@mytuums-gaming/observability` | what may be logged                                                                       |
-| `packages/tsconfig`                                                     | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                                           |
-| `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of the three built Workers together                                             |
+| Workspace                                                               | Package                         | Owns                                                                                             |
+| ----------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `apps/gaming-api` ([context](apps/gaming-api/CONTEXT.md))               | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, sign-in proofs, opt-outs                                      |
+| `apps/gaming-ingest` ([context](apps/gaming-ingest/CONTEXT.md))         | `@mytuums-gaming/gaming-ingest` | private Worker: Steam, Riot and FACEIT syncs, IGDB, the Cron, Riot's queues, backfill and limits |
+| `apps/stats-web` ([context](apps/stats-web/CONTEXT.md))                 | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                                                      |
+| `packages/db` ([context](packages/db/CONTEXT.md))                       | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI, FACEIT's purge          |
+| `packages/providers` ([context](packages/providers/CONTEXT.md))         | `@mytuums-gaming/providers`     | Steam, Riot, FACEIT and IGDB clients, the loopback mock                                          |
+| `packages/contract` ([context](packages/contract/CONTEXT.md))           | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec                              |
+| `packages/observability` ([context](packages/observability/CONTEXT.md)) | `@mytuums-gaming/observability` | what may be logged                                                                               |
+| `packages/tsconfig`                                                     | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                                                   |
+| `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of the three built Workers together                                                     |
 
 Phase 1A is live. Phase 1B is built: `apps/gaming-ingest` reads Riot, `apps/gaming-api` links,
 serves and opts out Riot accounts, and `stats-web` shows them. But `RIOT_LINKING_STATUS` and
-`PUBLIC_PROFILE_SCOPE` keep that closed in production ([what is left](docs/phase-1b.md)). Only the owner deploys
+`PUBLIC_PROFILE_SCOPE` keep that closed in production ([what is left](docs/phase-1b.md)).
+CS2 on FACEIT is built the same way, except for its public pages, and `FACEIT_LINKING_STATUS` keeps it
+closed in both hosted environments ([how it opens](docs/operations.md#open-faceit-linking)). Only the owner deploys
 ([how](docs/operations.md#deploy)). CI runs the same checks as `pnpm verify` and deploys
 nothing ([context](.github/CONTEXT.md)).
 
@@ -38,8 +40,10 @@ nothing ([context](.github/CONTEXT.md)).
 | When achievements are read                      | `apps/gaming-ingest/src/achievements.ts`                                                                                                      |
 | What turning achievements on or off does        | `apps/gaming-api/src/achievements.ts`                                                                                                         |
 | Steam sync, IGDB matching, cleanup              | `apps/gaming-ingest/src/steam-cron.ts`                                                                                                        |
-| Opting out of Riot, and its journal             | `apps/gaming-api/src/opt-out.ts`                                                                                                              |
+| Opting out of Riot or FACEIT, and the journal   | `apps/gaming-api/src/opt-out.ts`                                                                                                              |
 | What a match card or a profile shows            | `apps/gaming-api/src/matches.ts` and `riot-profile.ts`                                                                                        |
+| What a CS2 card, list or profile holds          | `apps/gaming-api/src/cs2.ts`, and `cs2-public.ts` for `stats-web`                                                                             |
+| FACEIT's syncs                                  | `apps/gaming-ingest/src/faceit.ts`                                                                                                            |
 | Riot syncs, their queues and the backfill       | `apps/gaming-ingest/src`, by [its context](apps/gaming-ingest/CONTEXT.md)                                                                     |
 | A message that asks for a Riot sync             | `apps/gaming-ingest/src/messages.ts`                                                                                                          |
 | A table, an index or a constraint               | `packages/db/src/schema/gaming.ts`, then `pnpm db:generate`                                                                                   |
@@ -55,6 +59,7 @@ nothing ([context](.github/CONTEXT.md)).
 | A new readable route in logs                    | the word lists in `packages/observability/src/route.ts`; until then it logs as `*`                                                            |
 | What a deploy checks, and its order             | `packages/db/scripts/deploy.ts`                                                                                                               |
 | The script that stores Riot accounts in preview | `packages/db/scripts/seed-preview-riot.ts`                                                                                                    |
+| The script that deletes all of FACEIT's data    | `packages/db/scripts/purge-faceit.ts`                                                                                                         |
 | What CI runs                                    | `.github/workflows/ci.yml`                                                                                                                    |
 | Lint, TypeScript, shared versions               | root configs, `packages/tsconfig`, the catalog in `pnpm-workspace.yaml`                                                                       |
 | How large a Worker may be                       | `scripts/check-bundles.ts`                                                                                                                    |
@@ -92,11 +97,14 @@ nothing ([context](.github/CONTEXT.md)).
 - **`RIOT_LINKING_STATUS` of `gaming-api` opens Riot's sign-in**, for links and opt-outs. While it is
   `coming-soon`, `beginLink` and `beginOptOut` answer `PROVIDER_DISABLED`. The one of `stats-web` opens
   the opt-out there and changes what the pages say. Change both together.
+- **`FACEIT_LINKING_STATUS` is the same in all three Workers**, which a deploy checks. While it is
+  `coming-soon`, nobody can sign in at FACEIT, nothing reads it, and nothing of it is shown, also of
+  accounts that are linked. They can still be unlinked, and opt-outs still finish.
 - **`STEAM_LINKING_STATUS` tells the public what is true.** It stays `coming-soon` in
   production until MyTuums lets people link Steam.
 - **Placement belongs on `stats-web`.** Cloudflare ignores it on an RPC callee.
 - **Logged fields are a closed list.** No field exists for a link ID, SteamID,
-  PUUID, display name or URL, and every value is checked again at run time.
+  PUUID, FACEIT ID, display name or URL, and every value is checked again at run time.
 - **TypeScript 7 and 6 are both intentional.** `@typescript/native` is the `tsc`
   every typecheck runs; `typescript` resolves to the TypeScript 6 API that
   typescript-eslint still loads.

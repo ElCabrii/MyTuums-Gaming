@@ -1,4 +1,9 @@
-import { EnvironmentMismatchError, withGamingDb, type Database } from "@mytuums-gaming/db";
+import {
+  EnvironmentMismatchError,
+  withGamingDb,
+  type Database,
+  type schema,
+} from "@mytuums-gaming/db";
 import { emitStructuredEvent, reportBackendFailure } from "@mytuums-gaming/observability";
 import {
   createRiotApiClient,
@@ -161,10 +166,16 @@ export async function askRiot<T>(
 export function reportFailure(
   cause: unknown,
   {
+    event: name = "riot_ingest_failed",
     requestId,
     scope,
     operation,
-  }: { requestId?: string; scope?: RiotSyncMessage["scope"]; operation: string },
+  }: {
+    event?: "riot_ingest_failed" | "faceit_sync_failed";
+    requestId?: string;
+    scope?: RiotSyncMessage["scope"] | typeof schema.FACEIT_SCOPE;
+    operation: string;
+  },
 ): void {
   const event = { service: "gaming-ingest", requestId, scope } as const;
   if (cause instanceof EnvironmentMismatchError) {
@@ -173,14 +184,14 @@ export function reportFailure(
   } else if (cause instanceof ProviderError) {
     emitStructuredEvent({
       ...event,
-      event: "riot_ingest_failed",
+      event: name,
       level: "warn",
-      provider: "riot",
+      provider: cause.provider,
       operation: cause.operation,
       outcome: cause.code,
       status: cause.status,
     });
   } else {
-    reportBackendFailure({ ...event, event: "riot_ingest_failed", operation }, cause);
+    reportBackendFailure({ ...event, event: name, operation }, cause);
   }
 }

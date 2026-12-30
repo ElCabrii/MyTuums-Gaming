@@ -8,8 +8,8 @@ import type {
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { GamingEnv } from "./config.js";
 import { runCron } from "./cron.js";
-import { createInternalService, type Cs2InternalMethod } from "./internal-service.js";
-import { createPublicService, type Cs2PublicMethod } from "./public-service.js";
+import { createInternalService } from "./internal-service.js";
+import { createPublicService } from "./public-service.js";
 
 type Input<Name extends keyof InternalContract> = Parameters<
   NonNullable<InternalContract[Name]>
@@ -21,7 +21,7 @@ type PublicInput<Name extends Exclude<keyof PublicContract, "health">> = Paramet
 /** Bound by MyTuums only. RPC exposes prototype methods, hence one line for each. */
 export class GamingInternalService
   extends WorkerEntrypoint<GamingEnv, GamingInternalProps>
-  implements Required<Omit<InternalContract, Cs2InternalMethod>>
+  implements Required<InternalContract>
 {
   readonly #service = createInternalService(this.env, this.ctx.props);
 
@@ -58,6 +58,15 @@ export class GamingInternalService
   getGameData(call: Call, input: Input<"getGameData">) {
     return this.#service.getGameData(call, input);
   }
+  listCs2Matches(call: Call, input: Input<"listCs2Matches">) {
+    return this.#service.listCs2Matches(call, input);
+  }
+  getCs2MatchCard(call: Call, input: Input<"getCs2MatchCard">) {
+    return this.#service.getCs2MatchCard(call, input);
+  }
+  getSharedCs2Matches(call: Call, input: Input<"getSharedCs2Matches">) {
+    return this.#service.getSharedCs2Matches(call, input);
+  }
   reconcileLinks(call: Call, input: Input<"reconcileLinks">) {
     return this.#service.reconcileLinks(call, input);
   }
@@ -66,7 +75,7 @@ export class GamingInternalService
 /** Bound by stats-web only. */
 export class StatsPublicService
   extends WorkerEntrypoint<GamingEnv, StatsPublicProps>
-  implements Required<Omit<PublicContract, Cs2PublicMethod>>
+  implements Required<PublicContract>
 {
   readonly #service = createPublicService(this.env, this.ctx.props);
 
@@ -90,6 +99,18 @@ export class StatsPublicService
   }
   completeOptOut(call: Call, input: PublicInput<"completeOptOut">) {
     return this.#service.completeOptOut(call, input);
+  }
+  resolveCs2Profile(call: Call, input: PublicInput<"resolveCs2Profile">) {
+    return this.#service.resolveCs2Profile(call, input);
+  }
+  loadCs2ProfilePage(call: Call, input: PublicInput<"loadCs2ProfilePage">) {
+    return this.#service.loadCs2ProfilePage(call, input);
+  }
+  loadCs2MatchPage(call: Call, input: PublicInput<"loadCs2MatchPage">) {
+    return this.#service.loadCs2MatchPage(call, input);
+  }
+  requestCs2Refresh(call: Call, input: PublicInput<"requestCs2Refresh">) {
+    return this.#service.requestCs2Refresh(call, input);
   }
 }
 

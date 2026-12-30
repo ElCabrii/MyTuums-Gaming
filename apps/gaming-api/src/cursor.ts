@@ -41,11 +41,11 @@ function checksum(query: LibraryQuery, { key, externalId }: LibraryPosition): st
     .slice(0, 16);
 }
 
-const encode = (parts: (string | number)[]) =>
+export const encode = (parts: (string | number)[]) =>
   z.util.uint8ArrayToBase64url(new TextEncoder().encode(JSON.stringify(parts)));
 
 /** Null for anything that does not hold these parts. */
-function decode<T>(cursor: string, parts: z.ZodType<T>): T | null {
+export function decode<T>(cursor: string, parts: z.ZodType<T>): T | null {
   try {
     const text = new TextDecoder().decode(z.util.base64urlToUint8Array(cursor));
     return parts.safeParse(JSON.parse(text)).data ?? null;

@@ -18,6 +18,13 @@ const STEAM_CRON = [...SECRETS, "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"];
 const INGEST_SECRETS = [...STEAM_CRON, "RIOT_API_KEY"];
 const RIOT_GAME_KEYS = ["RIOT_LOL_API_KEY", "RIOT_TFT_API_KEY"];
 const RIOT_SIGN_IN = ["RSO_CLIENT_ID", "RSO_PRIVATE_KEY", "PRIVACY_HMAC_KEY"];
+const FACEIT_SECRETS = [
+  "FACEIT_CLIENT_ID",
+  "FACEIT_CLIENT_SECRET",
+  "FACEIT_OPT_OUT_CLIENT_ID",
+  "FACEIT_OPT_OUT_CLIENT_SECRET",
+  "PRIVACY_HMAC_KEY",
+];
 const listed = (names: string[]) =>
   JSON.stringify(names.map((name) => ({ name, type: "secret_text" })));
 const NEVER_DEPLOYED = "✘ [ERROR] The Worker mytuums-gaming-preview-api has no deployments.";
@@ -76,6 +83,8 @@ interface World {
   /** `RIOT_LINKING_STATUS` in the files of the two Workers that have it. */
   apiLinking: string;
   statsLinking: string;
+  /** `FACEIT_LINKING_STATUS` in the files of all three. */
+  faceitLinking: { api: string; ingest: string; stats: string };
   bucket: Answer;
   /** Only those that do not answer as they should. */
   queues: Record<string, Answer>;
@@ -90,6 +99,13 @@ const OPEN = {
   statsLinking: "live",
   secrets: listed([...SECRETS, ...RIOT_SIGN_IN]),
   ingestSecrets: listed([...STEAM_CRON, ...RIOT_GAME_KEYS]),
+} satisfies Partial<World>;
+
+/** So is FACEIT's. */
+const OPEN_FACEIT = {
+  faceitLinking: { api: "live", ingest: "live", stats: "live" },
+  secrets: listed([...SECRETS, ...FACEIT_SECRETS]),
+  ingestSecrets: listed([...INGEST_SECRETS, "FACEIT_API_KEY"]),
 } satisfies Partial<World>;
 
 /** A world where a deploy succeeds, changed by `change`, and what was done to it. */
@@ -107,6 +123,7 @@ function pretend(change: Partial<World> = {}) {
     ingestSecrets: listed(INGEST_SECRETS),
     apiLinking: "coming-soon",
     statsLinking: "coming-soon",
+    faceitLinking: { api: "coming-soon", ingest: "coming-soon", stats: "coming-soon" },
     bucket: "",
     queues: {},
     audience: "a".repeat(64),
@@ -177,7 +194,7 @@ function pretend(change: Partial<World> = {}) {
       switch (app) {
         case "gaming-ingest":
           return {
-            vars: {},
+            vars: { FACEIT_LINKING_STATUS: world.faceitLinking.ingest },
             secrets: { required: STEAM_CRON },
             r2_buckets: [],
             queues: {
@@ -190,7 +207,10 @@ function pretend(change: Partial<World> = {}) {
           };
         case "gaming-api":
           return {
-            vars: { RIOT_LINKING_STATUS: world.apiLinking },
+            vars: {
+              RIOT_LINKING_STATUS: world.apiLinking,
+              FACEIT_LINKING_STATUS: world.faceitLinking.api,
+            },
             secrets: { required: SECRETS },
             r2_buckets: [bucket("state")],
             queues: { producers: [interactive] },
@@ -201,6 +221,7 @@ function pretend(change: Partial<World> = {}) {
               ACCESS_AUDIENCE: world.audience,
               STATS_ORIGIN: "https://stats.example.test",
               RIOT_LINKING_STATUS: world.statsLinking,
+              FACEIT_LINKING_STATUS: world.faceitLinking.stats,
             },
             secrets: undefined,
             r2_buckets: [],
@@ -576,7 +597,7 @@ describe("before anything changes, a deploy refuses", () => {
     [
       "a Riot sign-in that only gaming-api opens",
       { apiLinking: "live", secrets: listed([...SECRETS, ...RIOT_SIGN_IN]) },
-      /"live" in apps\/gaming-api\S+ and "coming-soon" in that of apps\/stats-web/,
+      /RIOT_LINKING_STATUS is "live" in apps\/gaming-api and "coming-soon" in apps\/stats-web/,
     ],
     [
       "a Riot sign-in that only stats-web offers",
@@ -586,12 +607,32 @@ describe("before anything changes, a deploy refuses", () => {
     [
       "an unknown RIOT_LINKING_STATUS",
       { apiLinking: "open", statsLinking: "open" },
-      /Set both to coming-soon or both to live/,
+      /Set all to coming-soon or all to live/,
     ],
     [
       "an open Riot sign-in without its secrets",
       { ...OPEN, secrets: listed([...SECRETS, "RSO_CLIENT_ID"]) },
       /-api has no RSO_PRIVATE_KEY, PRIVACY_HMAC_KEY\./,
+    ],
+    [
+      "a FACEIT that gaming-ingest would never read",
+      { ...OPEN_FACEIT, faceitLinking: { api: "live", ingest: "coming-soon", stats: "live" } },
+      /FACEIT_LINKING_STATUS is "live" in \S+ and "coming-soon" in apps\/gaming-ingest and "live"/,
+    ],
+    [
+      "a FACEIT that only stats-web closes",
+      { ...OPEN_FACEIT, faceitLinking: { api: "live", ingest: "live", stats: "coming-soon" } },
+      /FACEIT_LINKING_STATUS .*"coming-soon" in apps\/stats-web/,
+    ],
+    [
+      "an open FACEIT sign-in without its secrets",
+      { ...OPEN_FACEIT, secrets: listed([...SECRETS, "FACEIT_CLIENT_ID", "FACEIT_CLIENT_SECRET"]) },
+      /-api has no FACEIT_OPT_OUT_CLIENT_ID, FACEIT_OPT_OUT_CLIENT_SECRET, PRIVACY_HMAC_KEY\./,
+    ],
+    [
+      "an open FACEIT sign-in without the key of its Data API",
+      { ...OPEN_FACEIT, ingestSecrets: listed(INGEST_SECRETS) },
+      /-ingest has no FACEIT_API_KEY\./,
     ],
     [
       "missing queues, all of them at once",
@@ -648,6 +689,7 @@ describe("before anything changes, a deploy refuses", () => {
 });
 
 test.each<[string, Partial<World>]>([
+  ["an open FACEIT sign-in, while Riot's is closed,", OPEN_FACEIT],
   ["an open Riot sign-in, with its three secrets and a key for each game,", OPEN],
   [
     "a closed one with a key for each game and none for both",
@@ -673,12 +715,12 @@ test("a dry run makes every check, shows what is live and planned, and changes n
       "migrations to run: 0004_next, 0005_last",
     ]),
   );
-  expect(printed.filter((line) => line.startsWith("ok: "))).toHaveLength(11);
+  expect(printed.filter((line) => line.startsWith("ok: "))).toHaveLength(12);
   expect(printed.filter((line) => line.startsWith("would: "))).toHaveLength(7);
 
   printed.length = 0;
   const unready = pretend({ audience: "", versions: { v1: running("writes-blocked", "on") } });
-  await expect(deploy(dryRun, unready.system)).rejects.toThrow(/2 of 11 checks failed/);
+  await expect(deploy(dryRun, unready.system)).rejects.toThrow(/2 of 12 checks failed/);
   expect(printed.filter((line) => line.startsWith("BLOCKED: "))).toHaveLength(2);
   expect(printed.join("\n")).toContain("MAINTENANCE_MODE:<live>");
   expect([...ready.changes, ...unready.changes]).toEqual([]);

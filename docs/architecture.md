@@ -38,11 +38,13 @@ flowchart LR
   Ingest --> Backfill[RiotBackfill Workflow]
   Ingest --> Pool
   Ingest --> Riot
+  Ingest --> FACEIT
   Ingest --> Steam
   Ingest --> IGDB
   Api -- a sync is due --> Queues
   Api -- opt-outs --> Journal[(R2)]
   Api -- sign-in --> Riot
+  Api -- sign-in --> FACEIT
   Api -- sign-in --> Steam
 ```
 
@@ -95,18 +97,22 @@ Riot differs in three ways. Its proof is a code, which Gaming
 after the commit. And the link ends an earlier [opt-out](#opting-out) of that account. A Riot
 profile starts hidden, until its owner asks for a public one.
 
+FACEIT is like Riot, with [a code of its own](security.md#faceit-sign-in), but sends no message: the Cron
+finds the new account within a minute. Somebody who links again an account that they already hold gets
+its present nickname and a new sync.
+
 An unlink deletes the player's side of each match, and each match that no linked player is
-left in.
+left in. A CS2 map is stored once for each linked player, so theirs go and no one else's changes.
 
 ## Opting out
 
 **Source of truth:** `apps/gaming-api/src/opt-out.ts`
 
-Anyone can remove their Riot account from the public site, without an account on MyTuums.
+Anyone can remove their Riot or FACEIT account from the public site, without an account on MyTuums.
 
-1. `beginOptOut` returns Riot's sign-in address. Nothing is stored: the `state` is
+1. `beginOptOut` returns the sign-in address of Riot or FACEIT. Nothing is stored: the `state` is
    [signed](security.md#opting-out), and lasts 30 minutes.
-2. `completeOptOut` exchanges Riot's code, and so learns whose account it is.
+2. `completeOptOut` exchanges the code, and so learns whose account it is.
 3. It writes the opt-out to the journal in R2. From here on it will happen.
 4. One transaction stores the hash of the account in `suppression`. If the account is linked, it
    also ends the link, deletes the account and its matches, and raises `privacy_epoch`, which
@@ -116,7 +122,8 @@ Anyone can remove their Riot account from the public site, without an account on
 
 Each minute, the Cron of `gaming-api` compares the journal with `suppression` and carries out what is missing: an
 opt-out that was cut off after step 3, or all of those that a restored database has forgotten. An
-account that was linked again since is left alone.
+account that was linked again since is left alone. Each provider has its own part of the journal, and both
+are read even while a sign-in is closed.
 
 ## A Riot profile
 
@@ -129,6 +136,17 @@ linked or read last has it. The other methods ask by account, and check again th
 
 A refresh, by its owner or by a visitor, makes the account and its games due at once, and then
 nobody can ask again for 15 minutes.
+
+## A CS2 profile
+
+**Source of truth:** `apps/gaming-api/src/cs2-public.ts`, `apps/gaming-api/src/cs2.ts`
+
+It works like a Riot profile, with methods of its own. `resolveCs2Profile` finds it by the FACEIT nickname, in its
+exact case. A nickname can pass from one player to another, so two accounts may have the same one until both are read
+again. Only the one that was linked or read last counts: when it is not public, the address is a 404,
+also if the other one is public.
+
+`stats-web` has no page for it yet.
 
 ## A page of the public site
 
@@ -172,7 +190,7 @@ cause is in Gaming's logs, and never in the error that the caller sees.
 
 Each private Worker has one. That of `gaming-api` only finishes [opt-outs](#opting-out), up to ten a
 minute, because the journal and its key are there. That of `gaming-ingest` first queues what is due of
-[Riot](#reading-riot), and then runs five steps. One that fails does not stop the next.
+[Riot](#reading-riot). Then it [reads FACEIT](#reading-faceit), and beside that runs five steps. One that fails does not stop the next.
 
 1. **Steam.** It leases up to 40 due syncs for five minutes, then asks Steam for five
    libraries at a time and stores what changed. An account is read once a day. The full list
@@ -189,7 +207,7 @@ minute, because the journal and its key are there. That of `gaming-ingest` first
    know is asked about again after 30 days.
 4. **Deletions.** Ended links go after 90 days, used sign-in nonces after one, and
    libraries once they have been private for seven days.
-5. **Old matches.** Matches and rank points go after 13 months.
+5. **Old matches.** Matches, CS2 maps, and points of the rank and Elo charts go after 13 months.
 
 The last two, and the opt-outs, also run while the providers are paused.
 
@@ -228,3 +246,29 @@ the answer said of the limits. A run waits up to a minute for its turn, and then
 queue. A backfill sleeps instead.
 
 No database connection stays open while Riot is asked.
+
+## Reading FACEIT
+
+**Source of truth:** `apps/gaming-ingest/src/faceit.ts`, `packages/providers/src/faceit-api.ts`
+
+An account has one row in `account_sync`, and is read once a day. There is no queue and no
+coordinator: one run of the Cron at a time asks one question after the other, which stays far below
+what FACEIT allows.
+
+1. **The claim.** A run takes an advisory lock, and leaves when another one still holds a lease. It leases
+   up to 40 due accounts for three minutes. An account that a person has just linked or refreshed comes first.
+2. **The account.** FACEIT gives the nickname, level, Elo and region, then the lifetime numbers.
+3. **The maps** since the last one we hold, with a day more, or the last 13 months for a first sync. They come
+   100 at a time, and three times at most. Each is the player's own line, and nothing of anyone else is read.
+4. **The transaction.** It stores the numbers, the Elo of the day and the new maps. It drops them all when
+   the account was unlinked, paused or linked again in the meantime.
+
+A run begins no account after 40 seconds, and gives back the leases of the rest. When FACEIT is down, the run ends.
+When it answers that we ask too much, or refuses our key, every run waits: for as long as FACEIT says, or five
+minutes, and an hour at most. That pause is a lease on one row, which the claim respects.
+
+When FACEIT says that it does not know an account, nothing is deleted yet: it is asked again a day later. When it says
+so twice in a row, the numbers and maps are deleted, and the link stays for its owner to end. A refresh does not count as the second
+time. A `404` that is not JSON comes from a gateway, and counts as a failure like any other.
+
+No database connection stays open while FACEIT is asked.
