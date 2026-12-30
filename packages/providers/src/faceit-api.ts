@@ -1,7 +1,7 @@
 import * as z from "zod";
 import {
   assertLoopbackOrigin,
-  fetchCappedJson,
+  fetchCappedResponse,
   ProviderError,
   stripNul,
   type FetchImpl,
@@ -42,16 +42,20 @@ const playerSchema = z.object({
     })
     .optional(),
 });
-const lifetimeSchema = z.object({
-  lifetime: z.object({
-    // Not "Total Matches", which leaves out those without extended statistics.
-    Matches: number.pipe(z.int32()),
-    "Win Rate %": percent,
-    "Average Headshots %": percent,
-    // Not "K/D Ratio", which is the sum of every match's.
-    "Average K/D Ratio": number,
-  }),
-});
+/** Null when FACEIT garbled it: the level, the Elo and the maps are worth storing without it. */
+const lifetimeSchema = z
+  .object({
+    lifetime: z.object({
+      // Not "Total Matches", which leaves out those without extended statistics.
+      Matches: number.pipe(z.int32()),
+      "Win Rate %": percent,
+      "Average Headshots %": percent,
+      // Not "K/D Ratio", which is the sum of every match's.
+      "Average K/D Ratio": number,
+    }),
+  })
+  .nullable()
+  .catch(null);
 /**
  * One map from the player's own side. `Team` holds the nickname of its captain, and `Winner` can be
  * the ID of a player: neither may be read, here or anywhere.
@@ -73,7 +77,7 @@ const matchSchema = z
       Assists: whole,
       "Headshots %": percent,
       MVPs: whole,
-      ADR: number.optional(),
+      ADR: number.nullish().catch(null),
     }),
   })
   .transform(({ stats }) => {
@@ -136,20 +140,22 @@ export function createFaceitApiClient({
     path: string,
     schema: z.ZodType<T>,
   ): Promise<T | null> {
+    const { text, status } = await fetchCappedResponse({
+      provider: "faceit",
+      operation,
+      url: `${baseUrl ?? FACEIT_API_ORIGIN}/players/${encodeURIComponent(playerId)}${path}`,
+      headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
+      timeoutMs: TIMEOUT_MS,
+      maxBytes: MAX_BYTES,
+      acceptStatus: 404,
+      fetchImpl,
+    });
     try {
-      return await fetchCappedJson({
-        provider: "faceit",
-        operation,
-        url: `${baseUrl ?? FACEIT_API_ORIGIN}/players/${encodeURIComponent(playerId)}${path}`,
-        headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
-        timeoutMs: TIMEOUT_MS,
-        maxBytes: MAX_BYTES,
-        fetchImpl,
-        schema,
-      });
-    } catch (error) {
-      if (error instanceof ProviderError && error.status === 404) return null;
-      throw error;
+      // A 404 that is no JSON comes from a gateway in front of FACEIT, and says nothing of the player.
+      const body: unknown = JSON.parse(text);
+      return status === 404 ? null : schema.parse(body);
+    } catch {
+      throw new ProviderError({ provider: "faceit", operation, code: "BAD_RESPONSE", status });
     }
   }
 
@@ -196,12 +202,15 @@ export function createFaceitApiClient({
         limit: String(PAGE_SIZE),
         offset: String(offset),
       });
+      const operation = "matches";
       const path = `/games/cs2/stats?${query.toString()}`;
-      const items = (await read("matches", playerId, path, matchesSchema))?.items ?? [];
-      return {
-        matches: items.filter((item) => item !== null),
-        isLast: items.length < PAGE_SIZE,
-      };
+      const items = (await read(operation, playerId, path, matchesSchema))?.items ?? [];
+      const matches = items.filter((item) => item !== null);
+      // FACEIT has changed its lines, which must not pass for a player without new maps.
+      if (items.length > 0 && matches.length === 0) {
+        throw new ProviderError({ provider: "faceit", operation, code: "BAD_RESPONSE" });
+      }
+      return { matches, isLast: items.length < PAGE_SIZE };
     },
   };
 }

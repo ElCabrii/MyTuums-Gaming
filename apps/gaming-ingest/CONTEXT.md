@@ -64,6 +64,9 @@ in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the
 - **A `429`, a `503` or a refused key pauses FACEIT for everybody**: `pauseLane` puts the lease `queued` on one
   row, for as long as FACEIT says. Any other outage ends the run. An answer that is wrong for one account
   costs only that account its turn.
+- **Only the second `not_found` in a row deletes what is stored of a FACEIT account**, and a refresh
+  (`priority_tier` 0) is never the second. One stray `404` would otherwise cost 13 months that FACEIT does not
+  give back.
 - **A sync of FACEIT drops its answer when `rev` has moved**: the account was linked again, or paused,
   while FACEIT was asked.
 - **Never ask FACEIT for `/history`, `/matches/{id}` or its statistics**, which name everyone in a match.

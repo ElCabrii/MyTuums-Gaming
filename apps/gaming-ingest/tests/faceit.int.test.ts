@@ -215,22 +215,79 @@ describe("a sync", () => {
     expect(await count(cs2EloSnapshot)).toBe(0);
   });
 
-  test("deletes everything of an account that FACEIT has closed, and keeps its link", async () => {
+  test("deletes everything once FACEIT misses an account twice in a row, and keeps its link", async () => {
     const id = await link("player");
     await sync();
-    expect(await count(cs2Match)).toBe(5);
-    await inDb((db) =>
-      db
-        .update(platformAccount)
-        .set({ providerAccountId: PLAYERS.closed })
-        .where(eq(platformAccount.id, id)),
-    );
-    await makeDue(id);
-    await sync();
-    for (const table of [cs2Profile, cs2EloSnapshot, cs2Match]) expect(await count(table)).toBe(0);
+    const missing = () => Promise.resolve(Response.json({ errors: [] }, { status: 404 }));
+    const readAgain = async (answer: typeof during) => {
+      during = answer;
+      await makeDue(id);
+      await sync();
+    };
+    const stored = async () => [
+      await count(cs2Profile),
+      await count(cs2EloSnapshot),
+      await count(cs2Match),
+    ];
+
+    await readAgain(missing);
+    const row = await syncRow(id);
+    expect(row).toMatchObject({ sourceState: "not_found", failures: 0 });
+    expect(row?.nextSyncAt?.getTime()).toBeGreaterThan(Date.now() + DAY_MS - MINUTE_MS);
+    expect(await stored()).toEqual([1, 1, 5]);
+
+    // Found again, so the next miss is a first one.
+    await readAgain(undefined);
+    expect(await syncRow(id)).toMatchObject({ sourceState: "visible", failures: 0 });
+    await readAgain(missing);
+    expect(await stored()).toEqual([1, 1, 5]);
+
+    // Somebody who refreshes minutes later does not make it the second.
+    await inDb((db) => db.update(accountSync).set({ priorityTier: 0 }));
+    await readAgain(missing);
+    expect(await stored()).toEqual([1, 1, 5]);
+
+    const before = await accountRow(id);
+    await readAgain(missing);
+    expect(await stored()).toEqual([0, 0, 0]);
     expect(await syncRow(id)).toMatchObject({ sourceState: "not_found", failures: 0 });
     // Its cached pages go too.
-    expect(await accountRow(id)).toMatchObject({ rev: 3 });
+    expect(await accountRow(id)).toMatchObject({ rev: (before?.rev ?? 0) + 1 });
+  });
+
+  test("takes the 404 of a gateway for a failure, and deletes nothing", async () => {
+    const id = await link("player");
+    await sync();
+    during = () => Promise.resolve(new Response("<html>no route</html>", { status: 404 }));
+    for (const failures of [1, 2]) {
+      await makeDue(id);
+      await sync();
+      expect(await syncRow(id)).toMatchObject({
+        sourceState: "visible",
+        failures,
+        lastErrorCode: "BAD_RESPONSE",
+      });
+    }
+    expect((await syncRow(id))?.nextSyncAt?.getTime()).toBeLessThan(Date.now() + 15 * MINUTE_MS);
+    expect([await count(cs2Profile), await count(cs2Match)]).toEqual([1, 5]);
+  });
+
+  test("keeps the lifetime numbers when FACEIT garbles them, and stores the rest", async () => {
+    const id = await link("player");
+    await sync();
+    await inDb(async (db) => {
+      await db.delete(cs2Match);
+      await db.update(cs2Profile).set({ elo: 1 });
+    });
+    during = (path) =>
+      Promise.resolve(path === "/stats/cs2" ? Response.json({ lifetime: {} }) : undefined);
+    await makeDue(id);
+    await sync();
+    expect(await syncRow(id)).toMatchObject({ sourceState: "visible", failures: 0 });
+    expect(await inDb((db) => db.select().from(cs2Profile))).toMatchObject([
+      { elo: 1688, matches: 394, kdRatio: 1.34 },
+    ]);
+    expect(await count(cs2Match)).toBe(5);
   });
 
   test("drops the answer of an account that was paused, linked again or unlinked meanwhile", async () => {

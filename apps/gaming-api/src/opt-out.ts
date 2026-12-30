@@ -242,7 +242,14 @@ interface ReplayContext {
  */
 export async function replayOptOuts(context: ReplayContext): Promise<void> {
   // Whatever is open now: a promise made before a provider was closed still holds.
-  for (const provider of ["riot", "faceit"] as const) await replayOf(provider, context);
+  const runs: Promise<void>[] = [];
+  for (const provider of ["riot", "faceit"] as const) {
+    const run = replayOf(provider, context);
+    runs.push(run);
+    // One that fails does not stop the other, and is reported once both have run.
+    await run.catch(() => {});
+  }
+  await Promise.all(runs);
 }
 
 async function replayOf(

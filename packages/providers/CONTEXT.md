@@ -51,7 +51,9 @@ security".
   can be the ID of a player. A test looks for both in what is returned.
 - **FACEIT's lifetime numbers are `Matches` and `Average K/D Ratio`**, not `Total Matches` and `K/D Ratio`, which
   count something else. Percentages are rounded, because MyTuums refuses one that is not whole.
-- **A map that FACEIT garbled is skipped**, and the page still counts as full, so the next one is read.
+- **A map that FACEIT garbled is skipped**, and the page still counts as full, so the next one is read. A page
+  without one good line is an error. Lifetime numbers that are garbled are null.
+- **A `404` of FACEIT means "missing" only when it is JSON.** Any other comes from a gateway.
 - **`getAccountByRiotId` is for the seed script of preview alone.** A name proves nothing: people link
   by signing in.
 - **An account and its matches can be on different hosts.** `RIOT_PLATFORMS` says which.

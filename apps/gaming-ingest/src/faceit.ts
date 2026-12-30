@@ -59,6 +59,8 @@ export function claimFaceit(db: Database) {
         playerId: platformAccount.providerAccountId,
         rev: platformAccount.rev,
         failures: accountSync.failures,
+        sourceState: accountSync.sourceState,
+        priorityTier: accountSync.priorityTier,
       })
       .from(accountSync)
       .innerJoin(platformAccount, eq(platformAccount.id, accountSync.platformAccountId))
@@ -141,8 +143,8 @@ async function store(
     .update(platformAccount)
     .set({ displayName: nickname, searchKey: nickname })
     .where(eq(platformAccount.id, accountId));
-  const none = { matches: null, winRatePercent: null, headshotPercent: null, kdRatio: null };
-  const profile = { level, elo, region, ...(lifetime ?? none) };
+  // Without lifetime numbers in the answer, those that are stored stay.
+  const profile = { level, elo, region, ...lifetime };
   await tx
     .insert(cs2Profile)
     .values({ platformAccountId: accountId, ...profile })
@@ -191,12 +193,15 @@ async function askFaceit(faceit: FaceitApiClient, claim: Claim): Promise<Reading
 }
 
 function storeReading(db: Database, claim: Claim, reading: Reading | null): Promise<void> {
-  const { accountId } = claim;
+  const { accountId, sourceState, priorityTier } = claim;
+  // FACEIT can say so by mistake, so only the second time in a row counts. A refresh does not: it can
+  // come minutes after the first time.
+  const isClosed = !reading && sourceState === "not_found" && priorityTier > 0;
   return db.transaction((tx) =>
     finish(tx, claim, async () => {
       if (reading) await store(tx, accountId, reading);
-      else {
-        // FACEIT closed the account. The link stays, for its owner to end.
+      else if (isClosed) {
+        // The link stays, for its owner to end.
         for (const table of [cs2Profile, cs2EloSnapshot, cs2Match]) {
           await tx.delete(table).where(eq(table.platformAccountId, accountId));
         }

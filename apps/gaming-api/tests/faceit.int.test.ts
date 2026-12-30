@@ -655,4 +655,15 @@ describe("opting out", () => {
       { linkId: player.linkId },
     ]);
   });
+
+  test("the Cron still repeats FACEIT's when Riot's part of the journal fails", async () => {
+    expect(await optOut("player")).toEqual({ status: "done" });
+    await inDb((db) => db.delete(suppression));
+    const { STATE_BUCKET: journal } = env;
+    vi.spyOn(journal, "list").mockImplementationOnce(() => Promise.reject(new Error("R2 is down")));
+    const before = logged.length;
+    await runCron(env);
+    expect(await count(suppression)).toBe(1);
+    expect(logged.slice(before).join()).toContain('"event":"opt_out_replay_failed"');
+  });
 });

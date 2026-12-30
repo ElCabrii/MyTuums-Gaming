@@ -267,6 +267,8 @@ A run begins no account after 40 seconds, and gives back the leases of the rest.
 When it answers that we ask too much, or refuses our key, every run waits: for as long as FACEIT says, or five
 minutes, and an hour at most. That pause is a lease on one row, which the claim respects.
 
-When FACEIT no longer knows an account, its numbers and maps are deleted, and the link stays for its owner to end.
+When FACEIT says that it does not know an account, nothing is deleted yet: it is asked again a day later. When it says
+so twice in a row, the numbers and maps are deleted, and the link stays for its owner to end. A refresh does not count as the second
+time. A `404` that is not JSON comes from a gateway, and counts as a failure like any other.
 
 No database connection stays open while FACEIT is asked.

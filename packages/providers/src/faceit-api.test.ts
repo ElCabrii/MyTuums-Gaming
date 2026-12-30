@@ -115,13 +115,45 @@ it("skips a line that FACEIT garbled, and keeps the others of its page", async (
     { Kills: "" },
     { "Match Finished At": 1_798_000_000 },
     { "Match Id": "../../me" },
-    { "Match Id": "1-last", ADR: undefined },
+    { "Match Id": "1-absent", ADR: undefined },
+    { "Match Id": "1-null", ADR: null },
+    { "Match Id": "1-empty", ADR: "" },
   );
   const { matches } = await client.getMatches(PLAYERS.player, { from: LONG_AGO, offset: 0 });
   expect(matches.map(({ roomId, adr }) => [roomId, adr])).toEqual([
     ["1-first", 88.4],
-    ["1-last", null],
+    ["1-absent", null],
+    ["1-null", null],
+    ["1-empty", null],
   ]);
+});
+
+it("refuses a page of which no line can be read, unlike an empty one", async () => {
+  const read = (client: FaceitApiClient) =>
+    client.getMatches(PLAYERS.player, { from: LONG_AGO, offset: 0 });
+  await expect(read(page({ Kills: "many" }, { Rounds: null }))).rejects.toMatchObject({
+    message: "faceit matches failed: BAD_RESPONSE",
+  });
+  expect(await read(page())).toEqual({ matches: [], isLast: true });
+});
+
+it("goes without lifetime numbers that FACEIT garbled", async () => {
+  const lifetime = { Matches: "394", "Win Rate %": "52", "Average Headshots %": "47" };
+  expect(await clientThatReads({ lifetime }).getLifetime(PLAYERS.player)).toBeNull();
+});
+
+it("takes a 404 for a missing player only when it is JSON, as FACEIT's own are", async () => {
+  const clientOf = (body: string) =>
+    createFaceitApiClient({
+      apiKey: "mock-key",
+      fetchImpl: () => Promise.resolve(new Response(body, { status: 404 })),
+    });
+  expect(await clientOf('{"errors":[]}').getPlayer(PLAYERS.player)).toBeNull();
+  for (const body of ["<html>no route</html>", ""]) {
+    await expect(clientOf(body).getPlayer(PLAYERS.player)).rejects.toMatchObject({
+      message: "faceit player failed: BAD_RESPONSE (404)",
+    });
+  }
 });
 
 it("counts the rounds of the other side, and never fewer than none", async () => {
