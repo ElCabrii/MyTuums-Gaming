@@ -3,17 +3,27 @@ import { Layout } from "../components/layout.js";
 import { ContactLink, TextLink } from "../components/ui.js";
 import { formatDate } from "../format.js";
 import { m } from "../paraglide/messages.js";
-import { LEGAL_UPDATED, MYTUUMS_ORIGIN, PATHS, type PageContext } from "../site.js";
+import { LEGAL_UPDATED, MYTUUMS_ORIGIN, openSources, PATHS, type PageContext } from "../site.js";
+
+const SERVICE = {
+  none: m.terms_service_soon_text,
+  steam: m.terms_service_text,
+  riot: m.terms_service_riot_text,
+  faceit: m.terms_service_faceit_text,
+  all: m.terms_service_all_text,
+};
 
 export function TermsPage(context: PageContext) {
-  const { locale, isSteamLive, isRiotLive } = context;
+  const { locale, isFaceitLive } = context;
   const o = { locale };
   const title = m.terms_title(undefined, o);
   return (
     <Layout
       {...context}
       title={m.terms_page_title(undefined, o)}
-      description={m.terms_description(undefined, o)}
+      description={
+        isFaceitLive ? m.terms_description_faceit(undefined, o) : m.terms_description(undefined, o)
+      }
       path={PATHS.terms}
     >
       <Document
@@ -27,17 +37,21 @@ export function TermsPage(context: PageContext) {
         }
       >
         <Section title={m.terms_service_title(undefined, o)}>
-          <p>
-            {isRiotLive
-              ? m.terms_service_riot_text(undefined, o)
-              : isSteamLive
-                ? m.terms_service_text(undefined, o)
-                : m.terms_service_soon_text(undefined, o)}
-          </p>
+          <p>{SERVICE[openSources(context)](undefined, o)}</p>
           <p>{m.terms_service_basis(undefined, o)}</p>
         </Section>
-        <Section title={m.terms_riot_title(undefined, o)}>
-          <p>{m.terms_riot_text(undefined, o)}</p>
+        <Section
+          title={
+            isFaceitLive
+              ? m.terms_riot_title_faceit(undefined, o)
+              : m.terms_riot_title(undefined, o)
+          }
+        >
+          <p>
+            {isFaceitLive
+              ? m.terms_riot_text_faceit(undefined, o)
+              : m.terms_riot_text(undefined, o)}
+          </p>
         </Section>
         <Section title={m.terms_profiles_title(undefined, o)}>
           <p>{m.terms_profiles_text(undefined, o)}</p>
@@ -55,7 +69,11 @@ export function TermsPage(context: PageContext) {
           />
         </Section>
         <Section title={m.terms_accuracy_title(undefined, o)}>
-          <p>{m.terms_accuracy_text(undefined, o)}</p>
+          <p>
+            {isFaceitLive
+              ? m.terms_accuracy_text_faceit(undefined, o)
+              : m.terms_accuracy_text(undefined, o)}
+          </p>
         </Section>
         <Section title={m.terms_warranty_title(undefined, o)}>
           <p>{m.terms_warranty_text(undefined, o)}</p>

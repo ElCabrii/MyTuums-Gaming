@@ -358,7 +358,7 @@ move too: its trigger is still there. The other way round is safe, and both sync
 
 **Once `stats-web` sends `provider: "faceit"`, never roll `gaming-api` back to a version before contract
 `1.7.0`.** An older one ignores the field, and would take a FACEIT opt-out for one of Riot. `stats-web` sends it
-once it has the pages of CS2.
+as soon as `FACEIT_LINKING_STATUS` is `live`.
 
 To stop FACEIT, no rollback is needed: set `FACEIT_LINKING_STATUS` to `coming-soon` in all three wrangler files, and
 deploy.
@@ -469,7 +469,7 @@ One pull request, with all of this:
       `secrets.required`.
 - [ ] `apps/stats-web/wrangler.<environment>.jsonc`: `RIOT_LINKING_STATUS` is `live`, which opens the
       opt-out and changes what the pages say, and `PUBLIC_PROFILE_SCOPE` is `opted-in`, which opens
-      the public profiles. Preview has the second one already.
+      the public profiles. Preview has the second one already, and production too once FACEIT is open.
 - [ ] `apps/stats-web/src/site.ts`: `LEGAL_UPDATED` is the day of the production deploy.
 - [ ] The two tests that pin `coming-soon` until then, `apps/gaming-api/src/wrangler-config.test.ts`
       and `apps/stats-web/tests/wrangler.test.ts`, the one that pins the secrets of `gaming-ingest`,
@@ -495,9 +495,10 @@ linked stay. The Cron still finishes the journal as long as `PRIVACY_HMAC_KEY` i
 
 ## Open FACEIT linking
 
-FACEIT is built and closed. Do this for preview, try it there, and then for production. **Not before
-`stats-web` has the pages of CS2**, with its opt-out, and names FACEIT in the privacy notice: people must be able to read what is
-stored, and to opt out, from the first link on.
+FACEIT is built and closed. Do this for preview, try it there, and then for production. The status of `stats-web` opens the
+pages of CS2 and the opt-out, and names FACEIT on the home page and in the terms. The privacy notice describes FACEIT already, and
+stops saying that its linking is closed. People must be able to opt out from the first link on. The deploy replaces `stats-web` last, so **nobody links before it has ended**:
+MyTuums offers FACEIT only after that.
 
 Before any change:
 
@@ -523,7 +524,8 @@ One pull request, with all of this:
 
 - [ ] `FACEIT_LINKING_STATUS` is `live` in the `wrangler.<environment>.jsonc` of all three Workers.
 - [ ] The five names of `gaming-api` and the one of `gaming-ingest` are in their `secrets.required`.
-- [ ] Production: `PUBLIC_PROFILE_SCOPE` of `stats-web` is `opted-in`. Riot stays closed by its own status.
+- [ ] Production: `PUBLIC_PROFILE_SCOPE` of `stats-web` is `opted-in`. Riot stays closed by its own status,
+      its public pages included.
 - [ ] `apps/stats-web/src/site.ts`: `LEGAL_UPDATED` is the day of the production deploy.
 - [ ] The three tests that pin `coming-soon` until then, `apps/gaming-api/src/wrangler-config.test.ts`,
       `apps/gaming-ingest/src/wrangler-config.test.ts` and `apps/stats-web/tests/wrangler.test.ts`, and the new names in
@@ -537,11 +539,16 @@ Then:
 - [ ] Preview only: look at the `Cache-Control` and `ratelimit-*` headers of the Data API. The terms forbid keeping an answer
       longer than its cache header says. If one is short, **decide again before production opens**
       ([open question 5](../TRD.md#open-questions)).
-- [ ] Try a refresh, a public profile, and an opt-out.
+- [ ] Make the profile public, open it at `/cs2/<nickname>` in the exact case, open one of its matches, and refresh it.
+- [ ] Read `/legal/privacy`, `/legal/terms` and `/opt-out` in both languages: each names FACEIT, and
+      the first no longer says that its linking is closed.
+- [ ] Opt out at `/opt-out`, once in each language: FACEIT has one return address, and the answer must be in the language
+      of the start. The page of the profile is a 404 at once. Within a day, the link and its posted cards are gone from MyTuums.
 
 Back to `coming-soon`, in all three files, closes everything at the next deploy: the sign-in, the syncs, the public pages,
-and what MyTuums is told. The accounts stay linked, and what is stored stays until its 13 months end. People can still unlink,
-but can only write to us to opt out.
+and what MyTuums is told. The accounts stay linked, and what is stored stays until its 13 months end. People can still unlink.
+Whoever has no account on MyTuums can then only write to us to opt out. The privacy notice still describes FACEIT's data, and
+says that its linking is closed. `LEGAL_UPDATED` is the day of that deploy.
 
 ## If FACEIT ends our access
 
@@ -572,6 +579,8 @@ it goes, in this order:
 5. **Check.** Run it once more without `--apply`: every count is 0. The [logs](#logs) show no `faceit_sync_completed`.
 6. Take the names of FACEIT's secrets out of `secrets.required` of both Workers and deploy. Then delete the
    secrets, but not `PRIVACY_HMAC_KEY`, and the clients in App Studio.
+7. **Only now, and once no backup holds the accounts**, may FACEIT leave the privacy notice, `apps/stats-web/src/pages/privacy.tsx`.
+   Until then it must say what is stored.
 
 A backup still holds the accounts until it expires. After any restore from one, run both purges again before anybody can reach the
 service. Preview has its own database: do the same there.

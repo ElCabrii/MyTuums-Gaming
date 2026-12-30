@@ -33,6 +33,7 @@ type Site = {
   origin: string;
   isSteamLive: boolean;
   isRiotLive: boolean;
+  isFaceitLive: boolean;
   assets: StatsEnv["ASSETS"];
   gaming: StatsEnv["GAMING_PUBLIC"];
   refreshLimit: StatsEnv["REFRESH_LIMIT"];
@@ -53,7 +54,7 @@ export function createApp(site: Site) {
     riotToken,
     version,
   } = site;
-  const { isSteamLive, isRiotLive } = site;
+  const { isSteamLive, isRiotLive, isFaceitLive } = site;
   const app = new Hono<AppEnv>();
   const isProduction = environment === "production";
 
@@ -67,6 +68,7 @@ export function createApp(site: Site) {
     environment,
     isSteamLive,
     isRiotLive,
+    isFaceitLive,
   });
   /** The one 404. It never says why, and never echoes the address. */
   const notFound = (c: AppContext, locale: Locale) =>
@@ -112,7 +114,8 @@ export function createApp(site: Site) {
     };
     const release = version?.id ?? "local";
     addProfiles(pages, { ...live, scope, release, refreshLimit, pageLimit });
-    addOptOut(pages, { ...live, refreshLimit });
+    addOptOut(pages, { ...live, provider: "riot", refreshLimit });
+    addOptOut(pages, { ...live, provider: "faceit", refreshLimit });
 
     if (locale === "fr") pages.get("*", (c) => notFound(c, locale));
     app.route(locale === "en" ? "/" : "/fr", pages);

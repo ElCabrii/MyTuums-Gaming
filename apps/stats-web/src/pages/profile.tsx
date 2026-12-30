@@ -4,27 +4,13 @@ import {
   type ProfilePageDto,
 } from "@mytuums-gaming/contract";
 import { Layout } from "../components/layout.js";
+import { MatchList } from "../components/match-list.js";
 import { MatchRow } from "../components/match-row.js";
 import { RankChart, weeklyHistory } from "../components/rank-chart.js";
 import { RiotIdText } from "../components/riot-id.js";
-import {
-  Badge,
-  BUTTON,
-  CARD,
-  CONTAINER,
-  GHOST,
-  PrimaryLink,
-  SECONDARY,
-  TooltipBox,
-} from "../components/ui.js";
-import {
-  formatQueue,
-  formatRecord,
-  formatTier,
-  formatTime,
-  GAME_NAMES,
-  MAIN_QUEUE,
-} from "../format.js";
+import { Sync } from "../components/sync.js";
+import { CARD, CONTAINER, PrimaryLink } from "../components/ui.js";
+import { formatQueue, formatRecord, formatTier, GAME_NAMES, MAIN_QUEUE } from "../format.js";
 import { m } from "../paraglide/messages.js";
 import { MYTUUMS_REGISTER, type PageContext } from "../site.js";
 
@@ -35,35 +21,6 @@ type ProfileProps = PageContext & {
   /** Decides whether the refresh is open. A cached page must not outlive `nextRefreshAt`. */
   now: Date;
 };
-
-/** Posts to the address of the profile itself, so that reloading the answer opens the profile. */
-function RefreshForm({ profile, locale, now }: Pick<ProfileProps, "profile" | "locale" | "now">) {
-  const o = { locale };
-  const { status, lastSyncedAt, nextRefreshAt } = profile.sync;
-  const isUpdating = status === "queued" || status === "running";
-  const isWaiting = nextRefreshAt !== null && Date.parse(nextRefreshAt) > now.getTime();
-  const isOpen = !isUpdating && !isWaiting;
-  const time = lastSyncedAt && formatTime(lastSyncedAt, locale);
-  const note = isUpdating
-    ? m.profile_updating_note(undefined, o)
-    : isWaiting
-      ? m.profile_refresh_wait({ next: formatTime(nextRefreshAt, locale) }, o)
-      : time && m.profile_updated({ time }, o);
-  return (
-    <form method="post" action={canonicalStatsPath(profile, locale)} class="tip relative">
-      {/* Not `disabled`, which would keep a keyboard from the reason. */}
-      <button
-        type={isOpen ? "submit" : "button"}
-        aria-disabled={isOpen ? undefined : "true"}
-        aria-describedby={note ? "tip-refresh" : undefined}
-        class={`tip-trigger ${BUTTON} ${SECONDARY} aria-disabled:cursor-default aria-disabled:opacity-50`}
-      >
-        {isUpdating ? m.profile_updating(undefined, o) : m.profile_refresh(undefined, o)}
-      </button>
-      {note && <TooltipBox id="tip-refresh">{note}</TooltipBox>}
-    </form>
-  );
-}
 
 /** The main queue with its chart, then the others by their rank alone. */
 function Ranks({ profile, locale }: Pick<ProfileProps, "profile" | "locale">) {
@@ -122,6 +79,7 @@ export function ProfilePage({ profile, cursor, now, ...context }: ProfileProps) 
   const gameTitle = GAME_NAMES[game];
   const player = { name: gameName, tag: tagLine, game: gameTitle };
   const path = canonicalStatsPath(profile);
+  const localPath = canonicalStatsPath(profile, locale);
 
   return (
     <Layout
@@ -145,12 +103,7 @@ export function ProfilePage({ profile, cursor, now, ...context }: ProfileProps) 
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            {sync.status === "failed" && (
-              <Badge id="tip-sync" tooltip={m.profile_failed_note(undefined, o)}>
-                {m.profile_failed(undefined, o)}
-              </Badge>
-            )}
-            <RefreshForm {...{ profile, locale, now }} />
+            <Sync path={localPath} {...{ sync, locale, now }} />
             <PrimaryLink href={MYTUUMS_REGISTER}>{m.create_account(undefined, o)}</PrimaryLink>
           </div>
         </div>
@@ -161,36 +114,17 @@ export function ProfilePage({ profile, cursor, now, ...context }: ProfileProps) 
         ) : (
           <div class="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
             <Ranks {...{ profile, locale }} />
-            <section class={`${CARD} p-4 sm:p-5`}>
-              <h2 class="mb-2 font-medium">{m.sample_matches_title(undefined, o)}</h2>
-              {recentMatches.length ? (
-                <ul class="-mx-2">
-                  {recentMatches.map((match) => (
-                    <MatchRow
-                      match={match}
-                      locale={locale}
-                      href={canonicalMatchPath(profile, match.matchId, locale)}
-                    />
-                  ))}
-                </ul>
-              ) : (
-                <p class="text-muted-foreground text-sm">{m.profile_no_matches(undefined, o)}</p>
-              )}
-              {(cursor ?? nextCursor) && (
-                <nav class="mt-2 -ml-3 flex flex-wrap">
-                  {cursor && (
-                    <a href={canonicalStatsPath(profile, locale)} class={`${BUTTON} ${GHOST}`}>
-                      {m.profile_latest(undefined, o)}
-                    </a>
-                  )}
-                  {nextCursor && (
-                    <a href={`?cursor=${nextCursor}`} class={`${BUTTON} ${GHOST}`}>
-                      {m.profile_older(undefined, o)}
-                    </a>
-                  )}
-                </nav>
-              )}
-            </section>
+            <MatchList
+              rows={recentMatches.map((match) => (
+                <MatchRow
+                  match={match}
+                  locale={locale}
+                  href={canonicalMatchPath(profile, match.matchId, locale)}
+                />
+              ))}
+              path={localPath}
+              {...{ cursor, nextCursor, locale }}
+            />
           </div>
         )}
       </div>

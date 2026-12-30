@@ -6,7 +6,7 @@ export const MYTUUMS_REGISTER = `${MYTUUMS_ORIGIN}/register`;
 /** Its first tab has the gaming accounts. */
 export const MYTUUMS_SETTINGS = `${MYTUUMS_ORIGIN}/settings/account`;
 export const CONTACT_EMAIL = "contact@mytuums.com";
-export const LEGAL_UPDATED = "2026-12-27T00:00:00.000Z";
+export const LEGAL_UPDATED = "2026-12-30T00:00:00.000Z";
 
 /**
  * Riot's required notice, word for word from developer.riotgames.com/policies/general
@@ -23,7 +23,17 @@ export type PageContext = {
   isSteamLive: boolean;
   /** The same for Riot's sign-in, for links and opt-outs. */
   isRiotLive: boolean;
+  /** The same for FACEIT's. */
+  isFaceitLive: boolean;
 };
+
+/** Which accounts can be linked, for the texts that name them. Steam opens before the others. */
+export function openSources({ isSteamLive, isRiotLive, isFaceitLive }: PageContext) {
+  if (isRiotLive && isFaceitLive) return "all";
+  if (isRiotLive) return "riot";
+  if (isFaceitLive) return "faceit";
+  return isSteamLive ? "steam" : "none";
+}
 
 /** English paths; `localizePath` adds `/fr`. */
 export const PATHS = {

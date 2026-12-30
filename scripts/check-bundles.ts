@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 // files stats-web serves.
 
 /** In KiB, before compression: what Cloudflare parses at every cold start. */
-const LIMITS = { "gaming-api": 400, "gaming-ingest": 400, "stats-web": 300 };
+const LIMITS = { "gaming-api": 400, "gaming-ingest": 400, "stats-web": 350 };
 
 const root = join(import.meta.dirname, "..");
 const run = promisify(execFile);

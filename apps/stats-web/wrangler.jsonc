@@ -44,8 +44,8 @@
     "STEAM_LINKING_STATUS": "live",
     // Set it to "live" together with that of gaming-api, and move LEGAL_UPDATED in src/site.ts.
     "RIOT_LINKING_STATUS": "coming-soon",
-    // The other two are "live" locally. This one follows once the pages of CS2 are here (step G2b).
-    "FACEIT_LINKING_STATUS": "coming-soon",
+    // The same in all three Workers. It opens the pages of CS2 and the opt-out through FACEIT.
+    "FACEIT_LINKING_STATUS": "live",
     "RIOT_VERIFY_TOKEN": "",
   },
   "observability": {

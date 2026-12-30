@@ -4,11 +4,22 @@ import { Layout } from "../components/layout.js";
 import { ContactLink, TextLink } from "../components/ui.js";
 import { formatDate } from "../format.js";
 import { m } from "../paraglide/messages.js";
-import { LEGAL_UPDATED, MYTUUMS_ORIGIN, PATHS, type PageContext } from "../site.js";
+import { LEGAL_UPDATED, MYTUUMS_ORIGIN, openSources, PATHS, type PageContext } from "../site.js";
 
-/** The Article 14 GDPR notice. Keep it in step with TRD.md: retention, sources, scope. */
+const TODAY = {
+  none: m.privacy_today_soon_text,
+  steam: m.privacy_today_text,
+  riot: m.privacy_today_riot_text,
+  faceit: m.privacy_today_faceit_text,
+  all: m.privacy_today_all_text,
+};
+
+/**
+ * The Article 14 GDPR notice. Keep it in step with TRD.md: retention, sources, scope. Riot and FACEIT are
+ * described whatever their flags: closing one stops its syncs, and what it brought stays stored.
+ */
 export function PrivacyPage(context: PageContext) {
-  const { locale, isSteamLive, isRiotLive } = context;
+  const { locale, isFaceitLive } = context;
   const o = { locale };
   const title = m.privacy_title(undefined, o);
   return (
@@ -32,13 +43,8 @@ export function PrivacyPage(context: PageContext) {
         }
       >
         <Section title={m.privacy_today_title(undefined, o)}>
-          <p>
-            {isRiotLive
-              ? m.privacy_today_riot_text(undefined, o)
-              : isSteamLive
-                ? m.privacy_today_text(undefined, o)
-                : m.privacy_today_soon_text(undefined, o)}
-          </p>
+          <p>{TODAY[openSources(context)](undefined, o)}</p>
+          {!isFaceitLive && <p>{m.privacy_today_faceit_closed(undefined, o)}</p>}
         </Section>
 
         <Section title={m.privacy_controller_title(undefined, o)}>
@@ -60,6 +66,9 @@ export function PrivacyPage(context: PageContext) {
               </Term>,
               <Term name={m.privacy_data_riot_name(undefined, o)}>
                 {m.privacy_data_riot(undefined, o)}
+              </Term>,
+              <Term name={m.privacy_data_faceit_name(undefined, o)}>
+                {m.privacy_data_faceit(undefined, o)} {m.privacy_data_faceit_unasked(undefined, o)}
               </Term>,
               <Term name={m.privacy_data_you_name(undefined, o)}>
                 {m.privacy_data_you(undefined, o)}
@@ -117,6 +126,10 @@ export function PrivacyPage(context: PageContext) {
                 <TextLink href="https://www.riotgames.com/en/privacy-notice">
                   {m.privacy_who_riot_link(undefined, o)}
                 </TextLink>
+                ,{" "}
+                <TextLink href="https://www.faceit.com/en/privacy">
+                  {m.privacy_who_faceit_link(undefined, o)}
+                </TextLink>
                 .
               </Term>,
             ]}
@@ -125,6 +138,7 @@ export function PrivacyPage(context: PageContext) {
 
         <Section title={m.privacy_transfer_title(undefined, o)}>
           <p>{m.privacy_transfer_text(undefined, o)}</p>
+          <p>{m.privacy_transfer_faceit(undefined, o)}</p>
         </Section>
 
         <Section title={m.privacy_keep_title(undefined, o)}>
@@ -135,6 +149,9 @@ export function PrivacyPage(context: PageContext) {
               </Term>,
               <Term name={m.privacy_keep_riot_name(undefined, o)}>
                 {m.privacy_keep_riot(undefined, o)}
+              </Term>,
+              <Term name={m.privacy_keep_faceit_name(undefined, o)}>
+                {m.privacy_keep_faceit(undefined, o)}
               </Term>,
               <Term name={m.privacy_keep_nonce_name(undefined, o)}>
                 {m.privacy_keep_nonce(undefined, o)}

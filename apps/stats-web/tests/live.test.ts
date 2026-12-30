@@ -1,6 +1,9 @@
 import {
+  canonicalCs2MatchPath,
+  canonicalCs2Path,
   canonicalMatchPath,
   canonicalStatsPath,
+  faceitOptOutPath,
   localizePath,
   optOutPath,
   type Locale,
@@ -10,6 +13,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StatsEnv } from "../src/env.js";
 import { createHandler } from "../src/handler.js";
+import { cs2Match, cs2MatchPage, cs2Profile, NICKNAME } from "./cs2-fixtures.js";
 import { lolMatch, lolProfile, matchPage, NOW, PLAYER } from "./riot-fixtures.js";
 import { PRODUCTION } from "./support.js";
 
@@ -21,14 +25,15 @@ const player = { ...PLAYER, game: "lol" } as const;
 const profilePath = (locale: Locale = "en") => canonicalStatsPath(player, locale);
 const MATCH_ID = lolMatch().matchId;
 const matchPath = (locale: Locale = "en") => canonicalMatchPath(player, MATCH_ID, locale);
+const cs2Path = (locale: Locale = "en") => canonicalCs2Path(NICKNAME, locale);
+const CS2_MATCH_ID = cs2Match().matchId;
+const cs2MatchPath = (locale: Locale = "en") =>
+  canonicalCs2MatchPath(NICKNAME, CS2_MATCH_ID, locale);
 const RIOT = "https://auth.riotgames.com/authorize?state=synthetic";
 const STATE = "s".repeat(40);
 const unavailable = { ok: false, error: { code: "UNAVAILABLE" } } as const;
 
-/** In the contract since 1.7.0, and no page asks for them yet. */
-type Cs2PublicMethod =
-  "resolveCs2Profile" | "loadCs2ProfilePage" | "loadCs2MatchPage" | "requestCs2Refresh";
-type Gaming = Required<Omit<StatsPublicService, Cs2PublicMethod>>;
+type Gaming = Required<StatsPublicService>;
 let isPublic: boolean;
 type Version = { rev: number; privacyEpoch: number };
 let version: Version;
@@ -74,6 +79,29 @@ const gaming: Gaming = {
     isPublic = false;
     return Promise.resolve({ ok: true, data: { status: "done" } });
   },
+  resolveCs2Profile: (_, { nickname }) =>
+    Promise.resolve({
+      ok: true,
+      data:
+        isPublic && nickname === NICKNAME
+          ? { decision: "ok", accountId: "c".repeat(16), ...version }
+          : { decision: "not_found" },
+    }),
+  loadCs2ProfilePage: (_, { cursor }) =>
+    Promise.resolve(
+      cursor === "forged"
+        ? { ok: false, error: { code: "BAD_CURSOR" } }
+        : { ok: true, data: { status: "ok", ...version, data: cs2Profile({ sync }) } },
+    ),
+  loadCs2MatchPage: (_, { matchId }) =>
+    Promise.resolve({
+      ok: true,
+      data:
+        matchId === CS2_MATCH_ID
+          ? { status: "ok", ...version, data: cs2MatchPage(cs2Match()) }
+          : { status: "not_found" },
+    }),
+  requestCs2Refresh: () => Promise.resolve({ ok: true, data: { status: "queued" } }),
 };
 const recorded = new Proxy(gaming, {
   get: (target, name: keyof Gaming) => {
@@ -86,6 +114,7 @@ const LIVE: StatsEnv = {
   PUBLIC_PROFILE_SCOPE: "opted-in",
   STEAM_LINKING_STATUS: "live",
   RIOT_LINKING_STATUS: "live",
+  FACEIT_LINKING_STATUS: "live",
   GAMING_PUBLIC: recorded,
   REFRESH_LIMIT: { limit: () => Promise.resolve({ success: isWithinLimit }) },
   PAGE_LIMIT: { limit: () => Promise.resolve({ success: isWithinPageLimit }) },
@@ -142,29 +171,52 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("while the scope is sample", () => {
-  const closed = createHandler({ ...LIVE, PUBLIC_PROFILE_SCOPE: "sample" });
+const riotPages = { profile: profilePath, match: matchPath };
+const cs2Pages = { profile: cs2Path, match: cs2MatchPath };
+describe.each([
+  { why: "the scope is sample", change: { PUBLIC_PROFILE_SCOPE: "sample" }, game: riotPages },
+  { why: "the scope is sample", change: { PUBLIC_PROFILE_SCOPE: "sample" }, game: cs2Pages },
+  // Production after FACEIT has opened, and before Riot does.
+  { why: "Riot is closed", change: { RIOT_LINKING_STATUS: "coming-soon" }, game: riotPages },
+  { why: "FACEIT is closed", change: { FACEIT_LINKING_STATUS: "coming-soon" }, game: cs2Pages },
+])("while $why in production", ({ change: closing, game }) => {
+  const closed = createHandler({ ...LIVE, ...closing });
   it.each(LOCALES)("answers 404 in %s and never asks gaming-api", async (locale) => {
     const init = { method: "POST", headers: { origin: ORIGIN } };
-    for (const response of [
-      await visit(profilePath(locale), undefined, closed),
-      await visit(matchPath(locale), undefined, closed),
-      await visit(profilePath(locale), init, closed),
-    ]) {
+    const unknown = await (await visit(localizePath("/nobody", locale), undefined, closed)).text();
+    for (const [path, options] of [
+      [game.profile(locale), undefined],
+      [game.match(locale), undefined],
+      [game.profile(locale), init],
+    ] as const) {
+      const response = await visit(path, options, closed);
       expect(response.status).toBe(404);
+      expect(await response.text()).toBe(unknown);
       expect(calls).toEqual([]);
     }
   });
 });
 
+it("closes one provider and leaves the other open", async () => {
+  const status = async (path: string, change: Partial<StatsEnv>) =>
+    (await visit(path, undefined, createHandler({ ...LIVE, ...change }))).status;
+  expect(await status(cs2Path(), { RIOT_LINKING_STATUS: "coming-soon" })).toBe(200);
+  expect(await status(profilePath(), { FACEIT_LINKING_STATUS: "coming-soon" })).toBe(200);
+  // Outside production, the accounts of the seed script are shown before Riot has approved.
+  const test = { ENVIRONMENT: "test", RIOT_LINKING_STATUS: "coming-soon" };
+  expect(await status(profilePath(), test)).toBe(200);
+});
+
 describe.each(LOCALES)("a public profile in %s", (locale) => {
   it.each([
-    { page: "profile", path: profilePath(locale), load: "loadProfilePage" },
-    { page: "match", path: matchPath(locale), load: "loadMatchPage" },
-  ])("asks the gate before it reads the cached $page", async ({ path, load }) => {
+    { gate: "resolveProfile", path: profilePath(locale), load: "loadProfilePage" },
+    { gate: "resolveProfile", path: matchPath(locale), load: "loadMatchPage" },
+    { gate: "resolveCs2Profile", path: cs2Path(locale), load: "loadCs2ProfilePage" },
+    { gate: "resolveCs2Profile", path: cs2MatchPath(locale), load: "loadCs2MatchPage" },
+  ])("asks $gate before it reads what $load gave", async ({ gate, path, load }) => {
     const first = await visit(path);
     expect(first.status).toBe(200);
-    expect(calls).toEqual(["resolveProfile", load]);
+    expect(calls).toEqual([gate, load]);
     const page = await first.text();
     expect(page).toContain(`<html lang="${locale}">`);
     expect(page).toContain('<meta name="robots" content="noindex, nofollow"/>');
@@ -172,13 +224,13 @@ describe.each(LOCALES)("a public profile in %s", (locale) => {
     const second = await visit(path);
     expect(second.status).toBe(200);
     expect(await second.text()).toBe(page);
-    expect(calls).toEqual(["resolveProfile"]);
+    expect(calls).toEqual([gate]);
 
     // An opt-out, a pause and an unlink all look like this. The cache is still warm.
     isPublic = false;
     const gone = await visit(path);
     expect(gone.status).toBe(404);
-    expect(calls).toEqual(["resolveProfile"]);
+    expect(calls).toEqual([gate]);
     const unknown = await visit(localizePath("/lol/euw/nobody-EUW", locale));
     expect(await gone.text()).toBe(await unknown.text());
   });
@@ -195,17 +247,36 @@ describe.each(LOCALES)("a public profile in %s", (locale) => {
       expect(calls).toEqual(["resolveProfile"]);
     }
   });
+
+  // A redirect or a 410 would tell that the player was renamed, and to what.
+  it("answers the one 404 for a FACEIT nickname in another case, and for its matches", async () => {
+    const other = NICKNAME.toLowerCase();
+    const unknown = await (await visit(localizePath("/nobody", locale))).text();
+    for (const path of [
+      canonicalCs2Path(other, locale),
+      canonicalCs2MatchPath(other, CS2_MATCH_ID, locale),
+    ]) {
+      const response = await visit(path);
+      expect(response.status).toBe(404);
+      expect(response.headers.get("location")).toBeNull();
+      expect(await response.text()).toBe(unknown);
+      expect(calls).toEqual(["resolveCs2Profile"]);
+    }
+  });
 });
 
 describe("the cache", () => {
-  it("serves nothing from before a sync or an opt-out", async () => {
-    await visit(profilePath());
+  it.each([
+    { path: profilePath(), load: "loadProfilePage" },
+    { path: cs2Path(), load: "loadCs2ProfilePage" },
+  ])("serves nothing of $path from before a sync or an opt-out", async ({ path, load }) => {
+    await visit(path);
     for (const change of [{ rev: 2 }, { privacyEpoch: 1 }]) {
       version = { ...version, ...change };
-      await visit(profilePath());
-      expect(calls).toContain("loadProfilePage");
-      await visit(profilePath());
-      expect(calls).not.toContain("loadProfilePage");
+      await visit(path);
+      expect(calls).toContain(load);
+      await visit(path);
+      expect(calls).not.toContain(load);
     }
   });
 
@@ -269,6 +340,8 @@ describe("the limit of the look-ups", () => {
   it.each([
     { page: "profile", path: profilePath() },
     { page: "match", path: matchPath() },
+    { page: "CS2 profile", path: cs2Path() },
+    { page: "CS2 match", path: cs2MatchPath() },
   ])("refuses a $page before gaming-api is asked, cached or not", async ({ path }) => {
     isWithinPageLimit = false;
     const response = await visit(path);
@@ -288,9 +361,9 @@ describe("the limit of the look-ups", () => {
     expect(calls).toEqual([]);
   });
 
-  it("refuses a refresh too, which looks the player up", async () => {
+  it.each([profilePath(), cs2Path()])("refuses a refresh of %s too", async (path) => {
     isWithinPageLimit = false;
-    expect((await post(profilePath())).status).toBe(429);
+    expect((await post(path)).status).toBe(429);
     expect(calls).toEqual([]);
   });
 
@@ -312,6 +385,11 @@ describe("an address that leads nowhere", () => {
     { what: "an unknown region", path: "/lol/moon/Name-TAG", asked: 0 },
     { what: "no Riot ID", path: "/tft/euw/%E0%A4%A", asked: 0 },
     { what: "a slash at the end", path: `${profilePath()}/`, asked: 0 },
+    { what: "a map of somebody else", path: `${cs2Path()}/match/1-other`, asked: 2 },
+    { what: "a CS2 cursor that is refused", path: `${cs2Path()}?cursor=forged`, asked: 2 },
+    { what: "a CS2 cursor of another form", path: `${cs2Path()}?cursor=%3Cb%3E`, asked: 0 },
+    { what: "no FACEIT nickname", path: "/cs2/%3Cb%3E", asked: 0 },
+    { what: "no FACEIT map", path: `${cs2Path()}/match/1-room.12`, asked: 0 },
   ])("$what is a 404", async ({ path, asked }) => {
     expect((await visit(path)).status).toBe(404);
     expect(calls).toHaveLength(asked);
@@ -323,17 +401,47 @@ it("says that it cannot answer, and never 404, when gaming-api does not", async 
     () => Promise.resolve(unavailable),
     () => Promise.reject(new Error("synthetic secret")),
   ]) {
-    change = { resolveProfile };
-    const response = await visit(profilePath("fr"));
-    expect(response.status).toBe(503);
-    expect(await response.text()).toContain("Réessayez dans une minute");
+    change = { resolveProfile, resolveCs2Profile: resolveProfile };
+    for (const path of [profilePath("fr"), cs2Path("fr")]) {
+      const response = await visit(path);
+      expect(response.status).toBe(503);
+      expect(await response.text()).toContain("Réessayez dans une minute");
+    }
   }
 });
 
 it("lists no player, match or opt-out step in the sitemap", async () => {
   const sitemap = await (await site(new Request(`${ORIGIN}/sitemap.xml`))).text();
   expect(sitemap.match(/<loc>/g)).toHaveLength(8);
-  expect(sitemap).not.toMatch(/\/(lol|tft)\/|\/opt-out\//);
+  expect(sitemap).not.toMatch(/\/(lol|tft|cs2)\/|\/opt-out\//);
+});
+
+describe("the public refresh of CS2", () => {
+  it.each(LOCALES)("asks for a sync, and opens the profile again in %s", async (locale) => {
+    const response = await post(cs2Path(locale));
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(cs2Path(locale));
+    expect(calls).toEqual(["resolveCs2Profile", "requestCs2Refresh"]);
+  });
+
+  it("refuses another site, and an address that asks too often", async () => {
+    for (const origin of ["https://evil.example", "null", null])
+      expect((await post(cs2Path(), {}, origin)).status).toBe(403);
+    isWithinLimit = false;
+    const response = await post(cs2Path());
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("60");
+    expect(calls).toEqual([]);
+  });
+
+  it("is a 404 for a hidden profile, and says so when nothing was asked for", async () => {
+    change.requestCs2Refresh = () => Promise.resolve(unavailable);
+    expect((await post(cs2Path())).status).toBe(503);
+    change.requestCs2Refresh = () => Promise.resolve({ ok: true, data: { status: "not_found" } });
+    expect((await post(cs2Path())).status).toBe(404);
+    isPublic = false;
+    expect((await post(cs2Path())).status).toBe(404);
+  });
 });
 
 describe("the public refresh", () => {
@@ -401,7 +509,7 @@ describe.each(LOCALES)("the opt-out in %s", (locale) => {
     const response = await visit(start);
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe(RIOT);
-    expect(beginOptOut.mock.lastCall?.[1]).toEqual({ locale });
+    expect(beginOptOut.mock.lastCall?.[1]).toEqual({ locale, provider: "riot" });
     for (const code of ["PROVIDER_DISABLED", "MAINTENANCE"] as const) {
       change.beginOptOut = () => Promise.resolve({ ok: false, error: { code } });
       expect((await visit(start)).status).toBe(503);
@@ -437,7 +545,7 @@ describe.each(LOCALES)("the opt-out in %s", (locale) => {
     const response = await post(callback, proof);
     expect(response.status).toBe(200);
     expect(await response.text()).toMatch(/request is complete|demande est/);
-    expect(completeOptOut.mock.lastCall?.[1]).toEqual(proof);
+    expect(completeOptOut.mock.lastCall?.[1]).toEqual({ ...proof, provider: "riot" });
     expect(cache.size).toBe(1);
     expect((await visit(profilePath(locale))).status).toBe(404);
   });
@@ -490,6 +598,91 @@ describe.each(LOCALES)("the opt-out in %s", (locale) => {
     for (const path of [start, callback]) {
       expect((await visit(path, undefined, closed)).status).toBe(404);
       const init = { method: "POST", headers: { origin: ORIGIN } };
+      expect((await visit(path, init, closed)).status).toBe(405);
+    }
+    expect(calls).toEqual([]);
+  });
+});
+
+// FACEIT has one return address, so only the state says which language the person came from.
+describe.each(LOCALES)("the opt-out through FACEIT that began in %s", (locale) => {
+  const start = faceitOptOutPath("start", locale);
+  const callback = faceitOptOutPath("callback");
+  const iss = "https://api.faceit.com/auth";
+  const proof = { code: "synthetic code+/=", state: `${locale}.${STATE}`, iss };
+  const redeemed = { provider: "faceit", code: proof.code, state: proof.state, issuer: iss };
+  const lang = `<html lang="${locale}">`;
+
+  it("starts at FACEIT", async () => {
+    const beginOptOut = vi.fn(gaming.beginOptOut);
+    change = { beginOptOut };
+    expect((await visit(start)).status).toBe(302);
+    expect(beginOptOut.mock.lastCall?.[1]).toEqual({ locale, provider: "faceit" });
+    change.beginOptOut = () =>
+      Promise.resolve({ ok: false, error: { code: "PROVIDER_DISABLED" } } as const);
+    const closed = await visit(start);
+    expect(closed.status).toBe(503);
+    expect(await closed.text()).toMatch(/FACEIT sign-in is unavailable|connexion FACEIT est indis/);
+  });
+
+  it("asks before it removes anything, in the language of the state", async () => {
+    const response = await visit(`${callback}?${new URLSearchParams(proof).toString()}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("referrer-policy")).toBe("same-origin");
+    expect(calls).toEqual([]);
+    const page = await response.text();
+    expect(page).toContain(lang);
+    expect(page).toMatch(/Remove your FACEIT data\?|Retirer vos données FACEIT\u202f\?/);
+    expect(page).toContain(`<form method="post" action="${callback}"`);
+    expect(page).toContain(`name="iss" value="${iss}"`);
+    expect(page).toContain(`href="${optOutPath("info", locale)}"`);
+  });
+
+  it("removes the profile at once, although its page is cached", async () => {
+    const completeOptOut = vi.fn(gaming.completeOptOut);
+    change = { completeOptOut };
+    expect((await visit(cs2Path(locale))).status).toBe(200);
+    const response = await post(callback, proof);
+    expect(response.status).toBe(200);
+    const page = await response.text();
+    expect(page).toContain(lang);
+    expect(page).toContain("Counter-Strike 2");
+    expect(completeOptOut.mock.lastCall?.[1]).toEqual(redeemed);
+    expect((await visit(cs2Path(locale))).status).toBe(404);
+  });
+
+  it("answers in the same language when it did not work", async () => {
+    const cancelled = await visit(`${callback}?error=access_denied&state=${proof.state}`);
+    expect(await cancelled.text()).toContain(lang);
+    expect(calls).toEqual([]);
+    change.completeOptOut = () => Promise.resolve({ ok: true, data: { status: "expired" } });
+    expect(await (await post(callback, proof)).text()).toContain(lang);
+    change.completeOptOut = () => Promise.resolve(unavailable);
+    const failed = await post(callback, proof);
+    expect(failed.status).toBe(503);
+    expect(await failed.text()).toContain(lang);
+  });
+
+  it("refuses the form of another site, and an address that asks too often", async () => {
+    for (const origin of ["https://evil.example", "null", null])
+      expect((await post(callback, proof, origin)).status).toBe(403);
+    const limit = vi.fn(() => Promise.resolve({ success: false }));
+    const counted = createHandler({ ...LIVE, REFRESH_LIMIT: { limit } });
+    const headers = { origin: ORIGIN, "cf-connecting-ip": "2001:db8:abcd:12::1" };
+    const init = { method: "POST", headers, body: new URLSearchParams(proof) };
+    const response = await visit(callback, init, counted);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("60");
+    expect(await response.text()).toContain(lang);
+    expect(limit).toHaveBeenCalledExactlyOnceWith({ key: "opt-out:2001:db8:abcd:12::/64" });
+    expect(calls).toEqual([]);
+  });
+
+  it("has no address while FACEIT is not open, whatever Riot is", async () => {
+    const closed = createHandler({ ...LIVE, FACEIT_LINKING_STATUS: "coming-soon" });
+    const init = { method: "POST", headers: { origin: ORIGIN } };
+    for (const path of [start, callback]) {
+      expect((await visit(path, undefined, closed)).status).toBe(404);
       expect((await visit(path, init, closed)).status).toBe(405);
     }
     expect(calls).toEqual([]);

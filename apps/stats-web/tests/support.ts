@@ -20,6 +20,7 @@ export const PRODUCTION: StatsEnv = {
   PUBLIC_PROFILE_SCOPE: "sample",
   STEAM_LINKING_STATUS: "coming-soon",
   RIOT_LINKING_STATUS: "coming-soon",
+  FACEIT_LINKING_STATUS: "coming-soon",
 };
 
 export const TEAM = "https://synthetic-team.cloudflareaccess.com";
@@ -35,6 +36,7 @@ export const PREVIEW: StatsEnv = {
   PUBLIC_PROFILE_SCOPE: "opted-in",
   STEAM_LINKING_STATUS: "live",
   RIOT_LINKING_STATUS: "coming-soon",
+  FACEIT_LINKING_STATUS: "coming-soon",
 };
 
 /** The texts, and the attributes a person or a search engine reads, that join words with a sign. */

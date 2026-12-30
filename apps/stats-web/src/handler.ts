@@ -35,9 +35,12 @@ function configure(env: StatsEnv, fetchKeys?: typeof fetch) {
   const riotLinking = env.RIOT_LINKING_STATUS;
   if (riotLinking !== "coming-soon" && riotLinking !== "live")
     throw new Error("RIOT_LINKING_STATUS must be coming-soon or live.");
-  // No text says that Riot works and Steam does not.
-  if (riotLinking === "live" && steamLinking !== "live")
-    throw new Error("Riot linking cannot open before Steam linking.");
+  const faceitLinking = env.FACEIT_LINKING_STATUS;
+  if (faceitLinking !== "coming-soon" && faceitLinking !== "live")
+    throw new Error("FACEIT_LINKING_STATUS must be coming-soon or live.");
+  // No text says that Riot or FACEIT works and Steam does not.
+  if ((riotLinking === "live" || faceitLinking === "live") && steamLinking !== "live")
+    throw new Error("Riot and FACEIT linking cannot open before Steam linking.");
   return {
     environment,
     authorize: isOpen
@@ -53,6 +56,7 @@ function configure(env: StatsEnv, fetchKeys?: typeof fetch) {
       origin: env.STATS_ORIGIN,
       isSteamLive: steamLinking === "live",
       isRiotLive: riotLinking === "live",
+      isFaceitLive: faceitLinking === "live",
       assets: env.ASSETS,
       gaming: env.GAMING_PUBLIC,
       refreshLimit: env.REFRESH_LIMIT,
@@ -77,7 +81,7 @@ export function createHandler(env: StatsEnv, fetchKeys?: typeof fetch) {
     if (new URL(request.url).origin !== env.STATS_ORIGIN) return refuse(404, "Not found");
     site ??= configure(env, fetchKeys);
     if (!(await site.authorize(request))) return refuse(403, "Forbidden");
-    // The app knows the two addresses that take a POST, and refuses it anywhere else.
+    // The app knows the few addresses that take a POST, and refuses it anywhere else.
     if (!["GET", "HEAD", "POST"].includes(request.method))
       return refuse(405, "Method not allowed", { allow: "GET, HEAD" });
     return site.app.fetch(request, bindings);
@@ -110,7 +114,7 @@ export function createHandler(env: StatsEnv, fetchKeys?: typeof fetch) {
 
     const headers = new Headers(response.headers);
     for (const [name, value] of Object.entries(SECURITY_HEADERS))
-      // The one header that a page may choose: an address with Riot's code needs a stricter one.
+      // The one header that a page may choose: an address with a sign-in code needs a stricter one.
       if (name !== "referrer-policy" || !headers.has(name)) headers.set(name, value);
     headers.set("x-request-id", requestId);
     if (env.ENVIRONMENT !== "production" || response.status >= 400)

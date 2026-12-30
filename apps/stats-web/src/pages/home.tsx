@@ -3,26 +3,39 @@ import { Layout } from "../components/layout.js";
 import { SteamLogo } from "../components/logo.js";
 import { RankChart } from "../components/rank-chart.js";
 import { Badge, CARD, CONTAINER, Icon, InfoTooltip, PrimaryLink } from "../components/ui.js";
-import { GAME_NAMES } from "../format.js";
+import { CS2_NAME, GAME_NAMES } from "../format.js";
 import { m } from "../paraglide/messages.js";
 import { SAMPLES } from "../sample-data.js";
 import {
   MYTUUMS_ORIGIN,
   MYTUUMS_REGISTER,
   MYTUUMS_SETTINGS,
+  openSources,
   PATHS,
   SITE_NAME,
   type PageContext,
 } from "../site.js";
 
+const DESCRIPTIONS = {
+  none: m.home_description_soon,
+  steam: m.home_description,
+  riot: m.home_description_riot,
+  faceit: m.home_description_faceit,
+  all: m.home_description_all,
+};
+const LINKING = {
+  none: m.home_linking_text,
+  steam: m.home_linking_text,
+  riot: m.home_linking_text_riot,
+  faceit: m.home_linking_text_faceit,
+  all: m.home_linking_text_all,
+};
+
 export function HomePage(context: PageContext) {
-  const { locale, origin, isSteamLive, isRiotLive } = context;
+  const { locale, origin, isSteamLive, isRiotLive, isFaceitLive } = context;
   const o = { locale };
-  const description = isRiotLive
-    ? m.home_description_riot(undefined, o)
-    : isSteamLive
-      ? m.home_description(undefined, o)
-      : m.home_description_soon(undefined, o);
+  const sources = openSources(context);
+  const description = DESCRIPTIONS[sources](undefined, o);
   const riot = {
     action: m.home_see_sample(undefined, o),
     ...(!isRiotLive && {
@@ -52,6 +65,16 @@ export function HomePage(context: PageContext) {
           badge: m.home_soon(undefined, o),
           reason: m.home_steam_soon(undefined, o),
         },
+    ...(isFaceitLive
+      ? [
+          {
+            id: "cs2",
+            name: CS2_NAME,
+            href: MYTUUMS_SETTINGS,
+            action: m.home_faceit_action(undefined, o),
+          },
+        ]
+      : []),
     { id: "lol", name: GAME_NAMES.lol, href: localizePath(PATHS.sampleLol, locale), ...riot },
     { id: "tft", name: GAME_NAMES.tft, href: localizePath(PATHS.sampleTft, locale), ...riot },
   ];
@@ -84,9 +107,7 @@ export function HomePage(context: PageContext) {
             <p class="text-muted-foreground mt-4 text-lg text-pretty">
               {description}{" "}
               <InfoTooltip id="tip-linking" label={m.home_linking_label(undefined, o)}>
-                {isRiotLive
-                  ? m.home_linking_text_riot(undefined, o)
-                  : m.home_linking_text(undefined, o)}
+                {LINKING[sources](undefined, o)}
               </InfoTooltip>
             </p>
             <p class="mt-6">
@@ -104,7 +125,9 @@ export function HomePage(context: PageContext) {
           </div>
         </section>
 
-        <ul class="grid gap-3 lg:grid-cols-3">
+        <ul
+          class={`grid gap-3 ${isFaceitLive ? "sm:grid-cols-2 lg:grid-cols-4" : "lg:grid-cols-3"}`}
+        >
           {games.map(({ id, name, href, action, badge, reason }) => (
             <li class={`${CARD} relative flex min-h-24 flex-col justify-between gap-3 p-4`}>
               <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">

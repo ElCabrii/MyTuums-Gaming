@@ -52,7 +52,12 @@ function Header({ locale }: Pick<LayoutProps, "locale">) {
   );
 }
 
-function Footer({ locale, path, query = "" }: Pick<LayoutProps, "locale" | "path" | "query">) {
+function Footer({
+  locale,
+  path,
+  query = "",
+  isFaceitLive,
+}: Pick<LayoutProps, "locale" | "path" | "query" | "isFaceitLive">) {
   const o = { locale };
   const other = locale === "en" ? "fr" : "en";
   return (
@@ -78,7 +83,11 @@ function Footer({ locale, path, query = "" }: Pick<LayoutProps, "locale" | "path
         </a>
       </nav>
       <div class="space-y-1 text-xs">
-        <p>{m.affiliation_notice(undefined, o)}</p>
+        <p>
+          {isFaceitLive
+            ? m.affiliation_notice_faceit(undefined, o)
+            : m.affiliation_notice(undefined, o)}
+        </p>
         <p lang="en">{RIOT_DISCLAIMER}</p>
       </div>
     </footer>
@@ -149,7 +158,7 @@ export function Layout(props: LayoutProps) {
         <main id="main" class="flex-1">
           {children}
         </main>
-        <Footer locale={locale} path={path} query={props.query} />
+        <Footer {...{ locale, path }} query={props.query} isFaceitLive={props.isFaceitLive} />
       </body>
     </html>
   );
