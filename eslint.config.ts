@@ -66,7 +66,7 @@ export default tseslint.config(
         {
           patterns: [
             {
-              regex: "^(?!\\./[a-z-]+\\.js$|zod$)",
+              regex: "^(?!\\./[a-z0-9-]+\\.js$|zod$)",
               message: "packages/contract/src is vendored into MyTuums: import only zod.",
             },
           ],

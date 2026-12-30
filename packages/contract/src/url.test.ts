@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  canonicalCs2MatchPath,
+  canonicalCs2Path,
   canonicalMatchPath,
   canonicalStatsPath,
+  faceitOptOutPath,
   localizePath,
   optOutPath,
   parseRiotIdSlug,
@@ -72,6 +75,22 @@ it("gives each step of an opt-out one address per language", () => {
     "/opt-out/callback",
     "/fr/opt-out/callback",
   ]);
+});
+
+it("puts CS2 under the nickname, in the case FACEIT gives it", () => {
+  expect(canonicalCs2Path("Player_1-x")).toBe("/cs2/Player_1-x");
+  expect(canonicalCs2MatchPath("Player_1-x", "1-ab.2", "fr")).toBe(
+    "/fr/cs2/Player_1-x/match/1-ab.2",
+  );
+  expect(canonicalCs2MatchPath("../x", "../y?z")).toBe("/cs2/..%2Fx/match/..%2Fy%3Fz");
+});
+
+it("returns from FACEIT's opt-out to one address, whatever the language", () => {
+  expect([faceitOptOutPath("start"), faceitOptOutPath("start", "fr")]).toEqual([
+    "/opt-out/faceit/start",
+    "/fr/opt-out/faceit/start",
+  ]);
+  expect(faceitOptOutPath("callback", "fr")).toBe("/opt-out/faceit/callback");
 });
 
 describe("locale prefix", () => {

@@ -232,7 +232,9 @@ async function requestPublicRefresh(
 const optOutReturn = ({ statsOrigin }: RiotSignIn, locale: Input<"beginOptOut">["locale"]) =>
   statsOrigin + optOutPath("callback", locale);
 
-function beginOptOut({ config }: RpcContext, { locale }: Input<"beginOptOut">) {
+function beginOptOut({ config }: RpcContext, { locale, provider }: Input<"beginOptOut">) {
+  // The contract knows FACEIT before its sign-in exists, and Riot's is what follows here.
+  if (provider === "faceit") return Promise.resolve(failure("PROVIDER_DISABLED"));
   const signIn = riotSignInOf(config);
   if (!signIn) return Promise.resolve(failure("PROVIDER_DISABLED"));
   const state = createOptOutState(signIn.privacyKey, locale);
@@ -251,9 +253,10 @@ function beginOptOut({ config }: RpcContext, { locale }: Input<"beginOptOut">) {
 
 async function redeemOptOut(
   context: RpcContext,
-  { code, state }: Input<"completeOptOut">,
+  { code, state, provider }: Input<"completeOptOut">,
 ): Promise<"done" | "expired" | "unavailable"> {
   const { config, call } = context;
+  if (provider === "faceit") return "unavailable";
   const signIn = riotSignInOf(config);
   if (!signIn) return "unavailable";
   const locale = readOptOutState(signIn.privacyKey, state);
@@ -287,7 +290,7 @@ async function completeOptOut(
     event: "opt_out_completed",
     level: "info",
     service: "gaming-api",
-    provider: "riot",
+    provider: input.provider ?? "riot",
     // Not whether the account was known: that is what an opt-out must not tell.
     outcome: status,
     requestId: context.call.requestId,
@@ -295,11 +298,15 @@ async function completeOptOut(
   return success({ status });
 }
 
+/** In the contract since 1.7.0, and answered once FACEIT can be linked. */
+export type Cs2PublicMethod =
+  "resolveCs2Profile" | "loadCs2ProfilePage" | "loadCs2MatchPage" | "requestCs2Refresh";
+
 /** What `StatsPublicService` answers. Only stats-web binds it. */
 export function createPublicService(
   env: GamingEnv,
   props: StatsPublicProps,
-): Required<StatsPublicService> {
+): Required<Omit<StatsPublicService, Cs2PublicMethod>> {
   const rpc = { env, props, callers: ["stats-web"] as const };
   const write = { ...rpc, writes: true };
   return {

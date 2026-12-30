@@ -320,7 +320,7 @@ async function linkAccount(context: RpcContext, link: Input<"linkAccount">) {
       ? await linkSteamAccount(context, link)
       : link.provider === "riot"
         ? await linkRiotAccount(context, link)
-        : // Nobody could begin a Chess.com link, so this is not a proof of ours.
+        : // Nobody could begin a Chess.com or FACEIT link, so this is not a proof of ours.
           failure("PROOF_INVALID"));
   if (result.ok) {
     emitStructuredEvent({
@@ -887,11 +887,14 @@ async function reconcileLinks(
 
 const CORE = ["core-app", "core-jobs"] as const;
 
+/** In the contract since 1.7.0, and answered once FACEIT can be linked. */
+export type Cs2InternalMethod = "listCs2Matches" | "getCs2MatchCard" | "getSharedCs2Matches";
+
 /** What `GamingInternalService` answers. Only MyTuums binds it. */
 export function createInternalService(
   env: GamingEnv,
   props: GamingInternalProps,
-): Required<GamingInternalService> {
+): Required<Omit<GamingInternalService, Cs2InternalMethod>> {
   const rpc = { env, props, callers: CORE };
   const write = { ...rpc, writes: true };
   return {
