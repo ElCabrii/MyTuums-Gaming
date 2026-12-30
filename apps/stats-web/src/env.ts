@@ -22,6 +22,11 @@ export interface StatsEnv {
    * opt-out through Riot, and changes the wording.
    */
   RIOT_LINKING_STATUS: string;
+  /**
+   * The same for FACEIT, and the same in all three Workers. It also opens the pages of CS2, within
+   * `PUBLIC_PROFILE_SCOPE`.
+   */
+  FACEIT_LINKING_STATUS: string;
   /** What /riot.txt answers, to prove to Riot who owns the domain. Empty means a 404. */
   RIOT_VERIFY_TOKEN?: string;
   /** Absent only in tests. */

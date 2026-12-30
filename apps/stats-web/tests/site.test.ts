@@ -149,8 +149,10 @@ describe.each([
 it.each([
   { STEAM_LINKING_STATUS: "" },
   { RIOT_LINKING_STATUS: "" },
+  { FACEIT_LINKING_STATUS: "" },
   // No text of the site says this.
   { STEAM_LINKING_STATUS: "coming-soon", RIOT_LINKING_STATUS: "live" },
+  { STEAM_LINKING_STATUS: "coming-soon", FACEIT_LINKING_STATUS: "live" },
 ])("serves nothing when it cannot say what is live: %o", async (change) => {
   const unsure = createHandler({ ...PRODUCTION, ...change });
   expect((await unsure(new Request(`${ORIGIN}/`))).status).toBe(500);
@@ -167,12 +169,49 @@ it.each([
     const change = { STEAM_LINKING_STATUS: "live", RIOT_LINKING_STATUS };
     const site = createHandler({ ...PRODUCTION, ...change });
     const answers = pages
-      .filter(({ locale }) => locale === run.locale)
+      // The opt-out page has a section for each open provider, and says nothing of the others.
+      .filter(({ locale, path }) => locale === run.locale && path !== PATHS.optOut)
       .map(async ({ url }) => (await site(new Request(`${ORIGIN}${url}`))).text());
     return Promise.all(answers);
   };
   for (const text of await texts("coming-soon")) expect(text).toMatch(run.waits);
   for (const text of await texts("live")) expect(text).not.toMatch(run.waits);
+});
+
+// The Article 14 notice must name FACEIT from the moment that somebody can link an account there.
+it.each([
+  { riot: "coming-soon", faceit: "coming-soon" },
+  { riot: "coming-soon", faceit: "live" },
+  { riot: "live", faceit: "coming-soon" },
+  { riot: "live", faceit: "live" },
+])("says who is open while Riot is $riot and FACEIT is $faceit", async ({ riot, faceit }) => {
+  const open = createHandler({
+    ...PRODUCTION,
+    STEAM_LINKING_STATUS: "live",
+    RIOT_LINKING_STATUS: riot,
+    FACEIT_LINKING_STATUS: faceit,
+  });
+  const read = async (path: string) => readable(await open(new Request(`${ORIGIN}${path}`)));
+  const isFaceit = faceit === "live";
+  for (const { url } of pages) expect((await read(url)).includes("FACEIT"), url).toBe(isFaceit);
+  for (const path of [PATHS.home, PATHS.privacy, PATHS.terms]) {
+    const waits = /if Riot Games approves|until Riot approves/.test(await read(path));
+    expect(waits, path).toBe(riot !== "live");
+    const attend = /si Riot Games donne|tant que Riot n’a pas/.test(
+      await read(localizePath(path, "fr")),
+    );
+    expect(attend, path).toBe(riot !== "live");
+  }
+  if (!isFaceit) return;
+  expect(await read(PATHS.home)).toContain("Show your FACEIT level and matches");
+  for (const [url, said] of [
+    [PATHS.privacy, ["London, United Kingdom", "adequately", "13 months of matches"]],
+    ["/fr/legal/privacy", ["Londres, Royaume-Uni", "adéquat", "13 mois de parties"]],
+  ] as const) {
+    const notice = await read(url);
+    expect(notice).toContain("https://www.faceit.com/en/privacy");
+    for (const words of said) expect(notice).toContain(words);
+  }
 });
 
 it.each(pages.filter(({ url }) => url !== "/"))(
@@ -254,6 +293,8 @@ it("answers every profile address with one 404 that reveals nothing", async () =
       "/lol/euw/example-euw",
       "/tft/kr/Example%20Player-KR1",
       "/lol/euw/%3Cscript%3E-x",
+      "/cs2/mock_player",
+      "/cs2/mock_player/match/1-room",
       "/p/abcdefghijklmnop",
       // A redirect here would tell these apart from the rest.
       "/lol/euw/example-euw/",

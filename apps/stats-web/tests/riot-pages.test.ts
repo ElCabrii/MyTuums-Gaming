@@ -29,6 +29,7 @@ const context = (locale: Locale, isRiotLive = true) =>
     environment: "production",
     isSteamLive: true,
     isRiotLive,
+    isFaceitLive: false,
   }) as const;
 const draw = async (page: Parameters<typeof html>[1]) =>
   (await html`${page}`).toString().replaceAll("&#39;", "'").replaceAll("&quot;", '"');
@@ -38,9 +39,16 @@ const profile = (data: ProfilePageDto, locale: Locale = "en", cursor?: string) =
 const match = (data: Parameters<typeof matchPage>[0], locale: Locale = "en") =>
   draw(MatchPage({ ...context(locale), page: matchPage(data) }));
 const confirmation = (locale: Locale) =>
-  draw(OptOutConfirmPage({ ...context(locale), code: 'c"><b>', state: "s".repeat(32) }));
+  draw(
+    OptOutConfirmPage({
+      ...context(locale),
+      provider: "riot",
+      code: 'c"><b>',
+      state: "s".repeat(32),
+    }),
+  );
 const result = (status: Parameters<typeof OptOutResultPage>[0]["status"], locale: Locale = "en") =>
-  draw(OptOutResultPage({ ...context(locale), status }));
+  draw(OptOutResultPage({ ...context(locale), provider: "riot", status }));
 /** Without the header and the footer. */
 const body = (page: string) => /<main.*<\/main>/s.exec(page)?.[0] ?? "";
 /** What it says, with one space between two elements. */
@@ -221,14 +229,11 @@ describe("a match", () => {
 
 describe("an opt-out", () => {
   it.each([
-    ["en", "/opt-out/start", "Riot accounts cannot be linked yet"],
-    ["fr", "/fr/opt-out/start", "Les comptes Riot ne peuvent pas encore"],
-  ] as const)("offers Riot's sign-in in %s only once it works", async (locale, start, notYet) => {
-    const closed = await draw(OptOutPage(context(locale, false)));
-    expect(closed).toContain(notYet);
-    expect(closed).not.toContain(start);
+    ["en", "/opt-out/start"],
+    ["fr", "/fr/opt-out/start"],
+  ] as const)("offers Riot's sign-in in %s only once it works", async (locale, start) => {
+    expect(await draw(OptOutPage(context(locale, false)))).not.toContain(start);
     const open = await draw(OptOutPage(context(locale)));
-    expect(open).not.toContain(notYet);
     // A link: the CSP stops a form that is redirected to Riot.
     expect(open).toContain(`<a href="${start}"`);
     expect(open).not.toContain("<form");

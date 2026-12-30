@@ -146,7 +146,8 @@ exact case. A nickname can pass from one player to another, so two accounts may 
 again. Only the one that was linked or read last counts: when it is not public, the address is a 404,
 also if the other one is public.
 
-`stats-web` has no page for it yet.
+`stats-web` shows it at `/cs2/<nickname>`, once `FACEIT_LINKING_STATUS` is `live`. Another case is a 404 and not
+a redirect.
 
 ## A page of the public site
 
@@ -155,14 +156,14 @@ also if the other one is public.
 
 1. The address must be `STATS_ORIGIN`. Any other gets a 404.
 2. Preview verifies [Access](security.md#access-on-preview).
-3. Only `GET` and `HEAD` pass, and a `POST` to the two addresses that have a form.
+3. Only `GET` and `HEAD` pass, and a `POST` to an address that has a form: a profile and the return addresses of the opt-out.
 4. The route answers. The path alone picks the language: `/fr` is French, the rest English.
 5. The security headers are added, and one line is logged.
 
 The page of a real player, or of one of their matches, goes on:
 
-1. `resolveProfile` says whether it is public now. If not, the answer is the 404 of every other
-   address, whatever is cached. Another spelling is redirected to the right one.
+1. `resolveProfile`, or `resolveCs2Profile`, says whether it is public now. If not, the answer is the 404 of every other
+   address, whatever is cached. Another spelling of a Riot ID is redirected to the right one.
 2. The cache is read, with a key that changes at each sync, each opt-out and each deploy.
 3. On a miss, `gaming-api` checks again that the profile is public and sends the page's data.
 

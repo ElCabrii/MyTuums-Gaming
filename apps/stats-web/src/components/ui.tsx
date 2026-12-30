@@ -32,8 +32,16 @@ export const SubmitButton = ({ children }: { children: Child }) => (
 );
 
 /** The padding makes it easier to tap and moves nothing: an inline box adds no height. */
-export const TextLink = ({ href, children }: { href: string; children: Child }) => (
-  <a href={href} class="text-link py-1 underline underline-offset-2">
+export const TextLink = ({
+  href,
+  rel,
+  children,
+}: {
+  href: string;
+  rel?: string;
+  children: Child;
+}) => (
+  <a href={href} rel={rel} class="text-link py-1 underline underline-offset-2">
     {children}
   </a>
 );
@@ -121,4 +129,31 @@ export const InfoTooltip = ({
     </button>
     <TooltipBox id={id}>{children}</TooltipBox>
   </span>
+);
+
+/** One number or word of a `<dl>`, under its name. */
+export const Fact = ({
+  label,
+  color = "",
+  children,
+}: {
+  label: string;
+  color?: string;
+  children: Child;
+}) => (
+  <div>
+    <dt class="text-muted-foreground text-sm">{label}</dt>
+    <dd class={`text-2xl font-semibold tracking-tight tabular-nums ${color}`}>{children}</dd>
+  </div>
+);
+
+/** From a match up to the profile it belongs to. */
+export const BackLink = ({ href, children }: { href: string; children: Child }) => (
+  <a
+    href={href}
+    class="hover:bg-muted -ml-2 inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-4xl px-2 text-sm font-medium transition-colors"
+  >
+    <Icon name="back" />
+    <span class="min-w-0 wrap-anywhere">{children}</span>
+  </a>
 );

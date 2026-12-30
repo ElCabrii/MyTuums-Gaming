@@ -23,7 +23,17 @@ export type PageContext = {
   isSteamLive: boolean;
   /** The same for Riot's sign-in, for links and opt-outs. */
   isRiotLive: boolean;
+  /** The same for FACEIT's. */
+  isFaceitLive: boolean;
 };
+
+/** Which accounts can be linked, for the texts that name them. Steam opens before the others. */
+export function openSources({ isSteamLive, isRiotLive, isFaceitLive }: PageContext) {
+  if (isRiotLive && isFaceitLive) return "all";
+  if (isRiotLive) return "riot";
+  if (isFaceitLive) return "faceit";
+  return isSteamLive ? "steam" : "none";
+}
 
 /** English paths; `localizePath` adds `/fr`. */
 export const PATHS = {

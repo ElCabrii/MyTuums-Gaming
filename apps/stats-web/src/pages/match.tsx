@@ -3,11 +3,10 @@ import {
   canonicalStatsPath,
   type MatchPageDto,
 } from "@mytuums-gaming/contract";
-import type { Child } from "hono/jsx";
 import { Layout } from "../components/layout.js";
 import { matchResult } from "../components/match-row.js";
 import { RiotIdText } from "../components/riot-id.js";
-import { Badge, CARD, CONTAINER, Icon } from "../components/ui.js";
+import { BackLink, Badge, CARD, CONTAINER, Fact } from "../components/ui.js";
 import {
   activeTraits,
   formatDate,
@@ -19,21 +18,6 @@ import {
 } from "../format.js";
 import { m } from "../paraglide/messages.js";
 import type { PageContext } from "../site.js";
-
-const Fact = ({
-  label,
-  color = "",
-  children,
-}: {
-  label: string;
-  color?: string;
-  children: Child;
-}) => (
-  <div>
-    <dt class="text-muted-foreground text-sm">{label}</dt>
-    <dd class={`text-2xl font-semibold tracking-tight tabular-nums ${color}`}>{children}</dd>
-  </div>
-);
 
 /**
  * One match, from the side of the player whose profile it belongs to. The contract carries nobody
@@ -60,15 +44,9 @@ export function MatchPage({ page, ...context }: PageContext & { page: MatchPageD
       isIndexable={false}
     >
       <div class={`${CONTAINER} space-y-4 py-6`}>
-        <a
-          href={canonicalStatsPath(page, locale)}
-          class="hover:bg-muted -ml-2 inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-4xl px-2 text-sm font-medium transition-colors"
-        >
-          <Icon name="back" />
-          <span class="min-w-0 wrap-anywhere">
-            <RiotIdText {...{ gameName, tagLine }} />
-          </span>
-        </a>
+        <BackLink href={canonicalStatsPath(page, locale)}>
+          <RiotIdText {...{ gameName, tagLine }} />
+        </BackLink>
         <div class="space-y-2">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h1 class="text-3xl font-bold tracking-tight">{mode}</h1>

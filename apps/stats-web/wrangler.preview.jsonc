@@ -49,7 +49,8 @@
     "STEAM_LINKING_STATUS": "live",
     // Set it to "live" together with that of gaming-api, and move LEGAL_UPDATED in src/site.ts.
     "RIOT_LINKING_STATUS": "coming-soon",
-    // The same in all three Workers, which the deploy checks. No page reads it yet.
+    // The same in all three Workers, which the deploy checks. "live" opens the pages of CS2 and the
+    // opt-out through FACEIT, and names FACEIT in the texts. Move LEGAL_UPDATED in src/site.ts too.
     "FACEIT_LINKING_STATUS": "coming-soon",
     "RIOT_VERIFY_TOKEN": "",
   },

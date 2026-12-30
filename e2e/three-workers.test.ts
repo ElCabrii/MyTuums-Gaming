@@ -2,11 +2,7 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
-import {
-  gamingInternalContract,
-  statsPublicPhase1bContract,
-  type GamingInternalService,
-} from "@mytuums-gaming/contract";
+import { gamingInternalContract, type GamingInternalService } from "@mytuums-gaming/contract";
 import { asAdmin, createTestDatabase, type TestDatabase } from "@mytuums-gaming/db/testing";
 import {
   buildMockFaceitCallback,
@@ -187,7 +183,6 @@ beforeAll(async () => {
             binding("JOBS", "core-jobs"),
             binding("STUCK_APP", "core-app", STUCK_API),
             binding("STATS_AS_CORE", "stats-web"),
-            { ...binding("STATS", "stats-web"), entrypoint: "StatsPublicService" },
           ],
         },
       },
@@ -205,6 +200,14 @@ afterAll(async () => {
 
 /** As a visitor: static files first, then the Worker. */
 const visit = (pathname: string) => harness.fetch(ORIGIN + pathname, { redirect: "manual" });
+/** Sends a form, as a page of `origin` would. */
+const post = (pathname: string, origin: string, form?: Record<string, string>) =>
+  harness.fetch(ORIGIN + pathname, {
+    method: "POST",
+    redirect: "manual",
+    headers: { origin, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form).toString(),
+  });
 const askWorker = (worker: string, pathname: string) =>
   harness.getWorker(worker).fetch(ORIGIN + pathname);
 
@@ -215,7 +218,7 @@ const rpc = <Method extends keyof typeof gamingInternalContract>(
   input: Parameters<GamingInternalService[Method]>[1],
   deadlineInMs = 10_000,
 ) => send(binding, method, input, deadlineInMs);
-/** The same for the methods of later contracts, and for those of stats-web. */
+/** The same for the methods of later contracts. */
 async function send<Input>(binding: string, method: string, input: Input, deadlineInMs = 10_000) {
   const call = {
     requestId: crypto.randomUUID(),
@@ -451,13 +454,6 @@ test("a Riot player is linked, synced, public, refreshed and opted out, whatever
   const moved = await visit("/lol/euw/mock%20BOTH-mock");
   expect([moved.status, moved.headers.get("location")]).toEqual([302, profile]);
 
-  const post = (pathname: string, origin: string, form?: Record<string, string>) =>
-    harness.fetch(ORIGIN + pathname, {
-      method: "POST",
-      redirect: "manual",
-      headers: { origin, "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams(form).toString(),
-    });
   expect((await post(profile, "https://evil.example")).status).toBe(403);
   const refreshed = await post(profile, ORIGIN);
   expect([refreshed.status, refreshed.headers.get("location")]).toEqual([303, profile]);
@@ -504,7 +500,7 @@ test("a Riot player is linked, synced, public, refreshed and opted out, whatever
   });
 }, 60_000);
 
-test("a FACEIT player is linked, synced, found by stats-web and opted out", async () => {
+test("a FACEIT player is linked, synced, public, refreshed and opted out, whatever is cached", async () => {
   const linkId = "worker-link-0003";
   const codeVerifier = "v".repeat(43);
   const redirectUri = "https://mytuums.com/settings/gaming/callback/faceit";
@@ -555,22 +551,56 @@ test("a FACEIT player is linked, synced, found by stats-web and opted out", asyn
   for (const secret of [...Object.values(MOCK_FACEIT_PRIVATE), "mock_friend"]) {
     expect(stored).not.toContain(secret);
   }
-  const resolve = () => send("STATS", "resolveCs2Profile", { nickname: "mock_player" });
-  expect(await resolve()).toMatchObject({ data: { decision: "ok" } });
 
-  const start = statsPublicPhase1bContract.beginOptOut.result.parse(
-    await send("STATS", "beginOptOut", { locale: "fr", provider: "faceit" }),
-  );
-  if (!start.ok) throw new Error(start.error.code);
-  const callback = buildMockFaceitCallback({ ...start.data, playerId });
-  const input = {
-    provider: "faceit",
-    code: callback.get("code"),
-    state: start.data.state,
-    issuer: callback.get("iss"),
-  };
-  expect(await send("STATS", "completeOptOut", input)).toMatchObject({ data: { status: "done" } });
-  expect(await resolve()).toMatchObject({ data: { decision: "not_found" } });
+  const profile = "/cs2/mock_player";
+  const room = MOCK_FACEIT_ROOMS.withFriend;
+  const pages = [profile, `${profile}/match/${room}`].flatMap((page) => [page, `/fr${page}`]);
+  for (const page of pages) {
+    const response = await visit(page);
+    expect(response.status, page).toBe(200);
+    expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("set-cookie")).toBeNull();
+    const html = await response.text();
+    const isFrench = page.startsWith("/fr/");
+    expect(html).toContain(`<html lang="${isFrench ? "fr" : "en"}">`);
+    expect(html).toContain(isFrench ? "Données provenant de FACEIT." : "Data from FACEIT.");
+    expect(html).toContain("mock_player");
+    expect(html).toContain("Mirage");
+    expect(html).toContain("13–7");
+    for (const secret of [...Object.values(MOCK_FACEIT_PRIVATE), "mock_friend", playerId]) {
+      expect(html, page).not.toContain(secret);
+    }
+  }
+  expect(await (await visit(profile)).text()).toMatch(/Level 8.*1688 Elo.*Elo by day/s);
+  expect((await visit("/cs2/Mock_Player")).status).toBe(404);
+
+  expect((await post(profile, "https://evil.example")).status).toBe(403);
+  const refreshed = await post(profile, ORIGIN);
+  expect([refreshed.status, refreshed.headers.get("location")]).toEqual([303, profile]);
+  // Queued for the Cron, and the page from before the refresh is not shown any more.
+  expect(await (await visit(profile)).text()).toContain("Updating");
+  await harness.getWorker(INGEST).scheduled({ cron: "* * * * *" });
+  expect(await (await visit(profile)).text()).toContain("You can refresh again from");
+  for (const page of pages) expect((await visit(page)).status, page).toBe(200);
+
+  const start = await visit("/fr/opt-out/faceit/start");
+  expect(start.status).toBe(302);
+  const authorizeUrl = start.headers.get("location") ?? "";
+  const returned = buildMockFaceitCallback({ authorizeUrl, playerId });
+  // FACEIT knows this one address, so the language comes back in the state.
+  const callback = "/opt-out/faceit/callback";
+  expect(new URL(authorizeUrl).searchParams.get("redirect_uri")).toBe(ORIGIN + callback);
+  const asked = await visit(`${callback}?${returned.toString()}`);
+  expect([asked.status, asked.headers.get("referrer-policy")]).toEqual([200, "same-origin"]);
+  expect(await asked.text()).toContain("Retirer vos données FACEIT");
+  expect((await visit(profile)).status).toBe(200);
+  const form = Object.fromEntries(returned);
+  expect((await post(callback, "null", form)).status).toBe(403);
+  const done = await post(callback, ORIGIN, form);
+  expect([done.status, done.headers.get("set-cookie")]).toEqual([200, null]);
+  expect(await done.text()).toContain("Votre demande est traitée");
+  for (const page of pages) expect((await visit(page)).status, page).toBe(404);
   expect(await everythingStored()).not.toContain(playerId);
   expect(await query("select room_id from cs2_match")).toEqual([]);
 }, 30_000);

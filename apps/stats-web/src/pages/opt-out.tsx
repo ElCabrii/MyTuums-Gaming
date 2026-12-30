@@ -1,13 +1,21 @@
-import { optOutPath } from "@mytuums-gaming/contract";
+import { faceitOptOutPath, optOutPath } from "@mytuums-gaming/contract";
+import type { Child } from "hono/jsx";
 import { Document, Section } from "../components/document.js";
 import { Layout } from "../components/layout.js";
 import { BUTTON, ContactLink, PrimaryLink, SECONDARY } from "../components/ui.js";
 import { m } from "../paraglide/messages.js";
 import { MYTUUMS_SETTINGS, PATHS, type PageContext } from "../site.js";
 
+const SignInLink = ({ href, children }: { href: string; children: Child }) => (
+  // A link, because "form-action 'self'" stops a form that ends up at the provider.
+  <a href={href} rel="nofollow" class={`${BUTTON} ${SECONDARY}`}>
+    {children}
+  </a>
+);
+
 export function OptOutPage(context: PageContext) {
-  const o = { locale: context.locale };
-  const { isSteamLive, isRiotLive } = context;
+  const { locale, isSteamLive, isRiotLive, isFaceitLive } = context;
+  const o = { locale };
   return (
     <Layout
       {...context}
@@ -40,23 +48,22 @@ export function OptOutPage(context: PageContext) {
             {m.optout_contact_after(undefined, o)}
           </p>
         </Section>
-        <Section title={m.optout_riot_title(undefined, o)}>
-          {isRiotLive ? (
-            <>
-              <p>{m.optout_riot_live_text(undefined, o)}</p>
-              {/* A link, because "form-action 'self'" stops a form that ends up at Riot. */}
-              <a
-                href={optOutPath("start", context.locale)}
-                rel="nofollow"
-                class={`${BUTTON} ${SECONDARY}`}
-              >
-                {m.optout_riot_start(undefined, o)}
-              </a>
-            </>
-          ) : (
-            <p>{m.optout_riot_text(undefined, o)}</p>
-          )}
-        </Section>
+        {isRiotLive && (
+          <Section title={m.optout_riot_title(undefined, o)}>
+            <p>{m.optout_riot_live_text(undefined, o)}</p>
+            <SignInLink href={optOutPath("start", locale)}>
+              {m.optout_riot_start(undefined, o)}
+            </SignInLink>
+          </Section>
+        )}
+        {isFaceitLive && (
+          <Section title={m.optout_faceit_title(undefined, o)}>
+            <p>{m.optout_faceit_text(undefined, o)}</p>
+            <SignInLink href={faceitOptOutPath("start", locale)}>
+              {m.optout_faceit_start(undefined, o)}
+            </SignInLink>
+          </Section>
+        )}
       </Document>
     </Layout>
   );

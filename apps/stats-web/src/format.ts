@@ -19,6 +19,9 @@ const PERCENTS = perLocale(
 const MINUTES = perLocale(
   (language) => new Intl.NumberFormat(language, { style: "unit", unit: "minute" }),
 );
+const DECIMALS = perLocale(
+  (language) => new Intl.NumberFormat(language, { maximumFractionDigits: 2 }),
+);
 const PLURALS = perLocale((language) => new Intl.PluralRules(language));
 
 /** Plain text, because Riot does not allow its logos. */
@@ -26,6 +29,8 @@ export const GAME_NAMES = {
   lol: "League of Legends",
   tft: "Teamfight Tactics",
 } satisfies Record<RiotGame, string>;
+
+export const CS2_NAME = "Counter-Strike 2";
 
 export const formatDate = (iso: string, locale: Locale, style: keyof typeof DATES = "medium") =>
   DATES[style][locale].format(new Date(iso));
@@ -37,6 +42,8 @@ export const formatTime = (iso: string, locale: Locale) =>
 export const formatMinutes = (seconds: number, locale: Locale) =>
   MINUTES[locale].format(Math.round(seconds / 60));
 export const formatPercent = (ratio: number, locale: Locale) => PERCENTS[locale].format(ratio);
+/** Such as an average: "1.34", and "1,34" in French. */
+export const formatDecimal = (value: number, locale: Locale) => DECIMALS[locale].format(value);
 
 /** From the lowest up. The last three have no division, and share one ladder of points. */
 export const TIERS = [
@@ -99,7 +106,7 @@ const KDA = [
 ] as const;
 
 /** In words, for a screen reader. French has "0 mort" where English has "0 deaths". */
-export const formatKda = (stats: NonNullable<MatchCardDto["stats"]>, locale: Locale) =>
+export const formatKda = (stats: Record<"kills" | "deaths" | "assists", number>, locale: Locale) =>
   KDA.map(([stat, one, other]) => {
     const count = stats[stat];
     return (PLURALS[locale].select(count) === "one" ? one : other)({ count }, { locale });
@@ -147,3 +154,14 @@ export const formatName = ({ id, name }: { id: string; name: string }, locale: L
 /** Highest first. Tier 0 is a trait that was on the board without taking effect. */
 export const activeTraits = ({ traits }: Pick<MatchCardDto, "traits">) =>
   traits.filter(({ tier }) => tier > 0).sort((a, b) => b.tier - a.tier);
+
+/** "de_mirage" is Mirage. FACEIT can add a map at any time, so its name is made from the ID. */
+export function formatMap(id: string) {
+  // A map of the workshop has its folder in front.
+  const name = id
+    .replace(/^.*\//, "")
+    .replace(/^(?:de|cs|ar)_/, "")
+    .replaceAll("_", " ");
+  if (name === "dust2") return "Dust II";
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : id;
+}

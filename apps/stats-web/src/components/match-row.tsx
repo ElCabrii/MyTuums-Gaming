@@ -1,4 +1,5 @@
 import type { Locale, MatchCardDto } from "@mytuums-gaming/contract";
+import type { Child } from "hono/jsx";
 import {
   activeTraits,
   formatDate,
@@ -28,6 +29,64 @@ export function matchResult({ placement, result }: MatchCardDto, locale: Locale)
   return null;
 }
 
+type Result = { text: string; color: string } | null;
+const Outcome = ({ result }: { result: Result }) => (
+  <span class={`font-medium ${result?.color ?? ""}`}>{result?.text}</span>
+);
+
+export const Kda = ({
+  stats,
+  locale,
+}: {
+  stats: Parameters<typeof formatKda>[0];
+  locale: Locale;
+}) => (
+  <span
+    role="img"
+    class="whitespace-nowrap"
+    aria-label={formatKda(stats, locale)}
+  >{`${stats.kills} / ${stats.deaths} / ${stats.assists}`}</span>
+);
+
+/** One match in the list of a real player. The whole row leads to its page. */
+export const MatchLink = ({
+  href,
+  result,
+  title,
+  note,
+  score,
+  time,
+  locale,
+}: {
+  href: string;
+  result: Result;
+  title: Child;
+  note: Child;
+  score: Child;
+  time: string;
+  locale: Locale;
+}) => (
+  <li>
+    <a
+      href={href}
+      class="hover:bg-muted grid min-h-14 grid-cols-[3.5rem_1fr_auto_1rem] items-center gap-x-2 rounded-lg px-2 py-1.5 text-sm tabular-nums transition-colors min-[30rem]:grid-cols-[4.5rem_1fr_auto_1rem] min-[30rem]:gap-x-3"
+    >
+      <Outcome result={result} />
+      <span>
+        <span class="flex flex-wrap gap-x-3">{title}</span>
+        <span class="text-muted-foreground block">{note}</span>
+      </span>
+      <span class="flex flex-col items-end">
+        {score}
+        <time class="text-muted-foreground whitespace-nowrap" dateTime={time}>
+          {formatDate(time, locale)}
+        </time>
+      </span>
+      <Icon name="chevron" class="text-muted-foreground" />
+    </a>
+  </li>
+);
+
 /** The player's own side of one match, never another player's. */
 export function MatchRow({
   match,
@@ -49,36 +108,16 @@ export function MatchRow({
     : activeTraits(match)
         .slice(0, FIRST_TRAITS)
         .map((trait) => <span>{`${formatName(trait, locale)} ${trait.tier}`}</span>);
-  const outcome = <span class={`font-medium ${result?.color ?? ""}`}>{result?.text}</span>;
-  const score = stats && (
-    <span
-      role="img"
-      class="whitespace-nowrap"
-      aria-label={formatKda(stats, locale)}
-    >{`${stats.kills} / ${stats.deaths} / ${stats.assists}`}</span>
-  );
+  const score = stats && <Kda {...{ stats, locale }} />;
 
   if (href)
     return (
-      <li>
-        <a
-          href={href}
-          class="hover:bg-muted grid min-h-14 grid-cols-[3.5rem_1fr_auto_1rem] items-center gap-x-2 rounded-lg px-2 py-1.5 text-sm tabular-nums transition-colors min-[30rem]:grid-cols-[4.5rem_1fr_auto_1rem] min-[30rem]:gap-x-3"
-        >
-          {outcome}
-          <span>
-            <span class="flex flex-wrap gap-x-3">{played}</span>
-            <span class="text-muted-foreground block">{formatQueue(match.queue, locale)}</span>
-          </span>
-          <span class="flex flex-col items-end">
-            {score}
-            <time class="text-muted-foreground whitespace-nowrap" dateTime={match.startedAt}>
-              {formatDate(match.startedAt, locale)}
-            </time>
-          </span>
-          <Icon name="chevron" class="text-muted-foreground" />
-        </a>
-      </li>
+      <MatchLink
+        {...{ href, result, locale, score }}
+        title={played}
+        note={formatQueue(match.queue, locale)}
+        time={match.startedAt}
+      />
     );
   return (
     <li
@@ -88,7 +127,7 @@ export function MatchRow({
       data-more={more ? "" : undefined}
       hidden={more?.isHidden}
     >
-      {outcome}
+      <Outcome result={result} />
       <span class="flex flex-wrap gap-x-3">{played}</span>
       {score ?? <span />}
       <time class="text-muted-foreground text-right max-[30rem]:hidden" dateTime={match.startedAt}>
