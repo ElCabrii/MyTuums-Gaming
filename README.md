@@ -26,6 +26,10 @@ DATABASE_URL=postgres://gaming_app:gaming_local_only@127.0.0.1:55444/mytuums_gam
 STEAM_WEB_API_KEY=mock
 RSO_CLIENT_ID=mock
 PRIVACY_HMAC_KEY=only-for-this-machine-0123456789abcdef
+FACEIT_CLIENT_ID=mock
+FACEIT_CLIENT_SECRET=mock
+FACEIT_OPT_OUT_CLIENT_ID=mock
+FACEIT_OPT_OUT_CLIENT_SECRET=mock
 ```
 
 Riot's sign-in also needs a key of its own there, which the mock does not check:
@@ -42,13 +46,14 @@ STEAM_WEB_API_KEY=mock
 IGDB_CLIENT_ID=mock
 IGDB_CLIENT_SECRET=mock
 RIOT_API_KEY=mock
+FACEIT_API_KEY=mock
 ```
 
 Then, with one terminal for each of the last three:
 
 ```bash
 pnpm dev:db:reset                                   # deletes the development data
-pnpm --filter @mytuums-gaming/providers mock        # Steam, Riot and IGDB, on 3019
+pnpm --filter @mytuums-gaming/providers mock        # Steam, Riot, FACEIT and IGDB, on 3019
 pnpm --filter @mytuums-gaming/gaming-api exec wrangler dev
 pnpm --filter @mytuums-gaming/stats-web dev         # http://localhost:3011
 ```

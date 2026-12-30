@@ -1,5 +1,6 @@
 import {
   canonicalStatsPath,
+  faceitOptOutPath,
   optOutPath,
   statsPublicPhase1bContract as contract,
   type RiotGame,
@@ -14,13 +15,31 @@ import {
   type Database,
 } from "@mytuums-gaming/db";
 import { emitStructuredEvent, reportBackendFailure } from "@mytuums-gaming/observability";
-import { buildRiotAuthorizeUrl, exchangeRiotCode, stripNul } from "@mytuums-gaming/providers";
+import {
+  buildFaceitAuthorizeUrl,
+  buildRiotAuthorizeUrl,
+  exchangeFaceitCode,
+  exchangeRiotCode,
+  stripNul,
+} from "@mytuums-gaming/providers";
 import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
 import * as z from "zod";
-import { riotSignInOf, type GamingEnv, type RiotSignIn } from "./config.js";
+import { faceitSignInOf, riotSignInOf, type GamingEnv } from "./config.js";
+import {
+  loadCs2MatchPage,
+  loadCs2ProfilePage,
+  requestCs2Refresh,
+  resolveCs2Profile,
+} from "./cs2-public.js";
 import { decodeMatchCursor } from "./cursor.js";
 import { findMatchCard, listMatches } from "./matches.js";
-import { createOptOutState, optOut, optOutSecrets, readOptOutState } from "./opt-out.js";
+import {
+  createOptOutState,
+  optOut,
+  optOutSecrets,
+  readOptOutState,
+  type OptOutProvider,
+} from "./opt-out.js";
 import { publicProfileOf, readRanks } from "./riot-profile.js";
 import {
   commitInTime,
@@ -228,56 +247,115 @@ async function requestPublicRefresh(
   }
 }
 
-/** Letter for letter the same when the sign-in starts and when its code is redeemed. */
-const optOutReturn = ({ statsOrigin }: RiotSignIn, locale: Input<"beginOptOut">["locale"]) =>
-  statsOrigin + optOutPath("callback", locale);
+type OptOutLocale = Input<"beginOptOut">["locale"];
+type OptOutSecrets = ReturnType<typeof optOutSecrets>;
 
-function beginOptOut({ config }: RpcContext, { locale, provider }: Input<"beginOptOut">) {
-  // The contract knows FACEIT before its sign-in exists, and Riot's is what follows here.
-  if (provider === "faceit") return Promise.resolve(failure("PROVIDER_DISABLED"));
+/** The sign-in that proves an account of this provider, or null while it is closed. */
+function optOutSignInOf({ config }: RpcContext, provider: OptOutProvider) {
+  if (provider === "faceit") {
+    const signIn = faceitSignInOf(config, "opt-out");
+    if (!signIn) return null;
+    const { clientId, clientSecret, privacyKey, statsOrigin } = signIn;
+    const redirectUri = statsOrigin + faceitOptOutPath("callback");
+    return {
+      privacyKey,
+      authorizeUrl: (
+        _locale: OptOutLocale,
+        state: string,
+        { codeChallenge, nonce }: OptOutSecrets,
+      ) =>
+        buildFaceitAuthorizeUrl({
+          clientId,
+          redirectUri,
+          state,
+          codeChallenge,
+          nonce,
+          authorizeUrlOverride: config.FACEIT_AUTHORIZE_URL,
+        }),
+      async findOwner(
+        _locale: OptOutLocale,
+        { code, issuer }: Input<"completeOptOut">,
+        { codeVerifier, nonce }: OptOutSecrets,
+      ) {
+        const owner = await exchangeFaceitCode({
+          clientId,
+          clientSecret,
+          code,
+          issuer,
+          redirectUri,
+          codeVerifier,
+          expectedNonce: nonce,
+          tokenUrlOverride: config.FACEIT_TOKEN_URL,
+          userinfoUrlOverride: config.FACEIT_USERINFO_URL,
+        });
+        return owner.ok ? { ok: true as const, accountId: owner.playerId } : owner;
+      },
+    };
+  }
   const signIn = riotSignInOf(config);
+  if (!signIn) return null;
+  const { clientId, privateKey, privacyKey, statsOrigin } = signIn;
+  /** Letter for letter the same when the sign-in starts and when its code is redeemed. */
+  const redirectUriOf = (locale: OptOutLocale) => statsOrigin + optOutPath("callback", locale);
+  return {
+    privacyKey,
+    authorizeUrl: (locale: OptOutLocale, state: string, { codeChallenge, nonce }: OptOutSecrets) =>
+      buildRiotAuthorizeUrl({
+        clientId,
+        redirectUri: redirectUriOf(locale),
+        state,
+        codeChallenge,
+        nonce,
+        locale,
+        authorizeUrlOverride: config.RIOT_AUTHORIZE_URL,
+      }),
+    async findOwner(
+      locale: OptOutLocale,
+      { code }: Input<"completeOptOut">,
+      { codeVerifier, nonce }: OptOutSecrets,
+    ) {
+      const owner = await exchangeRiotCode({
+        clientId,
+        privateKeyPemOrJwk: privateKey,
+        code,
+        redirectUri: redirectUriOf(locale),
+        codeVerifier,
+        expectedNonce: nonce,
+        tokenUrlOverride: config.RIOT_TOKEN_URL,
+        accountOriginOverride: config.RIOT_ACCOUNT_BASE_URL,
+      });
+      return owner.ok ? { ok: true as const, accountId: owner.puuid } : owner;
+    },
+  };
+}
+
+function beginOptOut(context: RpcContext, { locale, provider = "riot" }: Input<"beginOptOut">) {
+  const signIn = optOutSignInOf(context, provider);
   if (!signIn) return Promise.resolve(failure("PROVIDER_DISABLED"));
-  const state = createOptOutState(signIn.privacyKey, locale);
-  const { codeChallenge, nonce } = optOutSecrets(signIn.privacyKey, state);
-  const authorizeUrl = buildRiotAuthorizeUrl({
-    clientId: signIn.clientId,
-    redirectUri: optOutReturn(signIn, locale),
-    state,
-    codeChallenge,
-    nonce,
-    locale,
-    authorizeUrlOverride: config.RIOT_AUTHORIZE_URL,
-  });
-  return Promise.resolve(success({ authorizeUrl, state }));
+  const state = createOptOutState(signIn.privacyKey, provider, locale);
+  const secrets = optOutSecrets(signIn.privacyKey, state);
+  return Promise.resolve(
+    success({ authorizeUrl: signIn.authorizeUrl(locale, state, secrets), state }),
+  );
 }
 
 async function redeemOptOut(
   context: RpcContext,
-  { code, state, provider }: Input<"completeOptOut">,
+  input: Input<"completeOptOut">,
 ): Promise<"done" | "expired" | "unavailable"> {
-  const { config, call } = context;
-  if (provider === "faceit") return "unavailable";
-  const signIn = riotSignInOf(config);
+  const { state, provider = "riot" } = input;
+  const signIn = optOutSignInOf(context, provider);
   if (!signIn) return "unavailable";
-  const locale = readOptOutState(signIn.privacyKey, state);
+  const locale = readOptOutState(signIn.privacyKey, provider, state);
   if (!locale) return "expired";
-  const { codeVerifier, nonce } = optOutSecrets(signIn.privacyKey, state);
-  const owner = await exchangeRiotCode({
-    clientId: signIn.clientId,
-    privateKeyPemOrJwk: signIn.privateKey,
-    code,
-    redirectUri: optOutReturn(signIn, locale),
-    codeVerifier,
-    expectedNonce: nonce,
-    tokenUrlOverride: config.RIOT_TOKEN_URL,
-    accountOriginOverride: config.RIOT_ACCOUNT_BASE_URL,
-  });
+  const secrets = optOutSecrets(signIn.privacyKey, state);
+  const owner = await signIn.findOwner(locale, input, secrets);
   if (!owner.ok) {
     if (owner.reason === "proof_invalid") return "expired";
-    reportProviderFailure(owner.error, call.requestId);
+    reportProviderFailure(owner.error, context.call.requestId);
     return "unavailable";
   }
-  await optOut(context, signIn.privacyKey, owner.puuid);
+  await optOut(context, signIn.privacyKey, provider, owner.accountId);
   return "done";
 }
 
@@ -298,15 +376,11 @@ async function completeOptOut(
   return success({ status });
 }
 
-/** In the contract since 1.7.0, and answered once FACEIT can be linked. */
-export type Cs2PublicMethod =
-  "resolveCs2Profile" | "loadCs2ProfilePage" | "loadCs2MatchPage" | "requestCs2Refresh";
-
 /** What `StatsPublicService` answers. Only stats-web binds it. */
 export function createPublicService(
   env: GamingEnv,
   props: StatsPublicProps,
-): Required<Omit<StatsPublicService, Cs2PublicMethod>> {
+): Required<StatsPublicService> {
   const rpc = { env, props, callers: ["stats-web"] as const };
   const write = { ...rpc, writes: true };
   return {
@@ -360,7 +434,7 @@ export function createPublicService(
       ),
     beginOptOut: (call, input) =>
       runRpc(
-        // It writes nothing, but the opt-out would be refused after the whole sign-in at Riot.
+        // It writes nothing, but the opt-out would be refused after the whole sign-in.
         { ...write, method: "beginOptOut", input: contract.beginOptOut.input },
         call,
         input,
@@ -372,6 +446,34 @@ export function createPublicService(
         call,
         input,
         completeOptOut,
+      ),
+    resolveCs2Profile: (call, input) =>
+      runRpc(
+        { ...rpc, method: "resolveCs2Profile", input: contract.resolveCs2Profile.input },
+        call,
+        input,
+        resolveCs2Profile,
+      ),
+    loadCs2ProfilePage: (call, input) =>
+      runRpc(
+        { ...rpc, method: "loadCs2ProfilePage", input: contract.loadCs2ProfilePage.input },
+        call,
+        input,
+        loadCs2ProfilePage,
+      ),
+    loadCs2MatchPage: (call, input) =>
+      runRpc(
+        { ...rpc, method: "loadCs2MatchPage", input: contract.loadCs2MatchPage.input },
+        call,
+        input,
+        loadCs2MatchPage,
+      ),
+    requestCs2Refresh: (call, input) =>
+      runRpc(
+        { ...write, method: "requestCs2Refresh", input: contract.requestCs2Refresh.input },
+        call,
+        input,
+        requestCs2Refresh,
       ),
   };
 }

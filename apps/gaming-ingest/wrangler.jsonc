@@ -59,12 +59,14 @@
     "ENVIRONMENT": "development",
     "MAINTENANCE_MODE": "off",
     "INGEST_MODE": "on",
+    "FACEIT_LINKING_STATUS": "live",
     // The mock of `pnpm --filter @mytuums-gaming/providers mock`: nothing local reaches a live
-    // provider. Hosted environments refuse these four.
+    // provider. Hosted environments refuse these five.
     "RIOT_API_BASE_URL": "http://127.0.0.1:3019",
     "STEAM_API_BASE_URL": "http://127.0.0.1:3019",
     "IGDB_API_BASE_URL": "http://127.0.0.1:3019",
     "IGDB_TOKEN_URL": "http://127.0.0.1:3019/oauth2/token",
+    "FACEIT_API_BASE_URL": "http://127.0.0.1:3019",
   },
   "secrets": {
     "required": [
@@ -73,6 +75,7 @@
       "IGDB_CLIENT_ID",
       "IGDB_CLIENT_SECRET",
       "RIOT_API_KEY",
+      "FACEIT_API_KEY",
     ],
   },
   "observability": {

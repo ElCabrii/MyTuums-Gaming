@@ -28,6 +28,7 @@
     "test:unit": "vitest run --exclude \"**/*.int.test.ts\"",
     "test:integration": "vitest run .int.test.ts",
     "deploy": "tsx scripts/deploy.ts",
+    "purge:faceit": "tsx scripts/purge-faceit.ts",
     "seed:preview-riot": "tsx scripts/seed-preview-riot.ts",
     "db:generate": "drizzle-kit generate --config drizzle.config.ts",
     "db:check": "drizzle-kit check --config drizzle.config.ts",

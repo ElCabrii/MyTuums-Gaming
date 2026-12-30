@@ -1,20 +1,22 @@
 # `packages/providers`
 
-The clients for Steam, Riot and IGDB, and a mock that stands in for all of them. The clients run in
+The clients for Steam, Riot, FACEIT and IGDB, and a mock that stands in for all of them. The clients run in
 a Worker; only the mock needs Node. The design is in [TRD.md](../../TRD.md), "Auth &
 security".
 
-| File                   | Owns                                                                      |
-| ---------------------- | ------------------------------------------------------------------------- |
-| `src/http.ts`          | every request: time and size limits, no redirects, `ProviderError`        |
-| `src/steam-openid.ts`  | the Steam sign-in URL, and the check of the proof that comes back         |
-| `src/steam-web-api.ts` | names, libraries, achievements, and the signs of a private or hidden one  |
-| `src/igdb-external.ts` | which IGDB game a Steam app is, and the Twitch token for asking           |
-| `src/riot-rso.ts`      | the Riot sign-in URL, and the exchange of its code for an account         |
-| `src/riot-api.ts`      | Riot's hosts, and its accounts, ranks and matches                         |
-| `src/riot-account.ts`  | the shape of a Riot account, for both files above                         |
-| `src/types.ts`         | `Lookup`: found, private or missing                                       |
-| `src/mock-server.ts`   | the mock of every provider; the SteamID, App ID or PUUID picks the answer |
+| File                   | Owns                                                                     |
+| ---------------------- | ------------------------------------------------------------------------ |
+| `src/http.ts`          | every request: time and size limits, no redirects, `ProviderError`       |
+| `src/steam-openid.ts`  | the Steam sign-in URL, and the check of the proof that comes back        |
+| `src/steam-web-api.ts` | names, libraries, achievements, and the signs of a private or hidden one |
+| `src/igdb-external.ts` | which IGDB game a Steam app is, and the Twitch token for asking          |
+| `src/riot-rso.ts`      | the Riot sign-in URL, and the exchange of its code for an account        |
+| `src/riot-api.ts`      | Riot's hosts, and its accounts, ranks and matches                        |
+| `src/riot-account.ts`  | the shape of a Riot account, for both files above                        |
+| `src/faceit-oauth.ts`  | the FACEIT sign-in URL, and the exchange of its code for a player        |
+| `src/faceit-api.ts`    | FACEIT's players, their lifetime numbers and their own CS2 maps          |
+| `src/types.ts`         | `Lookup`: found, private or missing                                      |
+| `src/mock-server.ts`   | the mock of every provider; the ID that is asked about picks the answer  |
 
 ## Invariants
 
@@ -42,6 +44,14 @@ security".
 - **A Riot answer and a Riot error both carry the limits** that its headers reported, because
   Riot counts a call that failed too. A 429 that does not say its type is `service`: only
   that method waits.
+- **No FACEIT token leaves `exchangeFaceitCode`** either. It asks for `openid` alone, and refuses a sign-in
+  whose return address lacks FACEIT's `iss`. FACEIT leaves the `nonce` out of its ID token, so only a
+  wrong one is refused.
+- **Never read `Team` or `Winner` of a FACEIT map**: the first holds the nickname of a captain, and the second
+  can be the ID of a player. A test looks for both in what is returned.
+- **FACEIT's lifetime numbers are `Matches` and `Average K/D Ratio`**, not `Total Matches` and `K/D Ratio`, which
+  count something else. Percentages are rounded, because MyTuums refuses one that is not whole.
+- **A map that FACEIT garbled is skipped**, and the page still counts as full, so the next one is read.
 - **`getAccountByRiotId` is for the seed script of preview alone.** A name proves nothing: people link
   by signing in.
 - **An account and its matches can be on different hosts.** `RIOT_PLATFORMS` says which.

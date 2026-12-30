@@ -52,3 +52,15 @@ export {
   type RiotMatchRouting,
   type RiotPlatform,
 } from "./riot-api.js";
+export {
+  createFaceitApiClient,
+  type FaceitApiClient,
+  type FaceitLifetime,
+  type FaceitMatch,
+  type FaceitPlayer,
+} from "./faceit-api.js";
+export {
+  buildFaceitAuthorizeUrl,
+  exchangeFaceitCode,
+  type FaceitSignInResult,
+} from "./faceit-oauth.js";

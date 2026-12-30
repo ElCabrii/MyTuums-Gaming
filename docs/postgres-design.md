@@ -51,9 +51,13 @@ transaction, and its locks would stay ([set them once](operations.md#2-the-time-
 | `account_sync_achievements_due_idx`, only that scope  | the queue of Steam achievements                 |
 | `account_sync_riot_due_idx`, only due Riot scopes     | the queue of Riot's Cron                        |
 | `account_sync_private_since_idx`, only private ones   | libraries whose seven days may be over          |
+| `account_sync_faceit_due_idx`, only that scope        | the queue of FACEIT's lane                      |
 | `match_started_at_idx`                                | the deletion of matches after 13 months         |
 | `match_participant_account_idx`                       | the matches of an account, newest first         |
 | `rank_snapshot_captured_on_idx`                       | the deletion of rank points after 13 months     |
+| `cs2_match_account_idx`                               | the CS2 maps of an account, newest first        |
+| `cs2_match_finished_at_idx`                           | the deletion of CS2 maps after 13 months        |
+| `cs2_elo_snapshot_captured_on_idx`                    | the deletion of Elo points after 13 months      |
 
 - **`recent` is an index on an expression**, `coalesce(last_played_at, to_timestamp(0))`. A
   game never played counts as 1970, so it sorts last, and one plain comparison finds the next
@@ -90,8 +94,9 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
 `account_sync.next_sync_at` is when an account is read next. The Cron takes due rows with
 `for update skip locked` and a lease, so two runs never take the same one.
 
-- **Steam and Riot share the table, not the queue.** `scope` is `profile` or `library` for Steam
-  (`STEAM_SYNC_SCOPES`), and `riot_account`, `lol` or `tft` for Riot (`RIOT_SYNC_SCOPES`). Each
+- **The providers share the table, not the queue.** `scope` is `profile` or `library` for Steam
+  (`STEAM_SYNC_SCOPES`), `riot_account`, `lol` or `tft` for Riot (`RIOT_SYNC_SCOPES`), and `faceit` for
+  FACEIT (`FACEIT_SCOPE`). Each
   list has its own index, and a claim names its list, even when it filters on the provider too.
   Without that, 20,000 due Riot rows are all read before the first one of Steam.
 - **Achievements have a scope and an index of their own**, `ACHIEVEMENTS_SCOPE`, which is not in
@@ -100,6 +105,8 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
   login may not delete it.
 - **A Riot row that waits in a queue has the lease `queued`**, for 15 minutes. The consumer that
   takes it puts a lease of its own there.
+- **FACEIT has one reader.** Its claim takes `pg_try_advisory_xact_lock`, and nothing while any of its rows has a
+  live lease. A pause that FACEIT asks for is such a lease too.
 - **It is null while an account is paused or its sync is off**, which keeps the row out of the
   index and out of the queue.
 - **Resuming sets it to a day after the last success**, or to now if there was none. When the
@@ -114,7 +121,7 @@ Two writers that take the same rows in a different order can block each other fo
 there is one order:
 
 1. the lock of the `linkId` (`lockLink`), when linking or unlinking;
-2. the lock of the Riot account, by its HMAC, when linking or opting out;
+2. the lock of the Riot or FACEIT account, by its HMAC, when linking or opting out;
 3. `platform_account`, by ID when there are several, then its `account_sync` rows;
 4. `game_external_id` rows in the text order of their IDs, and `game_title` rows by IGDB ID.
 
@@ -153,14 +160,14 @@ repair this database instead.
 `packages/db/src/grants.ts` gives `gaming_app` these rights and takes back all others at every
 deploy. A new table does not compile until it has its line there. A cascade needs no right.
 
-| Tables                                                                                     | Read | Add | Change | Delete |
-| ------------------------------------------------------------------------------------------ | ---- | --- | ------ | ------ |
-| `environment_identity`                                                                     | yes  |     |        |        |
-| `privacy_epoch`                                                                            | yes  |     | yes    |        |
-| `game_title`                                                                               | yes  | yes |        |        |
-| `game_external_id`, `account_sync`                                                         | yes  | yes | yes    |        |
-| `ended_link`, `openid_nonce`, `match`, `suppression`                                       | yes  | yes |        | yes    |
-| `platform_account`, `game_ownership`, `match_participant`, `current_rank`, `rank_snapshot` | yes  | yes | yes    | yes    |
+| Tables                                                                                                                        | Read | Add | Change | Delete |
+| ----------------------------------------------------------------------------------------------------------------------------- | ---- | --- | ------ | ------ |
+| `environment_identity`                                                                                                        | yes  |     |        |        |
+| `privacy_epoch`                                                                                                               | yes  |     | yes    |        |
+| `game_title`                                                                                                                  | yes  | yes |        |        |
+| `game_external_id`, `account_sync`                                                                                            | yes  | yes | yes    |        |
+| `ended_link`, `openid_nonce`, `match`, `cs2_match`, `suppression`                                                             | yes  | yes |        | yes    |
+| `platform_account`, `game_ownership`, `match_participant`, `current_rank`, `rank_snapshot`, `cs2_profile`, `cs2_elo_snapshot` | yes  | yes | yes    | yes    |
 
 A rollback keeps the newest rights. So take one away only when the version before does not use it
 either.
@@ -174,7 +181,7 @@ either.
   a name.
 - **`current_rank` and `rank_snapshot`** hold the rank now, and one point per day (UTC) for the
   chart.
-- **`suppression`** holds the accounts that opted out, as an HMAC only. `key_version` says which key
+- **`suppression`** holds the accounts that opted out, of Riot and of FACEIT, as an HMAC only. `key_version` says which key
   made it, and `id_namespace` whose IDs it covers, as in `platform_account`.
 - **`privacy_epoch`** has one row, which its migration adds. The epoch is part of the key of every
   cached page, so raising it empties the cache.
@@ -183,6 +190,25 @@ An account that still has matches cannot be deleted: the foreign key has no casc
 cascade would leave matches that belong to nobody. `detachMatches` goes first. It deletes each match
 with no other linked player, and the account's row in the rest. `deleteExpiredHistory`
 deletes what is older than 13 months, a batch at a time. The Cron of `gaming-ingest` calls it.
+
+## The tables of FACEIT
+
+`apps/gaming-ingest` writes all three. Each row belongs to one account, and goes with it by a cascade.
+
+- **`cs2_profile`** has one row per account: level, Elo, region and the lifetime numbers. All of them are empty for
+  somebody who has never played CS2 there.
+- **`cs2_elo_snapshot`** has one point per day (UTC) for the chart. A second sync of the day replaces it.
+- **`cs2_match`** has one row for each linked player and map. Its key is the account, FACEIT's room and the number of the
+  map in it. When two linked players were in one map, each has a row, and a shared match is a join of the two.
+  A map never changes, so a sync that meets it again adds nothing, and the app login has no right to
+  change one.
+
+There is no row for the match itself, because all that FACEIT gives is the player's own line. So nothing is
+left to clean up after an unlink, which `detachMatches` does for Riot. `deleteExpiredHistory` deletes what is
+older than 13 months here too.
+
+A list that spans several accounts reads one page of each from `cs2_match_account_idx`, then sorts those. Its cursor ends
+with the account, or a page that ends between two players of the same map would lose the second.
 
 ## Phase 1B: ready for partitions
 

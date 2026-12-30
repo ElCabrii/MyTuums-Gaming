@@ -22,6 +22,8 @@ test.each<[string, Partial<IngestVariables>]>([
   ["STEAM_API_BASE_URL", { ENVIRONMENT: "preview", STEAM_API_BASE_URL: mock }],
   ["IGDB_API_BASE_URL", { IGDB_API_BASE_URL: mock }],
   ["IGDB_TOKEN_URL", { ENVIRONMENT: "test", IGDB_TOKEN_URL: "https://evil.example/token" }],
+  ["FACEIT_API_BASE_URL", { ENVIRONMENT: "preview", FACEIT_API_BASE_URL: mock }],
+  ["FACEIT_API_KEY", { FACEIT_LINKING_STATUS: "live" }],
   ["STEAM_WEB_API_KEY", { STEAM_WEB_API_KEY: "" }],
   ["RIOT_API_KEY", { RIOT_API_KEY: "" }],
   ["RIOT_API_KEY", { RIOT_API_KEY: " \n" }],

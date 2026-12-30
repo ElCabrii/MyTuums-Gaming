@@ -2,11 +2,19 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
-import { gamingInternalContract, type GamingInternalService } from "@mytuums-gaming/contract";
+import {
+  gamingInternalContract,
+  statsPublicPhase1bContract,
+  type GamingInternalService,
+} from "@mytuums-gaming/contract";
 import { asAdmin, createTestDatabase, type TestDatabase } from "@mytuums-gaming/db/testing";
 import {
+  buildMockFaceitCallback,
   buildMockRiotCallback,
   buildMockSteamCallback,
+  MOCK_FACEIT_PLAYERS,
+  MOCK_FACEIT_PRIVATE,
+  MOCK_FACEIT_ROOMS,
   MOCK_RIOT_ACCOUNTS,
   MOCK_RIOT_MATCHES,
   MOCK_STEAM_IDS,
@@ -19,7 +27,7 @@ import { createTestHarness, unstable_readConfig } from "wrangler";
 // The three built Workers in one workerd, wired as they are deployed: stats-web reaches gaming-api
 // only through its Service Binding and props, and gaming-api reaches gaming-ingest only through the
 // queue and the database. Postgres 18 and PgBouncer are real, and the loopback mock stands in for
-// Steam, Riot and IGDB.
+// Steam, Riot, FACEIT and IGDB.
 
 const API = "mytuums-gaming-build-api";
 const INGEST = "mytuums-gaming-build-ingest";
@@ -112,6 +120,9 @@ beforeAll(async () => {
           RIOT_AUTHORIZE_URL: providers.riotAuthorizeUrl,
           RIOT_TOKEN_URL: providers.riotTokenUrl,
           RIOT_ACCOUNT_BASE_URL: providers.origin,
+          FACEIT_AUTHORIZE_URL: `${providers.origin}/faceit/authorize`,
+          FACEIT_TOKEN_URL: `${providers.origin}/faceit/token`,
+          FACEIT_USERINFO_URL: `${providers.origin}/faceit/userinfo`,
         },
         secrets: {
           DATABASE_URL: line.url,
@@ -123,6 +134,10 @@ beforeAll(async () => {
             privateKeyEncoding: { type: "pkcs8", format: "pem" },
           }).privateKey,
           PRIVACY_HMAC_KEY: "a-local-key-of-at-least-32-characters",
+          FACEIT_CLIENT_ID: "mock-link-client",
+          FACEIT_CLIENT_SECRET: "mock-secret",
+          FACEIT_OPT_OUT_CLIENT_ID: "mock-opt-out-client",
+          FACEIT_OPT_OUT_CLIENT_SECRET: "mock-secret",
         },
       },
       {
@@ -134,6 +149,7 @@ beforeAll(async () => {
           STEAM_API_BASE_URL: providers.origin,
           IGDB_API_BASE_URL: providers.origin,
           IGDB_TOKEN_URL: providers.tokenUrl,
+          FACEIT_API_BASE_URL: providers.origin,
         },
         secrets: {
           DATABASE_URL: database.pooledUrl,
@@ -141,6 +157,7 @@ beforeAll(async () => {
           IGDB_CLIENT_ID: "mock-id",
           IGDB_CLIENT_SECRET: "mock-secret",
           RIOT_API_KEY: "mock-key",
+          FACEIT_API_KEY: "mock-key",
         },
       },
       {
@@ -154,6 +171,7 @@ beforeAll(async () => {
             ...apiConfig.vars,
             ENVIRONMENT: "test",
             RIOT_LINKING_STATUS: "coming-soon",
+            FACEIT_LINKING_STATUS: "coming-soon",
             DATABASE_URL: `${stuckLine.url}?sslmode=require`,
             STEAM_WEB_API_KEY: "mock-key",
           },
@@ -169,6 +187,7 @@ beforeAll(async () => {
             binding("JOBS", "core-jobs"),
             binding("STUCK_APP", "core-app", STUCK_API),
             binding("STATS_AS_CORE", "stats-web"),
+            { ...binding("STATS", "stats-web"), entrypoint: "StatsPublicService" },
           ],
         },
       },
@@ -190,12 +209,14 @@ const askWorker = (worker: string, pathname: string) =>
   harness.getWorker(worker).fetch(ORIGIN + pathname);
 
 /** Calls gaming-api as MyTuums does. The method and its input come from the contract. */
-async function rpc<Method extends keyof typeof gamingInternalContract>(
+const rpc = <Method extends keyof typeof gamingInternalContract>(
   binding: string,
   method: Method,
   input: Parameters<GamingInternalService[Method]>[1],
   deadlineInMs = 10_000,
-) {
+) => send(binding, method, input, deadlineInMs);
+/** The same for the methods of later contracts, and for those of stats-web. */
+async function send<Input>(binding: string, method: string, input: Input, deadlineInMs = 10_000) {
   const call = {
     requestId: crypto.randomUUID(),
     deadline: new Date(Date.now() + deadlineInMs).toISOString(),
@@ -482,6 +503,77 @@ test("a Riot player is linked, synced, public, refreshed and opted out, whatever
     data: { accounts: [] },
   });
 }, 60_000);
+
+test("a FACEIT player is linked, synced, found by stats-web and opted out", async () => {
+  const linkId = "worker-link-0003";
+  const codeVerifier = "v".repeat(43);
+  const redirectUri = "https://mytuums.com/settings/gaming/callback/faceit";
+  const nonce = "n".repeat(32);
+  const playerId = MOCK_FACEIT_PLAYERS.player;
+  const begun = gamingInternalContract.beginLink.result.parse(
+    await rpc("APP", "beginLink", {
+      provider: "faceit",
+      state: "s".repeat(32),
+      nonce,
+      codeChallenge: createHash("sha256").update(codeVerifier).digest("base64url"),
+      returnTo: redirectUri,
+    }),
+  );
+  if (!begun.ok) throw new Error(begun.error.code);
+  const signedIn = buildMockFaceitCallback({ ...begun.data, playerId });
+  const proof = {
+    kind: "faceit_oauth" as const,
+    code: signedIn.get("code") ?? "",
+    issuer: signedIn.get("iss") ?? "",
+    codeVerifier,
+    nonce,
+    redirectUri,
+  };
+  const link = { provider: "faceit" as const, linkId, existingUserLinkIds: [], proof };
+  expect(await rpc("APP", "linkAccount", link)).toMatchObject({
+    ok: true,
+    data: { displayName: "mock_player", created: true },
+  });
+  await rpc("APP", "updateLinkPreferences", {
+    linkId,
+    linkRevision: 2,
+    publicProfile: true,
+    syncLibrary: true,
+    paused: false,
+  });
+  await harness.getWorker(INGEST).scheduled({ cron: "* * * * *" });
+  expect(await rpc("APP", "getUserGamingSummary", { linkIds: [linkId] })).toMatchObject({
+    data: { accounts: [{ publicPath: "/cs2/mock_player", sync: { status: "ok" } }] },
+  });
+  const card = { linkId, matchId: MOCK_FACEIT_ROOMS.withFriend };
+  expect(await send("APP", "getCs2MatchCard", card)).toMatchObject({
+    ok: true,
+    data: { result: "win", roundsWon: 13 },
+  });
+  const stored = await everythingStored();
+  expect(stored).toContain(playerId);
+  for (const secret of [...Object.values(MOCK_FACEIT_PRIVATE), "mock_friend"]) {
+    expect(stored).not.toContain(secret);
+  }
+  const resolve = () => send("STATS", "resolveCs2Profile", { nickname: "mock_player" });
+  expect(await resolve()).toMatchObject({ data: { decision: "ok" } });
+
+  const start = statsPublicPhase1bContract.beginOptOut.result.parse(
+    await send("STATS", "beginOptOut", { locale: "fr", provider: "faceit" }),
+  );
+  if (!start.ok) throw new Error(start.error.code);
+  const callback = buildMockFaceitCallback({ ...start.data, playerId });
+  const input = {
+    provider: "faceit",
+    code: callback.get("code"),
+    state: start.data.state,
+    issuer: callback.get("iss"),
+  };
+  expect(await send("STATS", "completeOptOut", input)).toMatchObject({ data: { status: "done" } });
+  expect(await resolve()).toMatchObject({ data: { decision: "not_found" } });
+  expect(await everythingStored()).not.toContain(playerId);
+  expect(await query("select room_id from cs2_match")).toEqual([]);
+}, 30_000);
 
 test("a call ends at its deadline while the database leaves a TLS handshake unanswered", async () => {
   const started = Date.now();

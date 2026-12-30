@@ -1,10 +1,11 @@
 # `apps/gaming-ingest`
 
 The private Worker that reads the providers for linked accounts: names, regions, ranks and matches
-from Riot, libraries and achievements from Steam, and the games they are from IGDB. It has
+from Riot, levels, Elo and CS2 maps from FACEIT, libraries and achievements from Steam, and the games they
+are from IGDB. It has
 no address and no RPC service. Only its queues, its Cron and its Workflow start it. What happens
-in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the-cron) and for
-[Riot](../../docs/architecture.md#reading-riot).
+in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the-cron), for
+[Riot](../../docs/architecture.md#reading-riot) and for [FACEIT](../../docs/architecture.md#reading-faceit).
 
 | File                  | Owns                                                                           |
 | --------------------- | ------------------------------------------------------------------------------ |
@@ -13,6 +14,7 @@ in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the
 | `src/ingest.ts`       | one batch of a queue, and one minute of Riot's Cron                            |
 | `src/steam-cron.ts`   | one minute of Steam's: syncs, IGDB matches, and the deletions we promise       |
 | `src/achievements.ts` | which achievements of Steam are due, and their counts                          |
+| `src/faceit.ts`       | one minute of FACEIT's: the claim, the reading, the pause, and what is stored  |
 | `src/testing.ts`      | what the tests of `gaming-api` import                                          |
 | `src/sync.ts`         | the claim and the end of a sync, and what each scope reads                     |
 | `src/matches.ts`      | which matches are new, and reading them a few at a time                        |
@@ -46,16 +48,26 @@ in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the
 - **Background work never uses the last fifth of a limit.** It is for people who wait.
 - **A Workflow's step checks the account and both modes again.** Match IDs and counts are all that
   a step returns.
-- **`INGEST_MODE=paused` and `MAINTENANCE_MODE=writes-blocked` stop all reading of Riot.** Messages are
+- **`INGEST_MODE=paused` and `MAINTENANCE_MODE=writes-blocked` stop all reading of Riot and FACEIT.** Messages are
   taken off their queue, and their rows stay due. `writes-blocked` stops Steam's run too. `paused`
   leaves it the deletions.
-- **Both Crons share one trigger, Riot's first.** It only queues what is due, while Steam's run can
-  take minutes. Neither throws, so neither stops the other, and the next minute is a run of its own.
+- **Three Crons share one trigger, Riot's first.** It only queues what is due. FACEIT's, a minute and a half at most, and
+  Steam's, which can take several, then run side by side. None throws, so none stops another, and the next
+  minute is a run of its own.
 - **Two runs may overlap**, also those of two versions during a deploy. Every step claims its rows with
   a lease or `skip locked`, or deletes what is expired.
-- **Each claim names its scopes**: `RIOT_SYNC_SCOPES`, `STEAM_SYNC_SCOPES` or `ACHIEVEMENTS_SCOPE`. Each
+- **Each claim names its scopes**: `RIOT_SYNC_SCOPES`, `STEAM_SYNC_SCOPES`, `ACHIEVEMENTS_SCOPE` or `FACEIT_SCOPE`. Each
   list has an index of its own, so no queue costs another anything.
-- **No connection stays open while Steam or IGDB is asked.** Claim, close, ask, then open another.
+- **One run at a time reads FACEIT, one request after the other.** `claimFaceit` takes an advisory lock and
+  claims nothing while any FACEIT row has a live lease. That is what keeps us below FACEIT's limit, so
+  never ask it from anywhere else, and keep the lease longer than a run can take.
+- **A `429`, a `503` or a refused key pauses FACEIT for everybody**: `pauseLane` puts the lease `queued` on one
+  row, for as long as FACEIT says. Any other outage ends the run. An answer that is wrong for one account
+  costs only that account its turn.
+- **A sync of FACEIT drops its answer when `rev` has moved**: the account was linked again, or paused,
+  while FACEIT was asked.
+- **Never ask FACEIT for `/history`, `/matches/{id}` or its statistics**, which name everyone in a match.
+- **No connection stays open while Steam, FACEIT or IGDB is asked.** Claim, close, ask, then open another.
 - **Take `game_external_id` rows in the text order of their IDs** (`byText`). Two writers could
   otherwise deadlock.
 - **A `429`, a `5xx`, a timeout or no network ends Steam for that run of the Cron.** Only the accounts
@@ -82,8 +94,9 @@ in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the
   one key would grant twice what it may do.
 - **A call for a game is sent with the key of that game.** `askRiot` takes the game and gives the client,
   so that a key and its count cannot come apart.
-- **Its secrets**: `DATABASE_URL`, `STEAM_WEB_API_KEY`, `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`, and `RIOT_LOL_API_KEY` with `RIOT_TFT_API_KEY`, or `RIOT_API_KEY` for a
-  game that has none. No key of Riot's sign-in or of the
+- **Its secrets**: `DATABASE_URL`, `STEAM_WEB_API_KEY`, `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`, `FACEIT_API_KEY`
+  once `FACEIT_LINKING_STATUS` is `live`, and `RIOT_LOL_API_KEY` with `RIOT_TFT_API_KEY`, or `RIOT_API_KEY` for a
+  game that has none. No key of Riot's or FACEIT's sign-in or of the
   opt-out, and no bucket.
 
 ## Commands

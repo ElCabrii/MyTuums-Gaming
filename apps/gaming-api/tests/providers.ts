@@ -61,6 +61,10 @@ export async function startProviders() {
       RIOT_AUTHORIZE_URL: `${origin}/authorize`,
       RIOT_TOKEN_URL: `${origin}/token`,
       RIOT_ACCOUNT_BASE_URL: origin,
+      FACEIT_AUTHORIZE_URL: `${origin}/faceit/authorize`,
+      FACEIT_TOKEN_URL: `${origin}/faceit/token`,
+      FACEIT_USERINFO_URL: `${origin}/faceit/userinfo`,
+      FACEIT_API_BASE_URL: origin,
     },
     async close() {
       server.closeAllConnections();

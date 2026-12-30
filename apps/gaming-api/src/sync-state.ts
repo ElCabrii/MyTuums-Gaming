@@ -8,12 +8,16 @@ import type { RpcContext } from "./rpc.js";
 // What `account_sync` says of an account, and asking for a sync sooner. The internal and the public
 // service share it.
 
-const { accountSync, platformAccount, RIOT_SYNC_SCOPES } = schema;
+const { accountSync, platformAccount, FACEIT_SCOPE, RIOT_SYNC_SCOPES } = schema;
 
 const REFRESH_COOLDOWN_MS = 15 * 60_000;
 
 /** What a person who refreshes an account waits for. */
-const REFRESHED = { steam: ["library"], riot: RIOT_SYNC_SCOPES } as const;
+const REFRESHED = {
+  steam: ["library"],
+  riot: RIOT_SYNC_SCOPES,
+  faceit: [FACEIT_SCOPE],
+} as const;
 
 export const syncFields = {
   sourceState: accountSync.sourceState,
@@ -147,12 +151,13 @@ export async function refreshAccount(
     })
     .where(and(eq(accountSync.platformAccountId, id), inArray(accountSync.scope, scopes)));
   const messages: RiotSyncMessage[] = [];
-  if (provider === "riot") {
+  if (provider !== "steam") {
     // `rev` is in the key of every cached page, which would otherwise still offer the refresh.
     await tx
       .update(platformAccount)
       .set({ rev: sql`${platformAccount.rev} + 1` })
       .where(eq(platformAccount.id, id));
+    // None of FACEIT's rows has such a scope: its Cron finds them.
     for (const scope of RIOT_SYNC_SCOPES) {
       if (scopes.includes(scope)) messages.push({ kind: "sync", platformAccountId: id, scope });
     }

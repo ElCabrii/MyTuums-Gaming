@@ -72,6 +72,9 @@ describe("sanitizeRoutePath", () => {
     [`/p/${SECRETS.linkId}`, "/p/*"],
     ["/assets/index-B4tR9xQz.js", "/assets/*"],
     ["/lol/planted/steam", "/lol/*/steam"],
+    // A nickname may equal a route word too.
+    ["/fr/cs2/steam/match/planted", "/fr/cs2/*"],
+    ["/opt-out/faceit/callback?code=planted", "/opt-out/faceit/*"],
     ["//evil.example/planted", "/*"],
     ["http://[", "/*"],
   ])("%s becomes %s", (input, expected) => {
@@ -148,6 +151,8 @@ describe("emitStructuredEvent", () => {
     "riot_ingest_failed",
     "riot_rate_limited",
     "riot_backfill_step",
+    "faceit_sync_completed",
+    "faceit_sync_failed",
     "opt_out_completed",
     "opt_out_replay_completed",
     "opt_out_replay_failed",

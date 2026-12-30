@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Database, Transaction } from "./request-database.js";
-import { match, matchParticipant, rankSnapshot } from "./schema/index.js";
+import { cs2EloSnapshot, cs2Match, match, matchParticipant, rankSnapshot } from "./schema/index.js";
 
 /**
  * Takes an account out of its matches: deletes its side of each one, and each match that no other
@@ -25,14 +25,14 @@ export async function detachMatches(tx: Transaction, accountId: string): Promise
 }
 
 /**
- * Deletes matches and points of the rank chart older than 13 months, oldest first and at most
- * `limit` of each, so that no statement holds its locks for long. Call it again while one of the
- * two counts is `limit`.
+ * Deletes matches and points of the rank and Elo charts older than 13 months, oldest first and at
+ * most `limit` of each, so that no statement holds its locks for long. Call it again while one of
+ * the counts is `limit`.
  */
 export async function deleteExpiredHistory(
   db: Pick<Database, "execute">,
   limit = 1000,
-): Promise<{ matches: number; rankSnapshots: number }> {
+): Promise<Record<"matches" | "rankSnapshots" | "cs2Matches" | "eloSnapshots", number>> {
   const matches = await db.execute(sql`
     delete from ${match} where (id, started_at) in (
       select id, started_at from ${match}
@@ -44,5 +44,22 @@ export async function deleteExpiredHistory(
       select ${key} from ${rankSnapshot}
       where captured_on < (now() at time zone 'utc' - interval '13 months')::date
       order by captured_on limit ${limit})`);
-  return { matches: matches.rowCount ?? 0, rankSnapshots: rankSnapshots.rowCount ?? 0 };
+  const mapKey = sql`platform_account_id, room_id, map_number`;
+  const cs2Matches = await db.execute(sql`
+    delete from ${cs2Match} where (${mapKey}) in (
+      select ${mapKey} from ${cs2Match}
+      where finished_at < now() - interval '13 months'
+      order by finished_at limit ${limit})`);
+  const eloKey = sql`platform_account_id, captured_on`;
+  const eloSnapshots = await db.execute(sql`
+    delete from ${cs2EloSnapshot} where (${eloKey}) in (
+      select ${eloKey} from ${cs2EloSnapshot}
+      where captured_on < (now() at time zone 'utc' - interval '13 months')::date
+      order by captured_on limit ${limit})`);
+  return {
+    matches: matches.rowCount ?? 0,
+    rankSnapshots: rankSnapshots.rowCount ?? 0,
+    cs2Matches: cs2Matches.rowCount ?? 0,
+    eloSnapshots: eloSnapshots.rowCount ?? 0,
+  };
 }

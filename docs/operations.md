@@ -31,26 +31,29 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 
 <!-- docs:check=worker-variables -->
 
-| Name                   | Worker                        | What it does                                                                            |
-| ---------------------- | ----------------------------- | --------------------------------------------------------------------------------------- |
-| `ENVIRONMENT`          | all                           | `development`, `test`, `preview` or `production`                                        |
-| `MAINTENANCE_MODE`     | `gaming-api`, `gaming-ingest` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers))             |
-| `INGEST_MODE`          | `gaming-api`, `gaming-ingest` | `on` or `paused`                                                                        |
-| `DATABASE_URL`         | `gaming-api`, `gaming-ingest` | secret: the app login on the pooled port `6432`, with `sslmode=require`                 |
-| `STEAM_WEB_API_KEY`    | `gaming-api`, `gaming-ingest` | secret, the same for both: the name of a new link, and the syncs                        |
-| `IGDB_CLIENT_ID`       | `gaming-ingest`               | secret, from a Twitch application of its own, not the one MyTuums uses                  |
-| `IGDB_CLIENT_SECRET`   | `gaming-ingest`               | secret, from the same application                                                       |
-| `RIOT_LINKING_STATUS`  | `gaming-api`, `stats-web`     | `coming-soon` or `live` ([when to change it](#open-riot-linking))                       |
-| `STATS_ORIGIN`         | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot sends people back after an opt-out |
-| `ACCESS_MODE`          | `stats-web`                   | `access` in preview, `public` in production                                             |
-| `ACCESS_TEAM_DOMAIN`   | `stats-web`                   | preview only: the Access team                                                           |
-| `ACCESS_AUDIENCE`      | `stats-web`                   | preview only: the audience tag of the Access application                                |
-| `PUBLIC_PROFILE_SCOPE` | `stats-web`                   | which profiles can be public at most: `sample` or `opted-in`                            |
-| `STEAM_LINKING_STATUS` | `stats-web`                   | `coming-soon` or `live` ([when to change it](#open-steam-linking))                      |
-| `RIOT_VERIFY_TOKEN`    | `stats-web`                   | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))                   |
+| Name                    | Worker                        | What it does                                                                                      |
+| ----------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------- |
+| `ENVIRONMENT`           | all                           | `development`, `test`, `preview` or `production`                                                  |
+| `MAINTENANCE_MODE`      | `gaming-api`, `gaming-ingest` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers))                       |
+| `INGEST_MODE`           | `gaming-api`, `gaming-ingest` | `on` or `paused`                                                                                  |
+| `DATABASE_URL`          | `gaming-api`, `gaming-ingest` | secret: the app login on the pooled port `6432`, with `sslmode=require`                           |
+| `STEAM_WEB_API_KEY`     | `gaming-api`, `gaming-ingest` | secret, the same for both: the name of a new link, and the syncs                                  |
+| `IGDB_CLIENT_ID`        | `gaming-ingest`               | secret, from a Twitch application of its own, not the one MyTuums uses                            |
+| `IGDB_CLIENT_SECRET`    | `gaming-ingest`               | secret, from the same application                                                                 |
+| `RIOT_LINKING_STATUS`   | `gaming-api`, `stats-web`     | `coming-soon` or `live` ([when to change it](#open-riot-linking))                                 |
+| `FACEIT_LINKING_STATUS` | all                           | `coming-soon` or `live`, the same in all three ([when to change it](#open-faceit-linking))        |
+| `STATS_ORIGIN`          | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot and FACEIT send people back after an opt-out |
+| `ACCESS_MODE`           | `stats-web`                   | `access` in preview, `public` in production                                                       |
+| `ACCESS_TEAM_DOMAIN`    | `stats-web`                   | preview only: the Access team                                                                     |
+| `ACCESS_AUDIENCE`       | `stats-web`                   | preview only: the audience tag of the Access application                                          |
+| `PUBLIC_PROFILE_SCOPE`  | `stats-web`                   | which profiles can be public at most: `sample` or `opted-in`                                      |
+| `STEAM_LINKING_STATUS`  | `stats-web`                   | `coming-soon` or `live` ([when to change it](#open-steam-linking))                                |
+| `RIOT_VERIFY_TOKEN`     | `stats-web`                   | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))                             |
 
 `gaming-api` takes three more secrets once Riot linking is open: `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY`
-and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)).
+and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)). Once FACEIT linking is open, it takes four secrets of
+FACEIT's clients and `PRIVACY_HMAC_KEY`, and `gaming-ingest` takes `FACEIT_API_KEY`
+([how](#open-faceit-linking)).
 
 `gaming-ingest` also takes the keys of Riot's API, as secrets. Riot gives
 [each game a key of its own](https://developer.riotgames.com/docs/faqs):
@@ -251,19 +254,20 @@ It first checks everything below. A dry run makes the same checks and changes no
 prints the commit, the CI results, the versions and modes that are live, and the migrations
 to run.
 
-| Check                                                                                                                                               | Preview     | Production |
-| --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------- |
-| the git tree is clean                                                                                                                               | stops       | stops      |
-| the commit is `main` on GitHub                                                                                                                      | not checked | stops      |
-| `Verify` and `Postgres suites` passed on exactly this commit                                                                                        | warns       | stops      |
-| writes are not frozen, or a flag says what to do                                                                                                    | stops       | stops      |
-| `MIGRATION_DATABASE_URL` opens the recorded database, as its migration login                                                                        | stops       | stops      |
-| every migration still to run is dated after those that already ran                                                                                  | stops       | stops      |
-| `gaming-api` and `stats-web` have the same `RIOT_LINKING_STATUS`                                                                                    | stops       | stops      |
-| `gaming-ingest` and `gaming-api` have their secrets: with `RIOT_LINKING_STATUS` on `live`, also the three of Riot's sign-in and a key for each game | stops       | stops      |
-| the EU bucket exists                                                                                                                                | stops       | stops      |
-| the four queues exist, in the EU                                                                                                                    | stops       | stops      |
-| `ACCESS_AUDIENCE` is set                                                                                                                            | stops       | not needed |
+| Check                                                                                                                                                                                                             | Preview     | Production |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------- |
+| the git tree is clean                                                                                                                                                                                             | stops       | stops      |
+| the commit is `main` on GitHub                                                                                                                                                                                    | not checked | stops      |
+| `Verify` and `Postgres suites` passed on exactly this commit                                                                                                                                                      | warns       | stops      |
+| writes are not frozen, or a flag says what to do                                                                                                                                                                  | stops       | stops      |
+| `MIGRATION_DATABASE_URL` opens the recorded database, as its migration login                                                                                                                                      | stops       | stops      |
+| every migration still to run is dated after those that already ran                                                                                                                                                | stops       | stops      |
+| `gaming-api` and `stats-web` have the same `RIOT_LINKING_STATUS`                                                                                                                                                  | stops       | stops      |
+| all three Workers have the same `FACEIT_LINKING_STATUS`                                                                                                                                                           | stops       | stops      |
+| `gaming-ingest` and `gaming-api` have their secrets: with `RIOT_LINKING_STATUS` on `live`, also the three of Riot's sign-in and a key for each game; with `FACEIT_LINKING_STATUS` on `live`, also those of FACEIT | stops       | stops      |
+| the EU bucket exists                                                                                                                                                                                              | stops       | stops      |
+| the four queues exist, in the EU                                                                                                                                                                                  | stops       | stops      |
+| `ACCESS_AUDIENCE` is set                                                                                                                                                                                          | stops       | not needed |
 
 Then it builds, migrates the database, reads the live modes again, and deploys `gaming-ingest`,
 `gaming-api` and `stats-web`, in this order, each tagged with the commit. Whoever is sent to or called
@@ -292,10 +296,10 @@ wrangler file over the live modes, which ends a freeze.
 flag changes them, and a flag changes both Workers. While writes are frozen on one of them, a deploy
 without `--maintenance` stops. One that was never deployed starts with the modes of the other.
 
-| Flag                           | What stops                                                                                                                  | What goes on                                           |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, both Crons, and all reading of Riot | reading, and the public site                           |
-| `--ingest=paused`              | every call that a Cron, a queue or a backfill makes to Steam, IGDB or Riot, and a refresh that a person asks for            | linking, unlinking, the Cron's deletions, and opt-outs |
+| Flag                           | What stops                                                                                                                             | What goes on                                           |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, both Crons, and all reading of Riot and FACEIT | reading, and the public site                           |
+| `--ingest=paused`              | every call that a Cron, a queue or a backfill makes to Steam, IGDB, Riot or FACEIT, and a refresh that a person asks for               | linking, unlinking, the Cron's deletions, and opt-outs |
 
 `--maintenance=off` and `--ingest=on` end them. Keep a freeze short: it also stops the
 deletions that the privacy policy promises.
@@ -351,6 +355,13 @@ the same revision, a choice changes nothing here.
 **Never roll `gaming-ingest` alone back to a version from before Steam's Cron moved there.** Nobody would
 read Steam then, nor delete what is expired. Roll `gaming-api` back first, to a version from before the
 move too: its trigger is still there. The other way round is safe, and both sync Steam.
+
+**Once `stats-web` sends `provider: "faceit"`, never roll `gaming-api` back to a version before contract
+`1.7.0`.** An older one ignores the field, and would take a FACEIT opt-out for one of Riot. `stats-web` sends it
+once it has the pages of CS2.
+
+To stop FACEIT, no rollback is needed: set `FACEIT_LINKING_STATUS` to `coming-soon` in all three wrangler files, and
+deploy.
 
 **`gaming-ingest` cannot go back past a change of its Durable Object classes**, the one that created
 `RateLimitCoordinator` included
@@ -482,6 +493,89 @@ Back to `coming-soon`, in both files, stops new links and opt-outs, so a person 
 us to opt out. `PUBLIC_PROFILE_SCOPE` back to `sample` closes every public profile. Accounts that are
 linked stay. The Cron still finishes the journal as long as `PRIVACY_HMAC_KEY` is there.
 
+## Open FACEIT linking
+
+FACEIT is built and closed. Do this for preview, try it there, and then for production. **Not before
+`stats-web` has the pages of CS2**, with its opt-out, and names FACEIT in the privacy notice: people must be able to read what is
+stored, and to opt out, from the first link on.
+
+Before any change:
+
+- [ ] FACEIT's Developer Terms still say what the [decision](../TRD.md#decisions-log) accepted (v2.0.1).
+- [ ] The MyTuums of that environment accepts the provider `faceit` and can link it. That version is then the oldest that it
+      may be rolled back to.
+- [ ] In FACEIT's App Studio, each environment has **two clients**, because a client has one return address, HTTPS
+      only, that can never be changed. The type is confidential, with a secret:
+  - to link: `/settings/gaming/callback/faceit` on the address of MyTuums;
+  - to opt out: `/opt-out/faceit/callback` on `STATS_ORIGIN`.
+- [ ] There is one server-side Data API key. FACEIT gives **one for each developer account**, so preview and production
+      share it, and its limits.
+
+The secrets, each with `wrangler secret put` as [the others](#5-the-secrets):
+
+- [ ] `FACEIT_CLIENT_ID` and `FACEIT_CLIENT_SECRET` on `gaming-api`: the client to link.
+- [ ] `FACEIT_OPT_OUT_CLIENT_ID` and `FACEIT_OPT_OUT_CLIENT_SECRET` on `gaming-api`: the client to opt out.
+- [ ] `PRIVACY_HMAC_KEY` on `gaming-api`, if Riot has not brought it already. Never replace one that is there
+      ([why](security.md#opting-out)).
+- [ ] `FACEIT_API_KEY` on `gaming-ingest`.
+
+One pull request, with all of this:
+
+- [ ] `FACEIT_LINKING_STATUS` is `live` in the `wrangler.<environment>.jsonc` of all three Workers.
+- [ ] The five names of `gaming-api` and the one of `gaming-ingest` are in their `secrets.required`.
+- [ ] Production: `PUBLIC_PROFILE_SCOPE` of `stats-web` is `opted-in`. Riot stays closed by its own status.
+- [ ] `apps/stats-web/src/site.ts`: `LEGAL_UPDATED` is the day of the production deploy.
+- [ ] The three tests that pin `coming-soon` until then, `apps/gaming-api/src/wrangler-config.test.ts`,
+      `apps/gaming-ingest/src/wrangler-config.test.ts` and `apps/stats-web/tests/wrangler.test.ts`, and the new names in
+      the table of [Configuration](#configuration). `pnpm verify` fails without them.
+
+Then:
+
+- [ ] Deploy with a dry run first. It refuses a status that differs between the Workers, and a secret that is missing.
+- [ ] Link an account of your own in MyTuums. Within two minutes, look for `faceit_sync_completed` with a `count` in the
+      [logs](#logs), and for no `faceit_sync_failed`. A `status` of 403 can mean that FACEIT blocks Cloudflare's addresses.
+- [ ] Preview only: look at the `Cache-Control` and `ratelimit-*` headers of the Data API. The terms forbid keeping an answer
+      longer than its cache header says. If one is short, **decide again before production opens**
+      ([open question 5](../TRD.md#open-questions)).
+- [ ] Try a refresh, a public profile, and an opt-out.
+
+Back to `coming-soon`, in all three files, closes everything at the next deploy: the sign-in, the syncs, the public pages,
+and what MyTuums is told. The accounts stay linked, and what is stored stays until its 13 months end. People can still unlink,
+but can only write to us to opt out.
+
+## If FACEIT ends our access
+
+FACEIT has not approved that we keep its data ([the decision](../TRD.md#decisions-log)), and can ask us to stop. Then everything of
+it goes, in this order:
+
+1. **Close it.** Set `FACEIT_LINKING_STATUS` to `coming-soon` in all three wrangler files, and [deploy](#deploy). Nothing
+   asks FACEIT any more, and nothing of it is shown, except the cards that were posted on MyTuums.
+2. **Purge MyTuums first**, with the script that its own `docs/operations.md` gives. That deletes the posted cards and ends the links,
+   and each one that ends deletes its account here. The other way round, its daily check would see many links gone at once, take this
+   database for a wiped one, and stop.
+3. **Purge what is left here.** In a terminal of your own, give the script the app login of that environment, the `DATABASE_URL` of
+   `gaming-api`. The first command only counts. The second asks you to type `purge faceit production`:
+
+   ```bash
+   read -rs DATABASE_URL && export DATABASE_URL
+   pnpm --filter @mytuums-gaming/db purge:faceit --environment=production
+   pnpm --filter @mytuums-gaming/db purge:faceit --environment=production --apply
+   ```
+
+   It deletes each account with its numbers and maps, lists its link as ended for 90 days, and empties the cache of the
+   public pages. It can be run again, and goes on where it was cut off.
+
+4. **Keep the opt-outs, unless FACEIT will never come back.** They are hashes that protect whoever opted out, in the
+   database and in the journal. To delete them too, sign in to wrangler and add `--forget-opt-outs` to both commands. This part reaches the bucket
+   through wrangler, and has not been tried on a hosted one yet: look at the counts first. If it fails, delete the prefix
+   `opt-out/faceit/` of the `state` bucket in the dashboard, then run the script again.
+5. **Check.** Run it once more without `--apply`: every count is 0. The [logs](#logs) show no `faceit_sync_completed`.
+6. Take the names of FACEIT's secrets out of `secrets.required` of both Workers and deploy. Then delete the
+   secrets, but not `PRIVACY_HMAC_KEY`, and the clients in App Studio.
+
+A backup still holds the accounts until it expires. After any restore from one, run both purges again before anybody can reach the
+service. Preview has its own database: do the same there.
+
 ## Update Riot's names
 
 When a champion or a TFT set comes out, take their names from
@@ -505,19 +599,21 @@ The file holds only the names that an ID does not give. It is part of the Worker
 Each Worker writes one line per request, message or run to Cloudflare Workers Logs. No line holds an ID, a
 name, an address with its query, SQL or a secret ([why](security.md#logs)).
 
-| Event                                       | What it tells                                                                                                                                     |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `steam_cron_completed`                      | Steam's Cron, in `gaming-ingest`, is alive: one line a minute, with its failures. None while writes are frozen                                    |
-| `opt_out_replay_completed`                  | the Cron of `gaming-api` is alive: one line a minute. None while writes are frozen                                                                |
-| `opt_out_replay_failed`                     | the journal of opt-outs could not be carried out. It is tried again each minute                                                                   |
-| `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which                                                        |
-| `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                                                                                    |
-| `steam_sync_completed`                      | Steam was read. For `achievements`, `outcome` is `private` when Steam hides them, or `ok` with how many games were checked                        |
-| `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day                                                        |
-| `public_profile_served`                     | a page of a real player was served. `cacheHit` says whether it came from the cache                                                                |
-| `opt_out_completed`                         | someone came back from Riot to opt out. `outcome` is `done`, `expired` or `unavailable`. It never says whether the account was known              |
-| `riot_ingest_completed`                     | a sync ended, with how many matches it stored. With `operation` `schedule`, Riot's Cron is alive: one line a minute, with how many rows it queued |
-| `riot_ingest_failed`                        | Riot refused or was too slow, or something unexpected. The sync is tried again, later each time, up to a day                                      |
-| `riot_rate_limited`                         | Riot answered 429. `outcome` says whose limit it was. Often, it means that something else uses the key                                            |
-| `riot_backfill_step`                        | one step of a backfill: `ok`, `limited` or `stopped`                                                                                              |
-| `db_query_failed`, `db_slow_query`          | a query that failed, or took half a second or more                                                                                                |
+| Event                                       | What it tells                                                                                                                                        |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `steam_cron_completed`                      | Steam's Cron, in `gaming-ingest`, is alive: one line a minute, with its failures. None while writes are frozen                                       |
+| `opt_out_replay_completed`                  | the Cron of `gaming-api` is alive: one line a minute. None while writes are frozen                                                                   |
+| `opt_out_replay_failed`                     | the journal of opt-outs could not be carried out. It is tried again each minute                                                                      |
+| `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which                                                           |
+| `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                                                                                       |
+| `steam_sync_completed`                      | Steam was read. For `achievements`, `outcome` is `private` when Steam hides them, or `ok` with how many games were checked                           |
+| `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day                                                           |
+| `public_profile_served`                     | a page of a real player was served. `cacheHit` says whether it came from the cache                                                                   |
+| `opt_out_completed`                         | someone came back from Riot or FACEIT to opt out. `outcome` is `done`, `expired` or `unavailable`. It never says whether the account was known       |
+| `riot_ingest_completed`                     | a sync ended, with how many matches it stored. With `operation` `schedule`, Riot's Cron is alive: one line a minute, with how many rows it queued    |
+| `riot_ingest_failed`                        | Riot refused or was too slow, or something unexpected. The sync is tried again, later each time, up to a day                                         |
+| `riot_rate_limited`                         | Riot answered 429. `outcome` says whose limit it was. Often, it means that something else uses the key                                               |
+| `riot_backfill_step`                        | one step of a backfill: `ok`, `limited` or `stopped`                                                                                                 |
+| `faceit_sync_completed`                     | a run read FACEIT: `count` accounts, and `failures`. None when nothing was due, or while FACEIT is closed                                            |
+| `faceit_sync_failed`                        | FACEIT refused or was too slow, or something unexpected. The account is tried again, later each time, up to a day. A 401 or 403 pauses all of FACEIT |
+| `db_query_failed`, `db_slow_query`          | a query that failed, or took half a second or more                                                                                                   |

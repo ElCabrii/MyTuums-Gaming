@@ -1,4 +1,5 @@
 import {
+  canonicalCs2Path,
   canonicalStatsPath,
   gamingInternalContract,
   gamingInternalPhase1bContract,
@@ -21,9 +22,11 @@ import {
 } from "@mytuums-gaming/db";
 import { emitStructuredEvent } from "@mytuums-gaming/observability";
 import {
+  buildFaceitAuthorizeUrl,
   buildRiotAuthorizeUrl,
   buildSteamAuthorizeUrl,
   createSteamWebApiClient,
+  exchangeFaceitCode,
   exchangeRiotCode,
   ProviderError,
   stripNul,
@@ -46,7 +49,17 @@ import {
 import type { PgInsertValue } from "drizzle-orm/pg-core";
 import type * as z from "zod";
 import { chooseAchievements } from "./achievements.js";
-import { riotSignInOf, type GamingEnv } from "./config.js";
+import { faceitSignInOf, riotSignInOf, type GamingEnv } from "./config.js";
+import {
+  decodeCs2Cursor,
+  findCs2Card,
+  hasCs2Page,
+  isFaceitLive,
+  isFaceitReadable,
+  listCs2Matches,
+  listSharedCs2Matches,
+  readFaceit,
+} from "./cs2.js";
 import {
   decodeLibraryCursor,
   decodeMatchCursor,
@@ -75,7 +88,7 @@ import {
 } from "./sync-state.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
-const { platformAccount, ACHIEVEMENTS_SCOPE } = schema;
+const { platformAccount, ACHIEVEMENTS_SCOPE, FACEIT_SCOPE } = schema;
 
 const NONCE_LIFETIME_MS = 24 * 60 * 60_000;
 /** The name is cosmetic and the Cron corrects it, so it must not use up the caller's deadline. */
@@ -83,6 +96,8 @@ const NAME_TIMEOUT_MS = 3_000;
 const UNKNOWN_NAME = "Steam Player";
 /** Riot leaves out a name that an account does not have. The first sync that has one stores it. */
 const UNKNOWN_RIOT_NAME = "Riot Player";
+/** For a nickname that FACEIT left out, or that no address can hold. The first sync corrects it. */
+const UNKNOWN_FACEIT_NAME = "FACEIT Player";
 
 const contract = { ...gamingInternalContract, ...gamingInternalPhase1bContract };
 type Contract = typeof contract;
@@ -101,6 +116,19 @@ function beginLink({ config }: RpcContext, input: Input<"beginLink">) {
       nonce,
       codeChallenge,
       authorizeUrlOverride: config.RIOT_AUTHORIZE_URL,
+    });
+    return Promise.resolve(success({ authorizeUrl }));
+  }
+  if (provider === "faceit") {
+    const signIn = faceitSignInOf(config, "link");
+    if (!signIn) return Promise.resolve(failure("PROVIDER_DISABLED"));
+    const authorizeUrl = buildFaceitAuthorizeUrl({
+      clientId: signIn.clientId,
+      redirectUri: returnTo,
+      state,
+      nonce,
+      codeChallenge,
+      authorizeUrlOverride: config.FACEIT_AUTHORIZE_URL,
     });
     return Promise.resolve(success({ authorizeUrl }));
   }
@@ -172,11 +200,14 @@ function storeLink(
     account: proven,
     syncs,
     useProof,
+    refreshHeld,
   }: {
     account: NewAccount;
     syncs: Omit<PgInsertValue<typeof accountSync>, "platformAccountId">[];
     /** What the proof itself changes. False when it was used before. */
     useProof: (tx: Transaction) => Promise<boolean>;
+    /** What a new sign-in changes on an account that this user already holds. Returns its new name. */
+    refreshHeld?: (tx: Transaction, accountId: string) => Promise<string | null>;
   },
 ): Promise<Linked> {
   return commitInTime(context, async (tx) => {
@@ -210,7 +241,10 @@ function storeLink(
     if (heldLinkId !== linkId) {
       // Never transferred, whatever the proof says.
       if (!existingUserLinkIds.includes(heldLinkId)) return { answer: failure("ALREADY_LINKED") };
-      return { answer: success({ displayName, created: false, reusedLinkId: heldLinkId }) };
+      const newName = (await refreshHeld?.(tx, id)) ?? displayName;
+      return {
+        answer: success({ displayName: newName, created: false, reusedLinkId: heldLinkId }),
+      };
     }
     await tx.insert(accountSync).values(syncs.map((sync) => ({ ...sync, platformAccountId: id })));
     return { answer: success({ displayName, created: true, reusedLinkId: null }), createdId: id };
@@ -299,7 +333,7 @@ async function linkRiotAccount(
     async useProof(tx) {
       // Riot takes a code once, so there is nothing to remember. MyTuums calls this only after
       // a fresh consent, so together they end an earlier opt-out.
-      await clearSuppression(tx, signIn.privacyKey, puuid);
+      await clearSuppression(tx, signIn.privacyKey, "riot", puuid);
       return true;
     },
   });
@@ -308,6 +342,70 @@ async function linkRiotAccount(
       { kind: "sync", platformAccountId: createdId, scope: "riot_account" },
     ]);
   }
+  return answer;
+}
+
+async function linkFaceitAccount(
+  context: RpcContext,
+  link: LinkInput<"faceit">,
+): Promise<Result<"linkAccount">> {
+  const { config, call } = context;
+  const { proof } = link;
+  const signIn = faceitSignInOf(config, "link");
+  // Nobody could begin one, so this is not a proof of ours.
+  if (!signIn) return failure("PROOF_INVALID");
+  const owner = await exchangeFaceitCode({
+    clientId: signIn.clientId,
+    clientSecret: signIn.clientSecret,
+    code: proof.code,
+    issuer: proof.issuer,
+    redirectUri: proof.redirectUri,
+    codeVerifier: proof.codeVerifier,
+    expectedNonce: proof.nonce,
+    tokenUrlOverride: config.FACEIT_TOKEN_URL,
+    userinfoUrlOverride: config.FACEIT_USERINFO_URL,
+  });
+  if (!owner.ok) {
+    if (owner.reason !== "provider_unavailable") return refusedProof(context, link);
+    reportProviderFailure(owner.error, call.requestId);
+    return failure("PROVIDER_UNAVAILABLE");
+  }
+  const { playerId, nickname } = owner;
+  const dueNow = { priorityTier: 0, nextSyncAt: sql`now()` };
+  const { answer } = await storeLink(context, link, {
+    account: {
+      provider: "faceit",
+      providerAccountId: playerId,
+      displayName: nickname ?? UNKNOWN_FACEIT_NAME,
+      // In its exact case, as FACEIT's own addresses have it.
+      searchKey: nickname,
+    },
+    // Its Cron finds the row within a minute.
+    syncs: [{ scope: FACEIT_SCOPE, ...dueNow }],
+    async useProof(tx) {
+      // As for Riot: FACEIT takes a code once, and consent and proof end an earlier opt-out.
+      await clearSuppression(tx, signIn.privacyKey, "faceit", playerId);
+      return true;
+    },
+    async refreshHeld(tx, accountId) {
+      // The nickname may have changed since. `rev` also makes a sync that runs now drop its answer.
+      await tx
+        .update(platformAccount)
+        .set({
+          ...(nickname !== null && { displayName: nickname, searchKey: nickname }),
+          rev: sql`${platformAccount.rev} + 1`,
+        })
+        .where(eq(platformAccount.id, accountId));
+      // Not the lease, which can be FACEIT's pause, and not an account that its owner has paused.
+      await tx
+        .update(accountSync)
+        .set({ ...dueNow, failures: 0 })
+        .where(
+          and(eq(accountSync.platformAccountId, accountId), isNotNull(accountSync.nextSyncAt)),
+        );
+      return nickname;
+    },
+  });
   return answer;
 }
 
@@ -320,8 +418,10 @@ async function linkAccount(context: RpcContext, link: Input<"linkAccount">) {
       ? await linkSteamAccount(context, link)
       : link.provider === "riot"
         ? await linkRiotAccount(context, link)
-        : // Nobody could begin a Chess.com or FACEIT link, so this is not a proof of ours.
-          failure("PROOF_INVALID"));
+        : link.provider === "faceit"
+          ? await linkFaceitAccount(context, link)
+          : // Nobody could begin a Chess.com link, so this is not a proof of ours.
+            failure("PROOF_INVALID"));
   if (result.ok) {
     emitStructuredEvent({
       event: "link_completed",
@@ -416,6 +516,12 @@ const librarySync = and(
   eq(accountSync.scope, "library"),
 );
 
+/** The one row that says how a Steam or a FACEIT account is doing. A Riot account has several. */
+const mainSync = and(
+  eq(accountSync.platformAccountId, platformAccount.id),
+  inArray(accountSync.scope, ["library", FACEIT_SCOPE]),
+);
+
 const accountState = {
   paused: platformAccount.paused,
   syncLibrary: platformAccount.syncLibrary,
@@ -460,13 +566,17 @@ function readSummaries(context: RpcContext, linkIds: string[]) {
         ...syncFields,
       })
       .from(platformAccount)
-      .leftJoin(accountSync, librarySync)
+      .leftJoin(accountSync, mainSync)
       .crossJoinLateral(totals)
       .where(inArray(platformAccount.linkId, linkIds));
-    const riotIds = rows.filter(({ provider }) => provider === "riot").map(({ id }) => id);
-    if (riotIds.length === 0) return { rows, riotSyncs: [], ranks: null };
+    const idsOf = (wanted: "riot" | "faceit") =>
+      rows.filter(({ provider }) => provider === wanted).map(({ id }) => id);
+    const riotIds = idsOf("riot");
+    const faceit = await readFaceit(db, isFaceitLive(context.config) ? idsOf("faceit") : []);
+    if (riotIds.length === 0) return { rows, faceit, riotSyncs: [], ranks: null };
     return {
       rows,
+      faceit,
       riotSyncs: await findRiotSyncs(db, riotIds),
       ranks: await readRanks(db, riotIds),
     };
@@ -503,6 +613,20 @@ function describeRiotAccount(
   };
 }
 
+/** What only FACEIT accounts have. */
+function describeFaceitAccount(
+  { config }: RpcContext,
+  account: Summaries["rows"][number],
+  { faceit }: Summaries,
+) {
+  // Before the first sync the page would be empty.
+  const hasPage = account.lastSuccessAt !== null && hasCs2Page(account, config);
+  return {
+    publicPath: hasPage ? canonicalCs2Path(account.displayName) : null,
+    faceit: account.paused ? null : (faceit.get(account.id) ?? null),
+  };
+}
+
 async function getUserGamingSummary(
   context: RpcContext,
   { linkIds }: Input<"getUserGamingSummary">,
@@ -512,17 +636,19 @@ async function getUserGamingSummary(
   const accounts = new Map(
     summaries.rows.map((row) => {
       const { linkId, provider, gameCount, totalPlaytimeMinutes, achievementsUnlocked } = row;
-      const hasTotals = row.lastSuccessAt !== null && row.sourceState !== "private";
+      const hasTotals =
+        provider === "steam" && row.lastSuccessAt !== null && row.sourceState !== "private";
       const account: GamingAccountDto = {
         linkId,
         provider,
         displayName: accountLabel(row),
-        // Only Riot profiles get a public page.
+        // Steam accounts have no public page.
         publicPath: null,
         steam: hasTotals ? { gameCount, totalPlaytimeMinutes, achievementsUnlocked } : null,
         topRanks: [],
         sync: toSyncDto(row, row, now),
         ...(provider === "riot" ? describeRiotAccount(context, row, summaries, now) : null),
+        ...(provider === "faceit" ? describeFaceitAccount(context, row, summaries) : null),
       };
       return [linkId, account] as const;
     }),
@@ -781,17 +907,40 @@ async function readRiotGame(
   }));
 }
 
+/** Counter-Strike 2 at IGDB. Steam counts its hours, and FACEIT gives a level. */
+const CS2_IGDB_ID = 242_408;
+
+async function readFaceitGame(db: Database, linkIds: string[]): Promise<AccountGameDataDto[]> {
+  const accounts = await db
+    .select({ id: platformAccount.id, linkId: platformAccount.linkId })
+    .from(platformAccount)
+    .where(and(inArray(platformAccount.linkId, linkIds), isFaceitReadable));
+  const known = await readFaceit(
+    db,
+    accounts.map(({ id }) => id),
+  );
+  return accounts.flatMap(({ id, linkId }) => {
+    const faceit = known.get(id);
+    // Somebody who has never played CS2 there has nothing to show.
+    if (!faceit || (faceit.level === null && faceit.lifetime === null)) return [];
+    return [{ linkId, playtimeMinutes: null, achievements: null, ranks: [], faceit }];
+  });
+}
+
 async function getGameData(context: RpcContext, input: Input<"getGameData">) {
   const riotGame = RIOT_GAMES.get(input.igdbId);
   const items = await withGamingDb(context, async (db): Promise<AccountGameDataDto[]> => {
     if (riotGame) return readRiotGame(db, input.linkIds, riotGame);
+    const hasFaceit = input.igdbId === CS2_IGDB_ID && isFaceitLive(context.config);
+    const faceit = hasFaceit ? await readFaceitGame(db, input.linkIds) : [];
     const games = await findSteamGame(db, input);
-    return games.map((game) => ({
+    const steam = games.map((game) => ({
       linkId: game.linkId,
       playtimeMinutes: game.playtimeMinutes,
       achievements: game.syncAchievements ? achievementsOf(game) : null,
       ranks: [],
     }));
+    return [...steam, ...faceit];
   });
   return success({ items });
 }
@@ -806,8 +955,13 @@ async function requestRefresh(context: RpcContext, { linkId }: Input<"requestRef
       .from(platformAccount)
       .where(eq(platformAccount.linkId, linkId))
       .for("no key update");
-    // Nobody reads a paused account, so "queued" would never come true.
-    if (!account || account.paused || !account.syncLibrary) return { status: "not_found" as const };
+    // Nobody reads a paused account, or one of a closed provider, so "queued" would never come true.
+    const isRead =
+      account &&
+      !account.paused &&
+      account.syncLibrary &&
+      (account.provider !== "faceit" || isFaceitLive(context.config));
+    if (!isRead) return { status: "not_found" as const };
     return refreshAccount(tx, account);
   });
   if (refresh.status === "not_found") return failure("NOT_FOUND");
@@ -844,6 +998,39 @@ async function getSharedMatches(context: RpcContext, input: Input<"getSharedMatc
   if (after === null) return failure("BAD_CURSOR");
   return success(
     await withGamingDb(context, (db) => listSharedMatches(db, input, { game, after, limit })),
+  );
+}
+
+async function getCs2Matches(
+  context: RpcContext,
+  { linkIds, cursor, limit }: Input<"listCs2Matches">,
+) {
+  const after = decodeCs2Cursor(cursor);
+  if (after === null) return failure("BAD_CURSOR");
+  if (!isFaceitLive(context.config)) return success({ items: [], nextCursor: null });
+  const accounts = and(inArray(platformAccount.linkId, linkIds), isFaceitReadable);
+  const { items, nextCursor } = await withGamingDb(context, (db) =>
+    listCs2Matches(db, accounts, { after, limit }),
+  );
+  return success({ items: items.map(({ linkId, card }) => ({ ...card, linkId })), nextCursor });
+}
+
+async function getCs2MatchCard(context: RpcContext, input: Input<"getCs2MatchCard">) {
+  if (!isFaceitLive(context.config)) return failure("NOT_FOUND");
+  const account = and(eq(platformAccount.linkId, input.linkId), isFaceitReadable);
+  const card = await withGamingDb(context, (db) => findCs2Card(db, account, input.matchId));
+  return card ? success(card) : failure("NOT_FOUND");
+}
+
+async function getSharedCs2Matches(context: RpcContext, input: Input<"getSharedCs2Matches">) {
+  const { cursor, limit } = input;
+  const after = decodeCs2Cursor(cursor);
+  if (after === null) return failure("BAD_CURSOR");
+  if (!isFaceitLive(context.config)) {
+    return success({ items: [], nextCursor: null, total: 0, totalIsCapped: false });
+  }
+  return success(
+    await withGamingDb(context, (db) => listSharedCs2Matches(db, input, { after, limit })),
   );
 }
 
@@ -887,14 +1074,11 @@ async function reconcileLinks(
 
 const CORE = ["core-app", "core-jobs"] as const;
 
-/** In the contract since 1.7.0, and answered once FACEIT can be linked. */
-export type Cs2InternalMethod = "listCs2Matches" | "getCs2MatchCard" | "getSharedCs2Matches";
-
 /** What `GamingInternalService` answers. Only MyTuums binds it. */
 export function createInternalService(
   env: GamingEnv,
   props: GamingInternalProps,
-): Required<Omit<GamingInternalService, Cs2InternalMethod>> {
+): Required<GamingInternalService> {
   const rpc = { env, props, callers: CORE };
   const write = { ...rpc, writes: true };
   return {
@@ -975,6 +1159,27 @@ export function createInternalService(
         call,
         input,
         getGameData,
+      ),
+    listCs2Matches: (call, input) =>
+      runRpc(
+        { ...rpc, method: "listCs2Matches", input: contract.listCs2Matches.input },
+        call,
+        input,
+        getCs2Matches,
+      ),
+    getCs2MatchCard: (call, input) =>
+      runRpc(
+        { ...rpc, method: "getCs2MatchCard", input: contract.getCs2MatchCard.input },
+        call,
+        input,
+        getCs2MatchCard,
+      ),
+    getSharedCs2Matches: (call, input) =>
+      runRpc(
+        { ...rpc, method: "getSharedCs2Matches", input: contract.getSharedCs2Matches.input },
+        call,
+        input,
+        getSharedCs2Matches,
       ),
     reconcileLinks: (call, input) =>
       runRpc(

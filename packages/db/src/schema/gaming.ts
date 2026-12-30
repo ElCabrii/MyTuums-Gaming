@@ -16,6 +16,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  real,
   smallint,
   text,
   timestamp,
@@ -41,6 +42,8 @@ export const lastPlayedOrNever = (lastPlayedAt: SQLWrapper) =>
 export const STEAM_SYNC_SCOPES = ["profile", "library"] as const;
 /** A queue of its own, so counting achievements never delays a library. */
 export const ACHIEVEMENTS_SCOPE = "achievements";
+/** Read by one run of the Cron at a time, one request after the other. */
+export const FACEIT_SCOPE = "faceit";
 export const RIOT_SYNC_SCOPES = ["riot_account", "lol", "tft"] as const;
 
 /** One row saying whose database this is. Only a migration writes it; the app login reads it. */
@@ -120,7 +123,7 @@ export const platformAccount = pgTable(
   "platform_account",
   {
     id: text("id").primaryKey().$defaultFn(newId),
-    provider: text("provider", { enum: ["steam", "riot"] }).notNull(),
+    provider: text("provider", { enum: ["steam", "riot", "faceit"] }).notNull(),
     idNamespace: text("id_namespace").notNull().default("global"),
     providerAccountId: text("provider_account_id").notNull(),
     displayName: text("display_name").notNull(),
@@ -147,7 +150,7 @@ export const platformAccount = pgTable(
     index("platform_account_search_idx")
       .on(t.provider, t.searchKey)
       .where(sql`${t.searchKey} is not null`),
-    check("platform_account_provider", sql`${t.provider} in ('steam', 'riot')`),
+    check("platform_account_provider", sql`${t.provider} in ('steam', 'riot', 'faceit')`),
     check("platform_account_revisions", sql`${t.linkRevision} >= 0 and ${t.rev} >= 1`),
   ],
 );
@@ -180,7 +183,7 @@ export const accountSync = pgTable(
       .notNull()
       .references(() => platformAccount.id, { onDelete: "cascade" }),
     scope: text("scope", {
-      enum: [...STEAM_SYNC_SCOPES, ACHIEVEMENTS_SCOPE, ...RIOT_SYNC_SCOPES],
+      enum: [...STEAM_SYNC_SCOPES, ACHIEVEMENTS_SCOPE, ...RIOT_SYNC_SCOPES, FACEIT_SCOPE],
     }).notNull(),
     region: text("region"),
     platformRouting: text("platform_routing"),
@@ -214,12 +217,15 @@ export const accountSync = pgTable(
     index("account_sync_riot_due_idx")
       .on(t.priorityTier, t.nextSyncAt)
       .where(sql`${t.nextSyncAt} is not null and ${t.scope} in ('riot_account', 'lol', 'tft')`),
+    index("account_sync_faceit_due_idx")
+      .on(t.priorityTier, t.nextSyncAt)
+      .where(sql`${t.nextSyncAt} is not null and ${t.scope} = 'faceit'`),
     index("account_sync_private_since_idx")
       .on(t.privateSince)
       .where(sql`${t.privateSince} is not null`),
     check(
       "account_sync_scope",
-      sql`${t.scope} in ('profile', 'library', 'achievements', 'riot_account', 'lol', 'tft')`,
+      sql`${t.scope} in ('profile', 'library', 'achievements', 'riot_account', 'lol', 'tft', 'faceit')`,
     ),
     check("account_sync_priority_tier", sql`${t.priorityTier} between 0 and 3`),
     check(
@@ -386,11 +392,76 @@ export const rankSnapshot = pgTable(
   ],
 );
 
+/** What FACEIT says of a linked player in CS2: the latest reading only. */
+export const cs2Profile = pgTable("cs2_profile", {
+  platformAccountId: text("platform_account_id")
+    .primaryKey()
+    .references(() => platformAccount.id, { onDelete: "cascade" }),
+  level: smallint("level"),
+  elo: integer("elo"),
+  region: text("region"),
+  /** The four are null together, until the player has finished a match. */
+  matches: integer("matches"),
+  winRatePercent: smallint("win_rate_percent"),
+  headshotPercent: smallint("headshot_percent"),
+  kdRatio: real("kd_ratio"),
+});
+
+/** The Elo chart: the last Elo read on each day, in UTC. FACEIT gives none for a single match. */
+export const cs2EloSnapshot = pgTable(
+  "cs2_elo_snapshot",
+  {
+    platformAccountId: text("platform_account_id")
+      .notNull()
+      .references(() => platformAccount.id, { onDelete: "cascade" }),
+    capturedOn: date("captured_on", { mode: "string" }).notNull(),
+    elo: integer("elo").notNull(),
+    level: smallint("level").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.platformAccountId, t.capturedOn] }),
+    index("cs2_elo_snapshot_captured_on_idx").on(t.capturedOn),
+  ],
+);
+
+/**
+ * A linked player's own line of one map, which never changes. Nobody else has a row, and no column
+ * names or counts them: FACEIT's `Team` holds the nickname of a captain, and must never be stored.
+ */
+export const cs2Match = pgTable(
+  "cs2_match",
+  {
+    platformAccountId: text("platform_account_id")
+      .notNull()
+      .references(() => platformAccount.id, { onDelete: "cascade" }),
+    roomId: text("room_id").notNull(),
+    mapNumber: smallint("map_number").notNull(),
+    finishedAt: ts("finished_at").notNull(),
+    map: text("map").notNull(),
+    result: text("result", { enum: ["win", "loss", "draw"] }).notNull(),
+    roundsWon: smallint("rounds_won").notNull(),
+    roundsLost: smallint("rounds_lost").notNull(),
+    kills: smallint("kills").notNull(),
+    deaths: smallint("deaths").notNull(),
+    assists: smallint("assists").notNull(),
+    headshotPercent: smallint("headshot_percent").notNull(),
+    mvps: smallint("mvps").notNull(),
+    adr: real("adr"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.platformAccountId, t.roomId, t.mapNumber] }),
+    index("cs2_match_account_idx").on(t.platformAccountId, t.finishedAt, t.roomId, t.mapNumber),
+    index("cs2_match_finished_at_idx").on(t.finishedAt),
+    check("cs2_match_result", sql`${t.result} in ('win', 'loss', 'draw')`),
+    check("cs2_match_map_number", sql`${t.mapNumber} between 1 and 9`),
+  ],
+);
+
 /** Accounts whose owner opted out, as a keyed hash. `keyVersion` says which key made it. */
 export const suppression = pgTable(
   "suppression",
   {
-    provider: text("provider", { enum: ["steam", "riot"] }).notNull(),
+    provider: text("provider", { enum: ["steam", "riot", "faceit"] }).notNull(),
     /** As in `platform_account`: whose IDs these are. */
     idNamespace: text("id_namespace").notNull(),
     keyVersion: smallint("key_version").notNull(),
@@ -399,7 +470,7 @@ export const suppression = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.provider, t.idNamespace, t.keyVersion, t.accountHmac] }),
-    check("suppression_provider", sql`${t.provider} in ('steam', 'riot')`),
+    check("suppression_provider", sql`${t.provider} in ('steam', 'riot', 'faceit')`),
   ],
 );
 

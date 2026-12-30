@@ -2,7 +2,14 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { deleteExpiredHistory, detachMatches } from "./match-lifetime.js";
 import { withDb, type Database } from "./request-database.js";
-import { match, matchParticipant, platformAccount, rankSnapshot } from "./schema/index.js";
+import {
+  cs2EloSnapshot,
+  cs2Match,
+  match,
+  matchParticipant,
+  platformAccount,
+  rankSnapshot,
+} from "./schema/index.js";
 import { createTestDatabase, type TestDatabase } from "./testing/index.js";
 
 let database: TestDatabase;
@@ -109,15 +116,16 @@ test("two players who leave their shared matches at once leave none behind", asy
   expect(await matchesLeft()).toEqual([]);
 });
 
-test("matches and rank points go after 13 months, a batch at a time", async () => {
+test("matches, rank points and Elo points go after 13 months, a batch at a time", async () => {
   for (const [id, daysAgo] of [
     ["old-1", 500],
     ["old-2", 400],
     ["kept", 390],
   ] as const) {
     await played(id, ["ana"], daysAgo);
-    await inDb((db) =>
-      db.insert(rankSnapshot).values({
+    const capturedOn = sql`(now() at time zone 'utc')::date - ${daysAgo}::int`;
+    await inDb(async (db) => {
+      await db.insert(rankSnapshot).values({
         platformAccountId: "ana",
         game: "lol",
         queue: "RANKED_SOLO_5x5",
@@ -126,15 +134,41 @@ test("matches and rank points go after 13 months, a batch at a time", async () =
         leaguePoints: 1,
         wins: 1,
         losses: 1,
-        capturedOn: sql`(now() at time zone 'utc')::date - ${daysAgo}::int`,
-      }),
-    );
+        capturedOn,
+      });
+      await db
+        .insert(cs2EloSnapshot)
+        .values({ platformAccountId: "ana", elo: 1, level: 1, capturedOn });
+      await db.insert(cs2Match).values({
+        platformAccountId: "ana",
+        roomId: id,
+        mapNumber: 1,
+        finishedAt: new Date(Date.now() - daysAgo * DAY_MS),
+        map: "de_nuke",
+        result: "win",
+        roundsWon: 13,
+        roundsLost: 1,
+        kills: 1,
+        deaths: 1,
+        assists: 1,
+        headshotPercent: 1,
+        mvps: 1,
+      });
+    });
   }
   const expire = () => inDb((db) => deleteExpiredHistory(db, 1));
-  expect(await expire()).toEqual({ matches: 1, rankSnapshots: 1 });
+  const each = (count: number) => ({
+    matches: count,
+    rankSnapshots: count,
+    cs2Matches: count,
+    eloSnapshots: count,
+  });
+  expect(await expire()).toEqual(each(1));
   expect(await matchesLeft()).toEqual(["kept", "old-2"]);
-  expect(await expire()).toEqual({ matches: 1, rankSnapshots: 1 });
-  expect(await expire()).toEqual({ matches: 0, rankSnapshots: 0 });
+  expect(await expire()).toEqual(each(1));
+  expect(await expire()).toEqual(each(0));
   expect(await matchesLeft()).toEqual(["kept"]);
   expect(await inDb((db) => db.$count(matchParticipant))).toBe(1);
+  const maps = await inDb((db) => db.select({ roomId: cs2Match.roomId }).from(cs2Match));
+  expect(maps).toEqual([{ roomId: "kept" }]);
 });

@@ -3,25 +3,26 @@
 The Postgres schema, its migrations and grants, and the only way a Worker opens a
 database. The reasons are in [docs/postgres-design.md](../../docs/postgres-design.md).
 
-| File                           | Owns                                                                                                                                                                       |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/schema/gaming.ts`         | the tables                                                                                                                                                                 |
-| `drizzle-pg/`                  | the committed migrations, written by `pnpm db:generate`                                                                                                                    |
-| `pg-environments.json`         | the host, branch, database and roles of preview and production                                                                                                             |
-| `src/database-url.ts`          | which database URL each environment accepts                                                                                                                                |
-| `src/environment-identity.ts`  | the check that a connected database and login are the right ones                                                                                                           |
-| `src/request-database.ts`      | `withDb`: one connection for one unit of work, its deadline, retries                                                                                                       |
-| `src/gaming-db.ts`             | `withGamingDb`: `withDb` on the database of this environment only, until the caller's deadline                                                                             |
-| `src/pgpass-stub.cts`          | what both Workers bundle in the place of `pgpass` (`alias` in their `wrangler*.jsonc`)                                                                                     |
-| `src/match-lifetime.ts`        | `detachMatches` for an unlink or an opt-out, and the deletion after 13 months                                                                                              |
-| `src/achievements.ts`          | `eraseAchievements`, for a private answer of Steam and for an owner who turns them off                                                                                     |
-| `src/link-lock.ts`             | the lock that linking and unlinking share                                                                                                                                  |
-| `src/grants.ts`                | what the app login may do                                                                                                                                                  |
-| `src/migrate.ts`               | `migrateDatabase`: migrations, then the identity row, then grants; `pendingMigrations` only lists them                                                                     |
-| `scripts/deploy.ts`            | the deploy CLI ([how it is used](../../docs/operations.md#deploy)); each Worker's secrets are the `secrets.required` of its wrangler file, and Riot's by a rule of its own |
-| `scripts/seed-preview-riot.ts` | stores a Riot account in preview, in the place of a sign-in ([how it is used](../../docs/operations.md#try-live-riot-data-on-preview))                                     |
-| `src/testing/`                 | a throwaway database with its own two logins                                                                                                                               |
-| `compose.dev.yml`              | local Postgres: `55444` dev, `55442` test, `55443` PgBouncer over test ([other ports](../../TESTING_STRATEGY.md#verification-levels))                                      |
+| File                           | Owns                                                                                                                                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/schema/gaming.ts`         | the tables                                                                                                                                                                                    |
+| `drizzle-pg/`                  | the committed migrations, written by `pnpm db:generate`                                                                                                                                       |
+| `pg-environments.json`         | the host, branch, database and roles of preview and production                                                                                                                                |
+| `src/database-url.ts`          | which database URL each environment accepts                                                                                                                                                   |
+| `src/environment-identity.ts`  | the check that a connected database and login are the right ones                                                                                                                              |
+| `src/request-database.ts`      | `withDb`: one connection for one unit of work, its deadline, retries                                                                                                                          |
+| `src/gaming-db.ts`             | `withGamingDb`: `withDb` on the database of this environment only, until the caller's deadline                                                                                                |
+| `src/pgpass-stub.cts`          | what both Workers bundle in the place of `pgpass` (`alias` in their `wrangler*.jsonc`)                                                                                                        |
+| `src/match-lifetime.ts`        | `detachMatches` for an unlink or an opt-out, and the deletion after 13 months, of FACEIT's too                                                                                                |
+| `src/achievements.ts`          | `eraseAchievements`, for a private answer of Steam and for an owner who turns them off                                                                                                        |
+| `src/link-lock.ts`             | the lock that linking and unlinking share                                                                                                                                                     |
+| `src/grants.ts`                | what the app login may do                                                                                                                                                                     |
+| `src/migrate.ts`               | `migrateDatabase`: migrations, then the identity row, then grants; `pendingMigrations` only lists them                                                                                        |
+| `scripts/deploy.ts`            | the deploy CLI ([how it is used](../../docs/operations.md#deploy)); each Worker's secrets are the `secrets.required` of its wrangler file, and those of Riot and FACEIT by rules of their own |
+| `scripts/seed-preview-riot.ts` | stores a Riot account in preview, in the place of a sign-in ([how it is used](../../docs/operations.md#try-live-riot-data-on-preview))                                                        |
+| `scripts/purge-faceit.ts`      | deletes all that we hold of FACEIT, in either environment ([when](../../docs/operations.md#if-faceit-ends-our-access))                                                                        |
+| `src/testing/`                 | a throwaway database with its own two logins                                                                                                                                                  |
+| `compose.dev.yml`              | local Postgres: `55444` dev, `55442` test, `55443` PgBouncer over test ([other ports](../../TESTING_STRATEGY.md#verification-levels))                                                         |
 
 ## Invariants
 
@@ -49,11 +50,14 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
 - **An index on an expression serves only that same expression.** Sort and compare the
   recent library with `lastPlayedOrNever`, which `game_ownership_recent_idx` holds.
 - **A claim from `account_sync` names its scopes**, `STEAM_SYNC_SCOPES`,
-  `ACHIEVEMENTS_SCOPE` or `RIOT_SYNC_SCOPES`. Each
+  `ACHIEVEMENTS_SCOPE`, `RIOT_SYNC_SCOPES` or `FACEIT_SCOPE`. Each
   list has its own index, so one queue never slows another.
 - **`match_participant` has rows of linked players only, and never a PUUID or a
   name.** Call `detachMatches` before deleting a Riot account.
-- **`search_key` is written and looked up with `riotSearchKey`** only. Two accounts can share one
+- **`cs2_match` has one row for each linked player and map, and no right to change one.** Its rows, and
+  those of the other two CS2 tables, go with the account by a cascade.
+- **`search_key` of Riot is written and looked up with `riotSearchKey`** only, and that of FACEIT is the
+  nickname in its exact case. Two accounts can share one
   for a while, after a player takes a name that another gave up.
 - Provider text goes through `stripNul`, in `packages/providers`, before it is written.
 
@@ -66,6 +70,7 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
 | `pnpm dev:db:down`   | stops the development Postgres and keeps its data                        |
 | `pnpm db:generate`   | writes a migration from a schema change; add `--name <what-changed>`     |
 
-Only the deploy CLI migrates a hosted database, through `migrateDatabase`, and only the seed script
-writes rows to one, in preview and never in production. The owner prepares
+Only the deploy CLI migrates a hosted database, through `migrateDatabase`, and only two
+scripts change rows of one: the seed script, in preview and never in production, and the purge of FACEIT.
+The owner prepares
 each one once: [the steps](../../docs/operations.md#1-the-roles-and-the-database).

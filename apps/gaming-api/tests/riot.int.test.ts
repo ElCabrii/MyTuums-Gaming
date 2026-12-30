@@ -23,7 +23,7 @@ import { startProviders } from "./providers.js";
 import type { GamingEnv } from "../src/config.js";
 import { runCron } from "../src/cron.js";
 import { createInternalService } from "../src/internal-service.js";
-import { hashRiotAccount } from "../src/opt-out.js";
+import { hashAccount } from "../src/opt-out.js";
 import { createPublicService } from "../src/public-service.js";
 
 const { accountSync, currentRank, endedLink, match, matchParticipant } = schema;
@@ -910,7 +910,7 @@ describe("opting out", () => {
     expect(await sidesLeft()).toEqual([friend.accountId]);
     expect(await epoch()).toBe(before + 1);
     expect(await inDb((db) => db.select().from(suppression))).toMatchObject([
-      { provider: "riot", accountHmac: hashRiotAccount(PRIVACY_HMAC_KEY, PUUIDS.both) },
+      { provider: "riot", accountHmac: hashAccount(PRIVACY_HMAC_KEY, "riot", PUUIDS.both) },
     ]);
     expect(await resolve("Mock both")).toEqual({ decision: "not_found" });
 
@@ -964,7 +964,7 @@ describe("opting out", () => {
     await optOut("both");
     expect(seen).toBe(1);
     const [[name, body] = ["", ""]] = fakes.journal;
-    const accountHmac = hashRiotAccount(PRIVACY_HMAC_KEY, PUUIDS.both);
+    const accountHmac = hashAccount(PRIVACY_HMAC_KEY, "riot", PUUIDS.both);
     const entry = z.record(z.string(), z.unknown()).parse(JSON.parse(body));
     expect(entry).toMatchObject({ idNamespace: "global", keyVersion: 1, accountHmac });
     expect(Object.keys(entry)).toEqual(["idNamespace", "keyVersion", "accountHmac", "optedOutAt"]);

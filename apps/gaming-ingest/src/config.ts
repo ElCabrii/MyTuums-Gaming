@@ -23,14 +23,26 @@ const configSchema = z
     /** Without both, games keep waiting for their IGDB match and everything else works. */
     IGDB_CLIENT_ID: z.string().optional(),
     IGDB_CLIENT_SECRET: z.string().optional(),
+    /** "live" once FACEIT can be linked, as in gaming-api. Until then nothing asks FACEIT anything. */
+    FACEIT_LINKING_STATUS: z.enum(["coming-soon", "live"]).default("coming-soon"),
+    FACEIT_API_KEY: z.string().trim().min(1).optional(),
     RIOT_API_BASE_URL: mockUrl,
     STEAM_API_BASE_URL: mockUrl,
     IGDB_API_BASE_URL: mockUrl,
     IGDB_TOKEN_URL: mockUrl,
+    FACEIT_API_BASE_URL: mockUrl,
   })
   .superRefine((env, context) => {
-    const { RIOT_API_BASE_URL, STEAM_API_BASE_URL, IGDB_API_BASE_URL, IGDB_TOKEN_URL } = env;
-    const overrides = { RIOT_API_BASE_URL, STEAM_API_BASE_URL, IGDB_API_BASE_URL, IGDB_TOKEN_URL };
+    if (env.FACEIT_LINKING_STATUS === "live" && !env.FACEIT_API_KEY) {
+      context.addIssue({ code: "custom", path: ["FACEIT_API_KEY"] });
+    }
+    const overrides = {
+      RIOT_API_BASE_URL: env.RIOT_API_BASE_URL,
+      STEAM_API_BASE_URL: env.STEAM_API_BASE_URL,
+      IGDB_API_BASE_URL: env.IGDB_API_BASE_URL,
+      IGDB_TOKEN_URL: env.IGDB_TOKEN_URL,
+      FACEIT_API_BASE_URL: env.FACEIT_API_BASE_URL,
+    };
     for (const [name, url] of Object.entries(overrides)) {
       if (url === undefined) continue;
       try {

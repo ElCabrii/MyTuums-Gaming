@@ -5,15 +5,16 @@ What protects the service, and where each check lives. To report a problem, see
 
 ## Trust boundaries
 
-| Who sends it                        | What is checked                                                        | Where                                                                        |
-| ----------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| a visitor of the public site        | the address, the method and, in preview, Access                        | `apps/stats-web/src/handler.ts`                                              |
-| a form of the public site           | that it comes from this site, its size and how often it is sent        | `apps/stats-web/src/routes.ts`, `profiles.tsx` and `opt-out.tsx`             |
-| another Worker, over its binding    | who it is, its environment, the method it may use, and its input       | `apps/gaming-api/src/rpc.ts`                                                 |
-| Steam, through the person's browser | the sign-in proof, below                                               | `packages/providers/src/steam-openid.ts`                                     |
-| Riot, through the person's browser  | the sign-in code, below                                                | `packages/providers/src/riot-rso.ts`, `apps/gaming-api/src/opt-out.ts`       |
-| Steam, Riot or IGDB, answering      | time, size, no redirect, and the shape of the answer                   | `packages/providers/src/http.ts`                                             |
-| the database URL and what it opens  | host, port, branch, login, TLS, name, and whose database it says it is | `packages/db/src/database-url.ts`, `packages/db/src/environment-identity.ts` |
+| Who sends it                           | What is checked                                                        | Where                                                                        |
+| -------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| a visitor of the public site           | the address, the method and, in preview, Access                        | `apps/stats-web/src/handler.ts`                                              |
+| a form of the public site              | that it comes from this site, its size and how often it is sent        | `apps/stats-web/src/routes.ts`, `profiles.tsx` and `opt-out.tsx`             |
+| another Worker, over its binding       | who it is, its environment, the method it may use, and its input       | `apps/gaming-api/src/rpc.ts`                                                 |
+| Steam, through the person's browser    | the sign-in proof, below                                               | `packages/providers/src/steam-openid.ts`                                     |
+| Riot, through the person's browser     | the sign-in code, below                                                | `packages/providers/src/riot-rso.ts`, `apps/gaming-api/src/opt-out.ts`       |
+| FACEIT, through the person's browser   | the sign-in code, below                                                | `packages/providers/src/faceit-oauth.ts`, `apps/gaming-api/src/opt-out.ts`   |
+| Steam, Riot, FACEIT or IGDB, answering | time, size, no redirect, and the shape of the answer                   | `packages/providers/src/http.ts`                                             |
+| the database URL and what it opens     | host, port, branch, login, TLS, name, and whose database it says it is | `packages/db/src/database-url.ts`, `packages/db/src/environment-identity.ts` |
 
 `gaming-api` has no address on the internet: no route, no `workers.dev` and no preview URL.
 
@@ -55,6 +56,27 @@ Gaming. Apart from that hash, Gaming keeps only the account's ID and name.
 Only the account's ID and name leave that function. The three tokens are dropped, and the scope is
 `openid` alone. No error holds the code, a token, the assertion or the key.
 
+## FACEIT sign-in
+
+`FACEIT_LINKING_STATUS` opens it. It is a code like Riot's, with these differences:
+
+1. The return address must carry `iss=https://api.faceit.com/auth`
+   ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)). Without it, or with another, the code is refused before
+   FACEIT is asked, so a code of another service never reaches it.
+2. Gaming exchanges the code at `https://api.faceit.com/auth/v1/oauth/token`, with the return address, the PKCE
+   verifier, and its client ID and secret as HTTP Basic. A code that was used already is an invalid proof.
+3. The access token is used once, to ask FACEIT whose account it is.
+4. The ID token must name FACEIT, no audience but our client, and that same player twice, as `sub` and as `guid`. It must not
+   have ended more than a minute ago.
+5. FACEIT leaves the `nonce` out of the ID token (seen live on 2026-12-30). When there is one, it must be ours. PKCE and the
+   `state` are what tie the code to this sign-in.
+
+Only the player's ID and nickname leave `exchangeFaceitCode`. Every token is dropped there. The scope is `openid`
+alone: FACEIT then gives no email, name or date of birth, and any other field would be dropped too.
+
+A client of FACEIT has one return address, so linking and opting out each have a client. A code of one is worth
+nothing at the other.
+
 ## Opting out
 
 Whoever opts out has no session, so `gaming-api` makes everything that the sign-in needs.
@@ -62,7 +84,8 @@ Whoever opts out has no session, so `gaming-api` makes everything that the sign-
 - **The `state` is signed** with `PRIVACY_HMAC_KEY` and ends after 30 minutes. The PKCE verifier and
   the `nonce` are made from it with the same key, each for its own purpose, so nothing is stored and
   no cookie is set. Whoever sees the address of the sign-in cannot make them.
-- **Riot takes a code once**, so a confirmation that is sent twice does nothing the second time.
+- **A `state` belongs to one provider.** One that was signed for Riot is refused for FACEIT, and the reverse.
+- **Riot and FACEIT take a code once**, so a confirmation that is sent twice does nothing the second time.
 - **The person confirms on a page of ours.** What a browser or a scanner opens by itself changes
   nothing.
 - **The answer is the same for an account that we never had.**
@@ -126,23 +149,26 @@ every 30 seconds. Anything else is a `403` that does not say why, and a missing 
   preview database, though it can read no table there. Closing that needs a `grant connect` to
   MyTuums's own login first ([TRD.md](../TRD.md#open-questions), question 1).
 - **The migration login stays on the owner's machine.** No Worker and no CI job has it.
-- **One script writes to a hosted database, in preview only**: `packages/db/scripts/seed-preview-riot.ts`,
-  with the app login ([how it is used](operations.md#try-live-riot-data-on-preview)). It stands in for
-  Riot's sign-in, which no deployed Worker imitates.
+- **Two scripts change the rows of a hosted database**, both with the app login, and only the owner runs them.
+  `packages/db/scripts/seed-preview-riot.ts` works in preview only
+  ([how it is used](operations.md#try-live-riot-data-on-preview)). It stands in for Riot's sign-in, which no
+  deployed Worker imitates. `packages/db/scripts/purge-faceit.ts` deletes all that we hold of FACEIT
+  ([when](operations.md#if-faceit-ends-our-access)). It counts, and deletes only after `--apply` and a typed
+  confirmation. It prints counts and never an account.
 
 ## Secrets
 
 - Only the `gaming-api` and `gaming-ingest` Workers hold secrets, set with `wrangler secret put`.
   Local ones are in the `.dev.vars` of each, which git ignores, and are fake.
-- `gaming-api` has the key that signs in at Riot and the one that hashes opt-outs, but no key of
-  Riot's API. It has Steam's key, for the name of a new link.
-- `gaming-ingest` has the keys of the APIs of Riot, Steam and IGDB, and the database, but no key that
+- `gaming-api` has the key that signs in at Riot, the secrets of FACEIT's two clients and the key that hashes
+  opt-outs, but no key of Riot's or FACEIT's API. It has Steam's key, for the name of a new link.
+- `gaming-ingest` has the keys of the APIs of Riot, FACEIT, Steam and IGDB, and the database, but no key that
   signs anyone in or hashes opt-outs, and no access to their journal.
 - CI has none. The deploy uses the owner's own `gh` and wrangler logins.
 - An error about a database URL says what is wrong with it, never what it is.
 - To change one, set the new value, which takes effect at once, and then end the old one at its
   source. A later [rollback](operations.md#roll-back) can bring the old value back.
-- No setting can send a key elsewhere: another address for Steam, Riot or IGDB is accepted only
+- No setting can send a key elsewhere: another address for Steam, Riot, FACEIT or IGDB is accepted only
   outside preview and production, and only on the same machine.
 
 ## Logs
