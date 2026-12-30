@@ -61,6 +61,8 @@ export async function startProviders() {
       RIOT_AUTHORIZE_URL: `${origin}/authorize`,
       RIOT_TOKEN_URL: `${origin}/token`,
       RIOT_ACCOUNT_BASE_URL: origin,
+      CHESSCOM_AUTHORIZE_URL: `${origin}/chesscom/authorize`,
+      CHESSCOM_TOKEN_URL: `${origin}/chesscom/token`,
     },
     async close() {
       server.closeAllConnections();

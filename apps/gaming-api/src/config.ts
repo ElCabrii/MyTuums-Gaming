@@ -13,15 +13,17 @@ const configSchema = z
     INGEST_MODE: z.enum(["on", "paused"]),
     DATABASE_URL: z.string().min(1),
     STEAM_WEB_API_KEY: z.string().min(1),
-    /** Without both, games keep waiting for their IGDB match and everything else works. */
-    IGDB_CLIENT_ID: z.string().optional(),
-    IGDB_CLIENT_SECRET: z.string().optional(),
     /** "live" once Riot has approved its sign-in. It then needs the four below. */
     RIOT_LINKING_STATUS: z.enum(["coming-soon", "live"]).default("coming-soon"),
     RSO_CLIENT_ID: z.string().min(1).optional(),
     RSO_PRIVATE_KEY: z.string().min(1).optional(),
     /** Signs the opt-outs. Never change it: what the old one signed would no longer be found. */
     PRIVACY_HMAC_KEY: z.string().min(32).optional(),
+    /** "live" once Chess.com has given us a client. It then needs CHESSCOM_CLIENT_ID. */
+    CHESSCOM_LINKING_STATUS: z.enum(["coming-soon", "live"]).default("coming-soon"),
+    CHESSCOM_CLIENT_ID: z.string().min(1).optional(),
+    /** Only when Chess.com gave one: PKCE protects a client without it. */
+    CHESSCOM_CLIENT_SECRET: z.string().min(1).optional(),
     /** Where Riot sends people back after an opt-out. */
     STATS_ORIGIN: z
       .url({ protocol: /^https?$/ })
@@ -29,11 +31,11 @@ const configSchema = z
       .optional(),
     STEAM_API_BASE_URL: mockUrl,
     STEAM_OPENID_ENDPOINT: mockUrl,
-    IGDB_API_BASE_URL: mockUrl,
-    IGDB_TOKEN_URL: mockUrl,
     RIOT_AUTHORIZE_URL: mockUrl,
     RIOT_TOKEN_URL: mockUrl,
     RIOT_ACCOUNT_BASE_URL: mockUrl,
+    CHESSCOM_AUTHORIZE_URL: mockUrl,
+    CHESSCOM_TOKEN_URL: mockUrl,
   })
   .superRefine((env, context) => {
     if (env.RIOT_LINKING_STATUS === "live") {
@@ -43,15 +45,18 @@ const configSchema = z
         if (!value) context.addIssue({ code: "custom", path: [name] });
       }
     }
+    if (env.CHESSCOM_LINKING_STATUS === "live" && !env.CHESSCOM_CLIENT_ID) {
+      context.addIssue({ code: "custom", path: ["CHESSCOM_CLIENT_ID"] });
+    }
     const local = env.ENVIRONMENT === "development" || env.ENVIRONMENT === "test";
     const overrides = {
       STEAM_API_BASE_URL: env.STEAM_API_BASE_URL,
       STEAM_OPENID_ENDPOINT: env.STEAM_OPENID_ENDPOINT,
-      IGDB_API_BASE_URL: env.IGDB_API_BASE_URL,
-      IGDB_TOKEN_URL: env.IGDB_TOKEN_URL,
       RIOT_AUTHORIZE_URL: env.RIOT_AUTHORIZE_URL,
       RIOT_TOKEN_URL: env.RIOT_TOKEN_URL,
       RIOT_ACCOUNT_BASE_URL: env.RIOT_ACCOUNT_BASE_URL,
+      CHESSCOM_AUTHORIZE_URL: env.CHESSCOM_AUTHORIZE_URL,
+      CHESSCOM_TOKEN_URL: env.CHESSCOM_TOKEN_URL,
     };
     for (const [name, url] of Object.entries(overrides)) {
       if (url === undefined) continue;

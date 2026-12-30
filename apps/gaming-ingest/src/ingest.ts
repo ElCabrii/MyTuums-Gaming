@@ -1,4 +1,6 @@
+import { createChesscomApiClient } from "@mytuums-gaming/providers";
 import { emitStructuredEvent } from "@mytuums-gaming/observability";
+import { syncChess } from "./chesscom.js";
 import { readConfig, type IngestVariables } from "./config.js";
 import type { Priority } from "./limiter.js";
 import { riotSyncMessageSchema, type RiotSyncMessage } from "./messages.js";
@@ -87,5 +89,18 @@ export async function runCron(env: IngestVariables, bindings: IngestBindings): P
     });
   } catch (error) {
     reportFailure(error, { operation });
+  }
+  await runChessCron(env, bindings);
+}
+
+/** After Riot, which only queues, and apart from it, so that neither provider stops the other. */
+async function runChessCron(env: IngestVariables, bindings: IngestBindings): Promise<void> {
+  try {
+    const config = readConfig(env);
+    if (isStopped(config)) return;
+    const client = createChesscomApiClient({ baseUrl: config.CHESSCOM_PUBAPI_BASE_URL });
+    await syncChess(startRun(config, bindings, "background"), client);
+  } catch (error) {
+    reportFailure(error, { operation: "schedule" }, "chess_sync_failed");
   }
 }

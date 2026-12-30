@@ -15,6 +15,7 @@ every Worker bundles it.
 
 - **Fields are a closed list.** None may hold a link ID, SteamID, PUUID, display name,
   URL, message, SQL or secret. A new field needs its check in `FIELD_CHECKS`.
+- **`chess_sync_failed` never says why an account is gone.** Chess.com's reason can be an accusation of cheating.
 - **Types are not trusted.** Each value is checked again when it is logged: a wrong one
   becomes `[redacted]`, and an unlisted field is dropped.
 - **A route word is shown only if `ROUTE_WORDS` lists it.** Anything else logs as `*`,

@@ -13,7 +13,11 @@ const { accountSync, platformAccount, RIOT_SYNC_SCOPES } = schema;
 const REFRESH_COOLDOWN_MS = 15 * 60_000;
 
 /** What a person who refreshes an account waits for. */
-const REFRESHED = { steam: ["library"], riot: RIOT_SYNC_SCOPES } as const;
+const REFRESHED = {
+  steam: ["library"],
+  riot: RIOT_SYNC_SCOPES,
+  chesscom: [schema.CHESS_SCOPE],
+} as const;
 
 export const syncFields = {
   sourceState: accountSync.sourceState,

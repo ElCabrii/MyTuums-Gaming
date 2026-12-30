@@ -34,6 +34,17 @@ export {
   type IgdbExternalClient,
   type IgdbSteamMatch,
 } from "./igdb-external.js";
+export {
+  buildChesscomAuthorizeUrl,
+  exchangeChesscomCode,
+  type ChesscomSignInResult,
+} from "./chesscom-oauth.js";
+export {
+  createChesscomApiClient,
+  type ChesscomApiClient,
+  type ChesscomPlayer,
+  type ChesscomStats,
+} from "./chesscom-pubapi.js";
 export type { RiotAccount } from "./riot-account.js";
 export { buildRiotAuthorizeUrl, exchangeRiotCode, type RiotSignInResult } from "./riot-rso.js";
 export {

@@ -5,6 +5,9 @@ import * as z from "zod";
 /** Trimmed, because the same key with a space behind it would pass for another one. */
 const riotKey = z.string().trim().min(1);
 
+/** Only for the loopback mock: refused in preview and production, and for any other host. */
+const mockUrl = z.string().optional();
+
 const configSchema = z
   .object({
     ENVIRONMENT: z.enum(["development", "test", "preview", "production"]),
@@ -16,16 +19,32 @@ const configSchema = z
     RIOT_TFT_API_KEY: riotKey.optional(),
     /** One key for both, such as the Development key of preview: used where a game has none. */
     RIOT_API_KEY: riotKey.optional(),
-    /** Only for the loopback mock: refused in preview and production, and for any other host. */
-    RIOT_API_BASE_URL: z.string().optional(),
+    STEAM_WEB_API_KEY: z.string().min(1),
+    /** Without both, games keep waiting for their IGDB match and everything else works. */
+    IGDB_CLIENT_ID: z.string().optional(),
+    IGDB_CLIENT_SECRET: z.string().optional(),
+    RIOT_API_BASE_URL: mockUrl,
+    STEAM_API_BASE_URL: mockUrl,
+    IGDB_API_BASE_URL: mockUrl,
+    IGDB_TOKEN_URL: mockUrl,
+    CHESSCOM_PUBAPI_BASE_URL: mockUrl,
   })
   .superRefine((env, context) => {
-    if (env.RIOT_API_BASE_URL === undefined) return;
-    try {
-      if (!isLocal(env.ENVIRONMENT)) throw new Error("Hosted environments take no override.");
-      assertLoopbackOrigin(env.RIOT_API_BASE_URL);
-    } catch {
-      context.addIssue({ code: "custom", path: ["RIOT_API_BASE_URL"] });
+    const overrides = {
+      RIOT_API_BASE_URL: env.RIOT_API_BASE_URL,
+      STEAM_API_BASE_URL: env.STEAM_API_BASE_URL,
+      IGDB_API_BASE_URL: env.IGDB_API_BASE_URL,
+      IGDB_TOKEN_URL: env.IGDB_TOKEN_URL,
+      CHESSCOM_PUBAPI_BASE_URL: env.CHESSCOM_PUBAPI_BASE_URL,
+    };
+    for (const [name, url] of Object.entries(overrides)) {
+      if (url === undefined) continue;
+      try {
+        if (!isLocal(env.ENVIRONMENT)) throw new Error("Hosted environments take no override.");
+        assertLoopbackOrigin(url);
+      } catch {
+        context.addIssue({ code: "custom", path: [name] });
+      }
     }
   })
   .transform((env, context) => {

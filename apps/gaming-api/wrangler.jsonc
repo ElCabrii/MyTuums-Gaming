@@ -32,22 +32,23 @@
     "INGEST_MODE": "on",
     "RIOT_LINKING_STATUS": "live",
     "STATS_ORIGIN": "http://localhost:3011",
+    "CHESSCOM_LINKING_STATUS": "live",
+    // Hosted, this one is a secret.
+    "CHESSCOM_CLIENT_ID": "mock-client",
     // The mock of `pnpm --filter @mytuums-gaming/providers mock`: nothing local reaches a live
     // provider. Hosted environments refuse these seven.
     "STEAM_API_BASE_URL": "http://127.0.0.1:3019",
     "STEAM_OPENID_ENDPOINT": "http://127.0.0.1:3019/openid/login",
-    "IGDB_API_BASE_URL": "http://127.0.0.1:3019",
-    "IGDB_TOKEN_URL": "http://127.0.0.1:3019/oauth2/token",
     "RIOT_AUTHORIZE_URL": "http://127.0.0.1:3019/authorize",
     "RIOT_TOKEN_URL": "http://127.0.0.1:3019/token",
     "RIOT_ACCOUNT_BASE_URL": "http://127.0.0.1:3019",
+    "CHESSCOM_AUTHORIZE_URL": "http://127.0.0.1:3019/chesscom/authorize",
+    "CHESSCOM_TOKEN_URL": "http://127.0.0.1:3019/chesscom/token",
   },
   "secrets": {
     "required": [
       "DATABASE_URL",
       "STEAM_WEB_API_KEY",
-      "IGDB_CLIENT_ID",
-      "IGDB_CLIENT_SECRET",
       "RSO_CLIENT_ID",
       "RSO_PRIVATE_KEY",
       "PRIVACY_HMAC_KEY",

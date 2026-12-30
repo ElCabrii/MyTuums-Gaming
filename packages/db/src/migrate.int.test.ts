@@ -31,7 +31,7 @@ test("an empty database is migrated once, however many runs start together", asy
         (select datlocale from pg_database where datname = current_database()) as locale`);
     return rows[0];
   }, database.migratorUrl);
-  expect(found).toEqual({ tables: 14, applied: 7, locale: "C.UTF-8" });
+  expect(found).toEqual({ tables: 16, applied: 8, locale: "C.UTF-8" });
   await check(database.appUrl);
 });
 
@@ -173,6 +173,8 @@ test("the app login can use the tables and nothing more", async () => {
   );
   expect(Object.fromEntries(rows.map(({ name, privileges }) => [name, privileges]))).toEqual({
     account_sync: "INSERT SELECT UPDATE",
+    chess_profile: "DELETE INSERT SELECT UPDATE",
+    chess_rating: "DELETE INSERT SELECT UPDATE",
     current_rank: "DELETE INSERT SELECT UPDATE",
     ended_link: "DELETE INSERT SELECT",
     environment_identity: "SELECT",

@@ -41,6 +41,8 @@ export const lastPlayedOrNever = (lastPlayedAt: SQLWrapper) =>
 export const STEAM_SYNC_SCOPES = ["profile", "library"] as const;
 /** A queue of its own, so counting achievements never delays a library. */
 export const ACHIEVEMENTS_SCOPE = "achievements";
+/** Read by one run at a time, because Chess.com refuses parallel requests. */
+export const CHESS_SCOPE = "chess";
 export const RIOT_SYNC_SCOPES = ["riot_account", "lol", "tft"] as const;
 
 /** One row saying whose database this is. Only a migration writes it; the app login reads it. */
@@ -120,7 +122,7 @@ export const platformAccount = pgTable(
   "platform_account",
   {
     id: text("id").primaryKey().$defaultFn(newId),
-    provider: text("provider", { enum: ["steam", "riot"] }).notNull(),
+    provider: text("provider", { enum: ["steam", "riot", "chesscom"] }).notNull(),
     idNamespace: text("id_namespace").notNull().default("global"),
     providerAccountId: text("provider_account_id").notNull(),
     displayName: text("display_name").notNull(),
@@ -147,7 +149,7 @@ export const platformAccount = pgTable(
     index("platform_account_search_idx")
       .on(t.provider, t.searchKey)
       .where(sql`${t.searchKey} is not null`),
-    check("platform_account_provider", sql`${t.provider} in ('steam', 'riot')`),
+    check("platform_account_provider", sql`${t.provider} in ('steam', 'riot', 'chesscom')`),
     check("platform_account_revisions", sql`${t.linkRevision} >= 0 and ${t.rev} >= 1`),
   ],
 );
@@ -180,7 +182,7 @@ export const accountSync = pgTable(
       .notNull()
       .references(() => platformAccount.id, { onDelete: "cascade" }),
     scope: text("scope", {
-      enum: [...STEAM_SYNC_SCOPES, ACHIEVEMENTS_SCOPE, ...RIOT_SYNC_SCOPES],
+      enum: [...STEAM_SYNC_SCOPES, ACHIEVEMENTS_SCOPE, ...RIOT_SYNC_SCOPES, CHESS_SCOPE],
     }).notNull(),
     region: text("region"),
     platformRouting: text("platform_routing"),
@@ -189,7 +191,7 @@ export const accountSync = pgTable(
       .notNull()
       .default("unknown"),
     privateSince: ts("private_since"),
-    /** What a sync remembers for the next one. `cron.ts` in gaming-api checks it when it reads it. */
+    /** What a sync remembers for the next one. `steam-cron.ts` in gaming-ingest checks it when it reads it. */
     cursor: jsonb("cursor")
       .$type<Record<string, string | number | boolean | null>>()
       .notNull()
@@ -214,12 +216,15 @@ export const accountSync = pgTable(
     index("account_sync_riot_due_idx")
       .on(t.priorityTier, t.nextSyncAt)
       .where(sql`${t.nextSyncAt} is not null and ${t.scope} in ('riot_account', 'lol', 'tft')`),
+    index("account_sync_chess_due_idx")
+      .on(t.priorityTier, t.nextSyncAt)
+      .where(sql`${t.nextSyncAt} is not null and ${t.scope} = 'chess'`),
     index("account_sync_private_since_idx")
       .on(t.privateSince)
       .where(sql`${t.privateSince} is not null`),
     check(
       "account_sync_scope",
-      sql`${t.scope} in ('profile', 'library', 'achievements', 'riot_account', 'lol', 'tft')`,
+      sql`${t.scope} in ('profile', 'library', 'achievements', 'riot_account', 'lol', 'tft', 'chess')`,
     ),
     check("account_sync_priority_tier", sql`${t.priorityTier} between 0 and 3`),
     check(
@@ -383,6 +388,41 @@ export const rankSnapshot = pgTable(
     primaryKey({ columns: [t.platformAccountId, t.game, t.queue, t.capturedOn] }),
     index("rank_snapshot_captured_on_idx").on(t.capturedOn),
     check("rank_snapshot_game", sql`${t.game} in ('lol', 'tft')`),
+  ],
+);
+
+/**
+ * What Chess.com says of a linked player, and nothing else it says: no name, place, country, last
+ * visit, followers or streams. Only the latest reading, so there is nothing to expire.
+ */
+export const chessProfile = pgTable("chess_profile", {
+  platformAccountId: text("platform_account_id")
+    .primaryKey()
+    .references(() => platformAccount.id, { onDelete: "cascade" }),
+  /** Chess.com's lasting number. A name can pass to somebody else, and is then not this player. */
+  playerId: text("player_id").notNull(),
+  title: text("title"),
+  league: text("league"),
+  puzzleHighest: integer("puzzle_highest"),
+  puzzleRushBest: integer("puzzle_rush_best"),
+});
+
+export const chessRating = pgTable(
+  "chess_rating",
+  {
+    platformAccountId: text("platform_account_id")
+      .notNull()
+      .references(() => platformAccount.id, { onDelete: "cascade" }),
+    mode: text("mode", { enum: ["rapid", "blitz", "bullet", "daily"] }).notNull(),
+    current: integer("current").notNull(),
+    best: integer("best"),
+    wins: integer("wins").notNull(),
+    losses: integer("losses").notNull(),
+    draws: integer("draws").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.platformAccountId, t.mode] }),
+    check("chess_rating_mode", sql`${t.mode} in ('rapid', 'blitz', 'bullet', 'daily')`),
   ],
 );
 

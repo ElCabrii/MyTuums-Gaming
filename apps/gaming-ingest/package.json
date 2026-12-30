@@ -7,6 +7,10 @@
     "./messages": {
       "types": "./src/messages.ts",
       "default": "./src/messages.ts"
+    },
+    "./testing": {
+      "types": "./src/testing.ts",
+      "default": "./src/testing.ts"
     }
   },
   "scripts": {

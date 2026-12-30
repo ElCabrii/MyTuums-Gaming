@@ -45,7 +45,7 @@ A public page is also opened in a real browser after a visual change, with `chec
 
 Tests also read the `wrangler*.jsonc` files: names, bindings, props and logging.
 
-No test reaches a live provider. The loopback mock stands in for Steam, Riot and IGDB: on
+No test reaches a live provider. The loopback mock stands in for Steam, Riot, Chess.com and IGDB: on
 `:3019` for local development, on a free port in tests.
 
 ## Critical behaviors

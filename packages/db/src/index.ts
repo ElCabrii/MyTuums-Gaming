@@ -2,6 +2,7 @@
  * What a Worker uses. Migrations, grants and test helpers need Node and stay in
  * `./migrate` and `./testing`.
  */
+export { eraseAchievements, UNCOUNTED } from "./achievements.js";
 export {
   EnvironmentMismatchError,
   readDatabaseUrl,

@@ -34,7 +34,7 @@
       { "binding": "BACKGROUND_QUEUE", "queue": "mytuums-gaming-preview-background" },
     ],
     // One at a time for each queue: the login of this database may hold five connections, and
-    // gaming-api and the Cron need theirs.
+    // gaming-api and the Crons need theirs.
     "consumers": [
       {
         "queue": "mytuums-gaming-preview-interactive",
@@ -64,7 +64,9 @@
   },
   // Riot's API needs keys too: one for each game, or RIOT_API_KEY for both. This list cannot say
   // "or", so the deploy checks them (packages/db/scripts/deploy.ts).
-  "secrets": { "required": ["DATABASE_URL"] },
+  "secrets": {
+    "required": ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"],
+  },
   "observability": {
     "enabled": true,
     "redact_query_string": true,

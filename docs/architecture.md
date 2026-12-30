@@ -30,7 +30,7 @@ flowchart LR
   Visitor --> Stats[stats-web]
   Stats -- StatsPublicService --> Api[gaming-api]
   Core[MyTuums app and jobs] -- GamingInternalService --> Api
-  Cron[Cron, every minute] --> Api
+  Replay[Cron, every minute] --> Api
   Api --> Pool[PgBouncer] --> PG[(Postgres 18)]
   Minute[Cron, every minute] --> Ingest[gaming-ingest]
   Ingest <--> Queues[Two queues]
@@ -38,11 +38,14 @@ flowchart LR
   Ingest --> Backfill[RiotBackfill Workflow]
   Ingest --> Pool
   Ingest --> Riot
+  Ingest --> Steam
+  Ingest --> IGDB
+  Ingest -- one request at a time --> Chess[Chess.com]
   Api -- a sync is due --> Queues
   Api -- opt-outs --> Journal[(R2)]
   Api -- sign-in --> Riot
-  Api --> Steam
-  Api --> IGDB
+  Api -- sign-in --> Steam
+  Api -- sign-in --> Chess
 ```
 
 - **`gaming-api` has no address.** Only a Service Binding reaches it, and the props of that
@@ -83,7 +86,7 @@ For Steam:
    the account's name.
 4. One transaction stores the account and queues its first sync. It verifies the
    caller's deadline right before it commits.
-5. The next run of the Cron reads the library.
+5. The next run of the Cron of `gaming-ingest` reads the library.
 
 Linking and unlinking the same `linkId` wait for each other. An unlink leaves its ID in
 `ended_link` for 90 days, so a link that arrives late is refused. An account that
@@ -93,6 +96,12 @@ Riot differs in three ways. Its proof is a code, which Gaming
 [exchanges itself](security.md#riot-sign-in). The first sync is a message to `gaming-ingest`, sent
 after the commit. And the link ends an earlier [opt-out](#opting-out) of that account. A Riot
 profile starts hidden, until its owner asks for a public one.
+
+Chess.com's proof is a code too, which Gaming [exchanges itself](security.md#chesscom-sign-in). Its first
+sync waits for the Cron, as Steam's does. Whoever signs in again to an account that they already hold keeps
+that link, and Gaming takes over the username of now: Chess.com's public API finds a player by name alone,
+so after a new name this is the only way to go on. The account then starts afresh, and its next sync pins
+the player anew. `CHESSCOM_LINKING_STATUS` keeps this sign-in closed.
 
 An unlink deletes the player's side of each match, and each match that no linked player is
 left in.
@@ -113,7 +122,7 @@ Anyone can remove their Riot account from the public site, without an account on
 5. The answer is `done`, whether the account was known or not. MyTuums learns which link ended from
    `reconcileLinks`, once a day, and deletes it with the match cards posted from it.
 
-Each minute, the Cron compares the journal with `suppression` and carries out what is missing: an
+Each minute, the Cron of `gaming-api` compares the journal with `suppression` and carries out what is missing: an
 opt-out that was cut off after step 3, or all of those that a restored database has forgotten. An
 account that was linked again since is left alone.
 
@@ -167,9 +176,12 @@ cause is in Gaming's logs, and never in the error that the caller sees.
 
 ## The Cron
 
-**Source of truth:** `apps/gaming-api/src/cron.ts`
+**Source of truth:** `apps/gaming-ingest/src/steam-cron.ts`, `apps/gaming-api/src/cron.ts`
 
-Each minute runs six steps. One that fails does not stop the next.
+Each private Worker has one. That of `gaming-api` only finishes [opt-outs](#opting-out), up to ten a
+minute, because the journal and its key are there. That of `gaming-ingest` first queues what is due of
+[Riot](#reading-riot), then reads [Chess.com](#reading-chesscom), and then runs five steps for the rest. One
+that fails does not stop the next.
 
 1. **Steam.** It leases up to 40 due syncs for five minutes, then asks Steam for five
    libraries at a time and stores what changed. An account is read once a day. The full list
@@ -184,13 +196,14 @@ Each minute runs six steps. One that fails does not stop the next.
    games.
 3. **IGDB.** It matches up to 500 Steam apps, 250 in one request. An app that IGDB does not
    know is asked about again after 30 days.
-4. **Opt-outs.** It carries out those of the [journal](#opting-out) that the database does not know,
-   up to ten.
-5. **Deletions.** Ended links go after 90 days, used sign-in nonces after one, and
+4. **Deletions.** Ended links go after 90 days, used sign-in nonces after one, and
    libraries once they have been private for seven days.
-6. **Old matches.** Matches and rank points go after 13 months.
+5. **Old matches.** Matches and rank points go after 13 months.
 
-The last three also run while the providers are paused.
+The last two, and the opt-outs, also run while the providers are paused.
+
+Two runs may overlap: a slow one and the next, or those of two versions during a deploy. Rows are
+leased or locked before anything is asked, so no account is read twice.
 
 No database connection stays open while Steam or IGDB is asked.
 
@@ -224,3 +237,25 @@ the answer said of the limits. A run waits up to a minute for its turn, and then
 queue. A backfill sleeps instead.
 
 No database connection stays open while Riot is asked.
+
+## Reading Chess.com
+
+**Source of truth:** `apps/gaming-ingest/src/chesscom.ts`, `packages/providers/src/chesscom-pubapi.ts`
+
+Chess.com's public API needs no key, and allows no parallel requests. So there is no queue: one run of the
+Cron at a time reads it, one request after the other.
+
+1. **The claim.** A run takes a named lock, and stops when any Chess.com row has a live lease: another run is
+   still reading. Else it leases up to 40 due rows for three minutes.
+2. **Two requests for each account**, its profile and its statistics, each with the `ETag` of the last answer. A
+   `304` keeps what is stored. A run begins no account after 40 seconds.
+3. **What is stored** is the latest reading: title, league, ratings, results and two puzzle scores. There is no
+   history, so nothing expires. The next sync is a day later.
+4. **A failure ends the run.** The account backs off, five minutes and then twice as long each time, up to a
+   day. The rows that were not reached stay due. After a `429` or a `403` nobody
+   asks Chess.com anything for five minutes. If a `429` or a `503` says for how long in `Retry-After`, it is
+   that long, up to an hour.
+
+A player is gone when the name is not found, when the account is closed, or when the name now belongs to
+another `player_id` than at the first sync. Then the numbers are deleted, the account says `not_found`, and
+the link stays until its owner unlinks it or signs in again. The reason is never kept.

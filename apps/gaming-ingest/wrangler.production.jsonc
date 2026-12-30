@@ -62,7 +62,9 @@
   },
   // Riot's API needs keys too: one for each game, or RIOT_API_KEY for both. This list cannot say
   // "or", so the deploy checks them (packages/db/scripts/deploy.ts).
-  "secrets": { "required": ["DATABASE_URL"] },
+  "secrets": {
+    "required": ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"],
+  },
   "observability": {
     "enabled": true,
     "redact_query_string": true,

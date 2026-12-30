@@ -9,9 +9,11 @@ const tables = Object.values(schema)
   .filter((value) => is(value, PgTable))
   .map((table) => getTableConfig(table));
 
-test("the tables are those of Phase 1A and 1B", () => {
+test("the tables are those of Phase 1A, of Phase 1B and of Chess.com", () => {
   expect(tables.map((table) => table.name).sort()).toEqual([
     "account_sync",
+    "chess_profile",
+    "chess_rating",
     "current_rank",
     "ended_link",
     "environment_identity",
@@ -39,6 +41,28 @@ test("columns use plain types: no enum, and every instant is timestamptz(3)", ()
     "smallint",
     "text",
     "timestamp (3) with time zone",
+  ]);
+});
+
+test("Chess.com's tables hold no name, place, activity or reason for a closed account", () => {
+  const columnsOf = (name: string) =>
+    tables.find((table) => table.name === name)?.columns.map((column) => column.name);
+  expect(columnsOf("chess_profile")).toEqual([
+    "platform_account_id",
+    "player_id",
+    "title",
+    "league",
+    "puzzle_highest",
+    "puzzle_rush_best",
+  ]);
+  expect(columnsOf("chess_rating")).toEqual([
+    "platform_account_id",
+    "mode",
+    "current",
+    "best",
+    "wins",
+    "losses",
+    "draws",
   ]);
 });
 
