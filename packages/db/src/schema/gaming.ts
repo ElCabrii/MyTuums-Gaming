@@ -189,7 +189,7 @@ export const accountSync = pgTable(
       .notNull()
       .default("unknown"),
     privateSince: ts("private_since"),
-    /** What a sync remembers for the next one. `cron.ts` in gaming-api checks it when it reads it. */
+    /** What a sync remembers for the next one. `steam-cron.ts` in gaming-ingest checks it when it reads it. */
     cursor: jsonb("cursor")
       .$type<Record<string, string | number | boolean | null>>()
       .notNull()

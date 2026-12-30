@@ -39,7 +39,7 @@
     "STATS_ORIGIN": "https://stats.mytuums.com",
   },
   "secrets": {
-    "required": ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"],
+    "required": ["DATABASE_URL", "STEAM_WEB_API_KEY"],
   },
   "observability": {
     "enabled": true,

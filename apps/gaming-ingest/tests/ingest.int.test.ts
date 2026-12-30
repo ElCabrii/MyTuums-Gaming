@@ -80,6 +80,7 @@ beforeAll(async () => {
     MAINTENANCE_MODE: "off",
     INGEST_MODE: "on",
     DATABASE_URL: database.pooledUrl,
+    STEAM_WEB_API_KEY: "mock-key",
     RIOT_API_KEY: "mock-key",
     RIOT_API_BASE_URL: riot.origin,
   };
@@ -708,6 +709,14 @@ describe("the Cron", () => {
     );
     await runCron(env, bindings);
     expect(sent.map(({ body }) => body.platformAccountId)).toEqual([id, id]);
+  });
+
+  test("a queue that is down is reported and not thrown, because Steam's run comes after it", async () => {
+    await link("both");
+    const sendBatch = () => Promise.reject(new Error("The queue is down."));
+    const queues = { ...bindings.queues, background: { sendBatch } };
+    await runCron(env, { ...bindings, queues });
+    expect(logged.at(-1)).toContain('"event":"riot_ingest_failed"');
   });
 
   test.each<Partial<IngestVariables>>([

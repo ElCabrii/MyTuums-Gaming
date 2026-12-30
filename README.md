@@ -24,8 +24,6 @@ Create `apps/gaming-api/.dev.vars`, which git ignores. The mock accepts any key:
 ```bash
 DATABASE_URL=postgres://gaming_app:gaming_local_only@127.0.0.1:55444/mytuums_gaming_development
 STEAM_WEB_API_KEY=mock
-IGDB_CLIENT_ID=mock
-IGDB_CLIENT_SECRET=mock
 RSO_CLIENT_ID=mock
 PRIVACY_HMAC_KEY=only-for-this-machine-0123456789abcdef
 ```
@@ -36,6 +34,16 @@ Riot's sign-in also needs a key of its own there, which the mock does not check:
 printf 'RSO_PRIVATE_KEY="%s"\n' "$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | awk '{printf "%s\\n", $0}')" >> apps/gaming-api/.dev.vars
 ```
 
+To sync accounts too, create `apps/gaming-ingest/.dev.vars`:
+
+```bash
+DATABASE_URL=postgres://gaming_app:gaming_local_only@127.0.0.1:55444/mytuums_gaming_development
+STEAM_WEB_API_KEY=mock
+IGDB_CLIENT_ID=mock
+IGDB_CLIENT_SECRET=mock
+RIOT_API_KEY=mock
+```
+
 Then, with one terminal for each of the last three:
 
 ```bash
@@ -44,6 +52,10 @@ pnpm --filter @mytuums-gaming/providers mock        # Steam, Riot and IGDB, on 3
 pnpm --filter @mytuums-gaming/gaming-api exec wrangler dev
 pnpm --filter @mytuums-gaming/stats-web dev         # http://localhost:3011
 ```
+
+A Cron does not run by itself there. Start `gaming-ingest` with
+`pnpm --filter @mytuums-gaming/gaming-ingest exec wrangler dev --test-scheduled`, and each request to
+`/__scheduled` on the address that it prints is one minute of it.
 
 `http://localhost:3011/health` answers `ok` once `stats-web` reaches `gaming-api` and
 `gaming-api` reaches Postgres. To start the database again and keep its data, run

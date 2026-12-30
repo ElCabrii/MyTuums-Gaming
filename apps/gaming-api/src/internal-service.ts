@@ -104,8 +104,8 @@ function beginLink({ config }: RpcContext, input: Input<"beginLink">) {
     });
     return Promise.resolve(success({ authorizeUrl }));
   }
-  // The contract knows Chess.com before its sign-in exists, and Steam's is what follows here.
-  if (provider === "chesscom") return Promise.resolve(failure("PROVIDER_DISABLED"));
+  // The contract can know a provider before its sign-in exists, and Steam's is what follows here.
+  if (provider !== "steam") return Promise.resolve(failure("PROVIDER_DISABLED"));
   const authorizeUrl = buildSteamAuthorizeUrl({
     returnTo,
     realm: new URL(returnTo).origin,
@@ -115,12 +115,21 @@ function beginLink({ config }: RpcContext, input: Input<"beginLink">) {
 }
 
 /** The answer when `linkId` was already decided, by a first try whose reply was lost or by an unlink. */
-async function findDecided(db: Pick<Database, "select">, linkId: string) {
+async function findDecided(
+  db: Pick<Database, "select">,
+  { linkId, provider }: Pick<Input<"linkAccount">, "linkId" | "provider">,
+) {
   const [account] = await db
-    .select({ displayName: platformAccount.displayName, tagLine: platformAccount.tagLine })
+    .select({
+      provider: platformAccount.provider,
+      displayName: platformAccount.displayName,
+      tagLine: platformAccount.tagLine,
+    })
     .from(platformAccount)
     .where(eq(platformAccount.linkId, linkId));
   if (account) {
+    // No retry of ours: MyTuums makes a link ID for one provider.
+    if (account.provider !== provider) return failure("PROOF_INVALID");
     return success({ displayName: accountLabel(account), created: false, reusedLinkId: null });
   }
   const [ended] = await db
@@ -158,7 +167,7 @@ interface Linked {
 /** Stores an account whose owner has just proved that it is theirs. */
 function storeLink(
   context: RpcContext,
-  { linkId, existingUserLinkIds }: Input<"linkAccount">,
+  { linkId, provider, existingUserLinkIds }: Input<"linkAccount">,
   {
     account: proven,
     syncs,
@@ -172,7 +181,7 @@ function storeLink(
 ): Promise<Linked> {
   return commitInTime(context, async (tx) => {
     await lockLink(tx, linkId);
-    const decidedSince = await findDecided(tx, linkId);
+    const decidedSince = await findDecided(tx, { linkId, provider });
     if (decidedSince) return { answer: decidedSince };
     if (!(await useProof(tx))) return { answer: failure("PROOF_INVALID") };
 
@@ -209,14 +218,14 @@ function storeLink(
 }
 
 /** The first try may have used the proof and committed since its retry looked. */
-const refusedProof = async (context: RpcContext, linkId: string) =>
-  (await withGamingDb(context, (db) => findDecided(db, linkId))) ?? failure("PROOF_INVALID");
+const refusedProof = async (context: RpcContext, link: Input<"linkAccount">) =>
+  (await withGamingDb(context, (db) => findDecided(db, link))) ?? failure("PROOF_INVALID");
 
 async function linkSteamAccount(
   context: RpcContext,
   link: LinkInput<"steam">,
 ): Promise<Result<"linkAccount">> {
-  const { linkId, proof } = link;
+  const { proof } = link;
   const verdict = await verifySteamOpenId({
     // MyTuums passes on every parameter of the return page, its own `state` included.
     params: Object.fromEntries(
@@ -226,7 +235,7 @@ async function linkSteamAccount(
     opEndpointOverride: context.config.STEAM_OPENID_ENDPOINT,
   });
   if (!verdict.ok) {
-    if (verdict.reason !== "provider_unavailable") return refusedProof(context, linkId);
+    if (verdict.reason !== "provider_unavailable") return refusedProof(context, link);
     reportProviderFailure(verdict.error, context.call.requestId);
     return failure("PROVIDER_UNAVAILABLE");
   }
@@ -256,7 +265,7 @@ async function linkRiotAccount(
   link: LinkInput<"riot">,
 ): Promise<Result<"linkAccount">> {
   const { config, call } = context;
-  const { linkId, proof } = link;
+  const { proof } = link;
   const signIn = riotSignInOf(config);
   // Nobody could begin one, so this is not a proof of ours.
   if (!signIn) return failure("PROOF_INVALID");
@@ -271,7 +280,7 @@ async function linkRiotAccount(
     accountOriginOverride: config.RIOT_ACCOUNT_BASE_URL,
   });
   if (!owner.ok) {
-    if (owner.reason !== "provider_unavailable") return refusedProof(context, linkId);
+    if (owner.reason !== "provider_unavailable") return refusedProof(context, link);
     reportProviderFailure(owner.error, call.requestId);
     return failure("PROVIDER_UNAVAILABLE");
   }
@@ -304,7 +313,7 @@ async function linkRiotAccount(
 
 async function linkAccount(context: RpcContext, link: Input<"linkAccount">) {
   // Before the provider: it accepts a proof once, so a retry would fail there.
-  const decided = await withGamingDb(context, (db) => findDecided(db, link.linkId));
+  const decided = await withGamingDb(context, (db) => findDecided(db, link));
   const result =
     decided ??
     (link.provider === "steam"

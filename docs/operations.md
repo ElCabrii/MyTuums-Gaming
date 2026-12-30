@@ -37,9 +37,9 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 | `MAINTENANCE_MODE`     | `gaming-api`, `gaming-ingest` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers))             |
 | `INGEST_MODE`          | `gaming-api`, `gaming-ingest` | `on` or `paused`                                                                        |
 | `DATABASE_URL`         | `gaming-api`, `gaming-ingest` | secret: the app login on the pooled port `6432`, with `sslmode=require`                 |
-| `STEAM_WEB_API_KEY`    | `gaming-api`                  | secret                                                                                  |
-| `IGDB_CLIENT_ID`       | `gaming-api`                  | secret, from a Twitch application of its own, not the one MyTuums uses                  |
-| `IGDB_CLIENT_SECRET`   | `gaming-api`                  | secret, from the same application                                                       |
+| `STEAM_WEB_API_KEY`    | `gaming-api`, `gaming-ingest` | secret, the same for both: the name of a new link, and the syncs                        |
+| `IGDB_CLIENT_ID`       | `gaming-ingest`               | secret, from a Twitch application of its own, not the one MyTuums uses                  |
+| `IGDB_CLIENT_SECRET`   | `gaming-ingest`               | secret, from the same application                                                       |
 | `RIOT_LINKING_STATUS`  | `gaming-api`, `stats-web`     | `coming-soon` or `live` ([when to change it](#open-riot-linking))                       |
 | `STATS_ORIGIN`         | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot sends people back after an opt-out |
 | `ACCESS_MODE`          | `stats-web`                   | `access` in preview, `public` in production                                             |
@@ -187,6 +187,8 @@ pnpm --filter @mytuums-gaming/gaming-ingest exec wrangler secret put RIOT_API_KE
 ```
 
 - `DATABASE_URL` is the same for both Workers: the app login, on port `6432`.
+- `STEAM_WEB_API_KEY` is the same for both too. `IGDB_CLIENT_ID` and `IGDB_CLIENT_SECRET` go on
+  `gaming-ingest` alone.
 - `RIOT_API_KEY` of preview is a Development key, which
   [ends after 24 hours](https://developer.riotgames.com/docs/portal). We expect it to read both games, but
   Riot's documentation does not promise it: the first sync shows whether it reads TFT. Put a new one there on the day you
@@ -212,6 +214,26 @@ Configuration Rule, `Stats site: no Zaraz, no Web Analytics`, turns Zaraz and We
 - [x] It is on, under **Rules** of `mytuums.com`, and names both hosts (2026-12-25).
 
 Then [deploy](#deploy), with a dry run first.
+
+### When Steam's Cron moves to `gaming-ingest`
+
+Once for each environment that was deployed before the move, **before** the deploy that brings it. The
+deploy stops without them, and changes nothing:
+
+```bash
+for name in STEAM_WEB_API_KEY IGDB_CLIENT_ID IGDB_CLIENT_SECRET; do
+  pnpm --filter @mytuums-gaming/gaming-ingest exec wrangler secret put "$name" \
+    --config wrangler.preview.jsonc
+done
+```
+
+- For production, write `production` in the place of `preview`. The values are those of `gaming-api`.
+  The version that runs now ignores them.
+- Steam then follows the modes of `gaming-ingest`. If the dry run shows that the two Workers differ,
+  `--ingest` sets both.
+- `gaming-api` keeps its Cron, its bucket and `STEAM_WEB_API_KEY`. Its two IGDB secrets are not used any
+  more. Delete them once no rollback to a version from before the move is wanted.
+- Until `gaming-api` is replaced too, both Workers sync Steam. Their leases keep them apart.
 
 ## Deploy
 
@@ -270,10 +292,10 @@ wrangler file over the live modes, which ends a freeze.
 flag changes them, and a flag changes both Workers. While writes are frozen on one of them, a deploy
 without `--maintenance` stops. One that was never deployed starts with the modes of the other.
 
-| Flag                           | What stops                                                                                                                  | What goes on                                 |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, both Crons, and all reading of Riot | reading, and the public site                 |
-| `--ingest=paused`              | every call that a Cron, a queue or a backfill makes to Steam, IGDB or Riot, and a refresh that a person asks for            | linking, unlinking, and the Cron's deletions |
+| Flag                           | What stops                                                                                                                  | What goes on                                           |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, both Crons, and all reading of Riot | reading, and the public site                           |
+| `--ingest=paused`              | every call that a Cron, a queue or a backfill makes to Steam, IGDB or Riot, and a refresh that a person asks for            | linking, unlinking, the Cron's deletions, and opt-outs |
 
 `--maintenance=off` and `--ingest=on` end them. Keep a freeze short: it also stops the
 deletions that the privacy policy promises.
@@ -325,6 +347,10 @@ keep their counts here, and MyTuums would believe them erased. Deploy a fix inst
 newer again, then raise every revision in MyTuums, with the `update user_gaming_account` that its own
 `docs/operations.md` gives for a restored database. MyTuums then sends every choice again. Sent under
 the same revision, a choice changes nothing here.
+
+**Never roll `gaming-ingest` alone back to a version from before Steam's Cron moved there.** Nobody would
+read Steam then, nor delete what is expired. Roll `gaming-api` back first, to a version from before the
+move too: its trigger is still there. The other way round is safe, and both sync Steam.
 
 **`gaming-ingest` cannot go back past a change of its Durable Object classes**, the one that created
 `RateLimitCoordinator` included
@@ -481,7 +507,9 @@ name, an address with its query, SQL or a secret ([why](security.md#logs)).
 
 | Event                                       | What it tells                                                                                                                                     |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `steam_cron_completed`                      | the Cron is alive: one line a minute, with its failures. None while writes are frozen                                                             |
+| `steam_cron_completed`                      | Steam's Cron, in `gaming-ingest`, is alive: one line a minute, with its failures. None while writes are frozen                                    |
+| `opt_out_replay_completed`                  | the Cron of `gaming-api` is alive: one line a minute. None while writes are frozen                                                                |
+| `opt_out_replay_failed`                     | the journal of opt-outs could not be carried out. It is tried again each minute                                                                   |
 | `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which                                                        |
 | `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                                                                                    |
 | `steam_sync_completed`                      | Steam was read. For `achievements`, `outcome` is `private` when Steam hides them, or `ok` with how many games were checked                        |

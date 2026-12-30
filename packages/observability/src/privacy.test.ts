@@ -149,6 +149,8 @@ describe("emitStructuredEvent", () => {
     "riot_rate_limited",
     "riot_backfill_step",
     "opt_out_completed",
+    "opt_out_replay_completed",
+    "opt_out_replay_failed",
     "public_profile_served",
   ];
   it.each(

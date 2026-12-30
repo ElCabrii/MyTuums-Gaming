@@ -36,9 +36,14 @@ beforeAll(async () => {
       {
         configPath: path("../wrangler.jsonc"),
         prebuiltWorkerDir: path("../.wrangler/dist"),
-        vars: { ENVIRONMENT: "test", RIOT_API_BASE_URL: riot.origin },
+        vars: {
+          ENVIRONMENT: "test",
+          RIOT_API_BASE_URL: riot.origin,
+          STEAM_API_BASE_URL: riot.origin,
+        },
         secrets: {
           DATABASE_URL: database.pooledUrl,
+          STEAM_WEB_API_KEY: "mock-steam-key",
           RIOT_LOL_API_KEY: "mock-lol-key",
           RIOT_TFT_API_KEY: "mock-tft-key",
         },
@@ -133,6 +138,8 @@ test("a message and the Cron each bring an account up to date, and a backfill ru
   });
 
   const logs = harness.getLogs().map(({ message }) => message);
+  // The same trigger runs both, one after the other.
+  expect(logs.join("\n")).toContain("steam_cron_completed");
   expect(logs.join("\n")).toContain("riot_backfill_step");
   expect(logs.join("\n")).not.toMatch(/mock-|Mock |failed/);
 }, 60_000);

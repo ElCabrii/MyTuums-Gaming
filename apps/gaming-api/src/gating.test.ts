@@ -28,11 +28,7 @@ beforeAll(async () => {
     INGEST_MODE: "on",
     DATABASE_URL: `postgres://user:hunter@${host}/gating_test`,
     STEAM_WEB_API_KEY: "key",
-    IGDB_CLIENT_ID: "id",
-    IGDB_CLIENT_SECRET: "secret",
     STEAM_API_BASE_URL: `http://${host}`,
-    IGDB_API_BASE_URL: `http://${host}`,
-    IGDB_TOKEN_URL: `http://${host}/token`,
   };
 });
 afterAll(() => server.close());
@@ -76,13 +72,15 @@ test("maintenance refuses every write before the database or Steam is reached", 
   expect(connections).toBe(0);
 });
 
-test.each(["on", "paused"] as const)(
-  "the Cron reaches nothing while writes are blocked and ingestion is %s",
-  async (INGEST_MODE) => {
-    await runCron({ ...env, INGEST_MODE, MAINTENANCE_MODE: "writes-blocked" });
-    expect(connections).toBe(0);
-  },
-);
+test("the Cron does not even look at the journal while writes are blocked", async () => {
+  const { bindings } = fakeBindings();
+  const list = vi.spyOn(bindings.STATE_BUCKET, "list");
+  const ready = { ...env, ...bindings, PRIVACY_HMAC_KEY: "k".repeat(32) };
+  await runCron({ ...ready, MAINTENANCE_MODE: "writes-blocked" });
+  expect(list).not.toHaveBeenCalled();
+  await runCron({ ...ready, INGEST_MODE: "paused" });
+  expect(list).toHaveBeenCalledOnce();
+});
 
 test("a refresh is refused, without using up its cooldown, while ingestion is paused", async () => {
   const paused: GamingEnv = { ...env, INGEST_MODE: "paused" };

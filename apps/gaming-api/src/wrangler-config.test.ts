@@ -17,6 +17,7 @@ test.each([
     preview_urls: false,
     minify: true,
     upload_source_maps: true,
+    // For the opt-outs that were cut off. The syncs are gaming-ingest's.
     triggers: { crons: ["* * * * *"] },
     r2_buckets: [
       {
@@ -37,7 +38,6 @@ test.each([
   // No route and no custom domain: only a binding reaches this Worker.
   expect(config.routes ?? []).toEqual([]);
   expect([config.workflows, config.durable_objects.bindings]).toEqual([[], []]);
-  const steam = ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"];
   if (environment === "development") return;
   expect(config.vars).toMatchObject({
     RIOT_LINKING_STATUS: "coming-soon",
@@ -47,5 +47,5 @@ test.each([
   });
   expect(Object.keys(config.vars)).toHaveLength(5);
   // Riot's three only once its sign-in opens, or no deploy could pass before that.
-  expect(config.secrets).toEqual({ required: steam });
+  expect(config.secrets).toEqual({ required: ["DATABASE_URL", "STEAM_WEB_API_KEY"] });
 });

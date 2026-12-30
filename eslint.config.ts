@@ -84,7 +84,7 @@ export default tseslint.config(
         {
           patterns: [
             {
-              regex: "^@mytuums-gaming/(db/testing|providers/mock-server)$",
+              regex: "^@mytuums-gaming/((db|gaming-ingest)/testing|providers/mock-server)$",
               message: "Test helpers stay out of a deployed Worker.",
             },
           ],

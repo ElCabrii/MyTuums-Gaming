@@ -27,7 +27,7 @@ const harness = createTestHarness({
     {
       configPath: path("../wrangler.jsonc"),
       prebuiltWorkerDir: path("../.wrangler/dist"),
-      secrets: { DATABASE_URL: "unused", RIOT_API_KEY: "unused" },
+      secrets: { DATABASE_URL: "unused", STEAM_WEB_API_KEY: "unused", RIOT_API_KEY: "unused" },
     },
   ],
 });
