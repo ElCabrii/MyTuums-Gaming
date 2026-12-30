@@ -70,7 +70,9 @@ function Level({
       {eloHistory.length > 0 && <EloChart history={eloHistory} locale={locale} />}
       {lifetime && (
         <dl class="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
-          <Fact label={m.cs2_matches_label(undefined, o)}>{lifetime.matches}</Fact>
+          <Fact label={m.cs2_matches_label(undefined, o)}>
+            {formatDecimal(lifetime.matches, locale)}
+          </Fact>
           <Fact label={m.cs2_win_rate_label(undefined, o)}>
             {formatPercent(lifetime.winRatePercent / 100, locale)}
           </Fact>

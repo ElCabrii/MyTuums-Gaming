@@ -153,8 +153,11 @@ describe("the chart of the Elo", () => {
     expect(single.match(/width="8"/g)).toHaveLength(1);
     expect(single).not.toContain("NaN");
     expect((await chart(eloHistory(395))).match(/width="8"/g)).toHaveLength(1);
-    // Zero Elo, and a jump over thousands.
-    for (const elos of [[0], [100, 4900]]) {
+    expect(single).toContain('aria-label="Elo of 1688 on 26 Dec 2026"');
+    // In the middle, and not on an edge of the plot.
+    expect(single).toContain('points="3.00,100"');
+    // Zero, no change, the smallest change, a jump, and a value that FACEIT garbled.
+    for (const elos of [[0], [1700, 1700], [1688, 1689], [100, 4900], [1500, 2_000_000]]) {
       const drawn = await chart(
         elos.map((elo, index) => ({
           elo,
@@ -163,7 +166,8 @@ describe("the chart of the Elo", () => {
         })),
       );
       expect(drawn).not.toMatch(/NaN|Infinity/);
-      expect(drawn.match(/<text/g)?.length).toBeLessThanOrEqual(7);
+      expect(drawn.match(/<text/g)?.length).toBeLessThanOrEqual(6);
+      expect(drawn.match(/<line/g)?.length).toBeLessThanOrEqual(6);
     }
   });
 });
@@ -172,19 +176,22 @@ it.each([
   ["en", "/opt-out/faceit/start"],
   ["fr", "/fr/opt-out/faceit/start"],
 ] as const)(
-  "offers in %s the opt-out of each open provider, and no other",
+  "offers in %s the opt-out of each open provider, before writing to us",
   async (locale, start) => {
     const page = async (change: Partial<PageContext>) =>
       draw(OptOutPage({ ...context(locale), ...change }));
     const faceit = await page({});
     expect(faceit).toContain(`<a href="${start}" rel="nofollow"`);
-    expect(said(faceit)).not.toContain("Riot");
+    expect(faceit.indexOf(start)).toBeLessThan(faceit.indexOf("mailto:"));
+    // Riot reviews this page before it opens: it says what will be there.
+    expect(said(faceit)).toMatch(/Riot accounts cannot be linked yet|comptes Riot ne peuvent pas/);
+    expect(faceit).not.toContain(start.replace("/faceit", ""));
     const both = await page({ isRiotLive: true });
     expect(both).toContain(start);
     expect(both).toContain(start.replace("/faceit", ""));
     // Unlinking and writing to us are always there.
     const closed = await page({ isFaceitLive: false });
-    expect(said(closed)).not.toMatch(/FACEIT|Riot/);
+    expect(said(closed)).not.toContain("FACEIT");
     expect(closed).toContain("https://mytuums.com/settings/account");
     expect(closed).toContain("mailto:contact@mytuums.com");
   },

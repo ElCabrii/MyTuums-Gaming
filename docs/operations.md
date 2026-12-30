@@ -496,8 +496,8 @@ linked stay. The Cron still finishes the journal as long as `PRIVACY_HMAC_KEY` i
 ## Open FACEIT linking
 
 FACEIT is built and closed. Do this for preview, try it there, and then for production. The status of `stats-web` opens the
-pages of CS2 and the opt-out, and names FACEIT in the privacy notice and the terms: people must be able to read what is
-stored, and to opt out, from the first link on. The deploy replaces `stats-web` last, so **nobody links before it has ended**:
+pages of CS2 and the opt-out, and names FACEIT on the home page and in the terms. The privacy notice describes FACEIT already, and
+stops saying that its linking is closed. People must be able to opt out from the first link on. The deploy replaces `stats-web` last, so **nobody links before it has ended**:
 MyTuums offers FACEIT only after that.
 
 Before any change:
@@ -540,13 +540,15 @@ Then:
       longer than its cache header says. If one is short, **decide again before production opens**
       ([open question 5](../TRD.md#open-questions)).
 - [ ] Make the profile public, open it at `/cs2/<nickname>` in the exact case, open one of its matches, and refresh it.
-- [ ] Read `/legal/privacy`, `/legal/terms` and `/opt-out` in both languages: each names FACEIT.
+- [ ] Read `/legal/privacy`, `/legal/terms` and `/opt-out` in both languages: each names FACEIT, and
+      the first no longer says that its linking is closed.
 - [ ] Opt out at `/opt-out`, once in each language: FACEIT has one return address, and the answer must be in the language
       of the start. The page of the profile is a 404 at once. Within a day, the link and its posted cards are gone from MyTuums.
 
 Back to `coming-soon`, in all three files, closes everything at the next deploy: the sign-in, the syncs, the public pages,
 and what MyTuums is told. The accounts stay linked, and what is stored stays until its 13 months end. People can still unlink.
-Whoever has no account on MyTuums can then only write to us to opt out.
+Whoever has no account on MyTuums can then only write to us to opt out. The privacy notice still describes FACEIT's data, and
+says that its linking is closed. `LEGAL_UPDATED` is the day of that deploy.
 
 ## If FACEIT ends our access
 
@@ -577,6 +579,8 @@ it goes, in this order:
 5. **Check.** Run it once more without `--apply`: every count is 0. The [logs](#logs) show no `faceit_sync_completed`.
 6. Take the names of FACEIT's secrets out of `secrets.required` of both Workers and deploy. Then delete the
    secrets, but not `PRIVACY_HMAC_KEY`, and the clients in App Studio.
+7. **Only now, and once no backup holds the accounts**, may FACEIT leave the privacy notice, `apps/stats-web/src/pages/privacy.tsx`.
+   Until then it must say what is stored.
 
 A backup still holds the accounts until it expires. After any restore from one, run both purges again before anybody can reach the
 service. Preview has its own database: do the same there.

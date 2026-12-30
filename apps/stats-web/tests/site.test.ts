@@ -169,8 +169,7 @@ it.each([
     const change = { STEAM_LINKING_STATUS: "live", RIOT_LINKING_STATUS };
     const site = createHandler({ ...PRODUCTION, ...change });
     const answers = pages
-      // The opt-out page has a section for each open provider, and says nothing of the others.
-      .filter(({ locale, path }) => locale === run.locale && path !== PATHS.optOut)
+      .filter(({ locale }) => locale === run.locale)
       .map(async ({ url }) => (await site(new Request(`${ORIGIN}${url}`))).text());
     return Promise.all(answers);
   };
@@ -178,7 +177,7 @@ it.each([
   for (const text of await texts("live")) expect(text).not.toMatch(run.waits);
 });
 
-// The Article 14 notice must name FACEIT from the moment that somebody can link an account there.
+// Closing FACEIT keeps what is stored, so the Article 14 notice describes it whatever its flag.
 it.each([
   { riot: "coming-soon", faceit: "coming-soon" },
   { riot: "coming-soon", faceit: "live" },
@@ -193,7 +192,8 @@ it.each([
   });
   const read = async (path: string) => readable(await open(new Request(`${ORIGIN}${path}`)));
   const isFaceit = faceit === "live";
-  for (const { url } of pages) expect((await read(url)).includes("FACEIT"), url).toBe(isFaceit);
+  for (const { url, path } of pages)
+    expect((await read(url)).includes("FACEIT"), url).toBe(isFaceit || path === PATHS.privacy);
   for (const path of [PATHS.home, PATHS.privacy, PATHS.terms]) {
     const waits = /if Riot Games approves|until Riot approves/.test(await read(path));
     expect(waits, path).toBe(riot !== "live");
@@ -202,16 +202,22 @@ it.each([
     );
     expect(attend, path).toBe(riot !== "live");
   }
-  if (!isFaceit) return;
-  expect(await read(PATHS.home)).toContain("Show your FACEIT level and matches");
   for (const [url, said] of [
-    [PATHS.privacy, ["London, United Kingdom", "adequately", "13 months of matches"]],
-    ["/fr/legal/privacy", ["Londres, Royaume-Uni", "adéquat", "13 mois de parties"]],
+    [
+      PATHS.privacy,
+      ["London, United Kingdom", "adequately", "13 months of matches", "do not ask FACEIT"],
+    ],
+    [
+      "/fr/legal/privacy",
+      ["Londres, Royaume-Uni", "adéquat", "13 mois de parties", "ne demandons à FACEIT"],
+    ],
   ] as const) {
     const notice = await read(url);
     expect(notice).toContain("https://www.faceit.com/en/privacy");
     for (const words of said) expect(notice).toContain(words);
+    expect(/FACEIT linking is closed|comptes FACEIT est fermée/.test(notice)).toBe(!isFaceit);
   }
+  if (isFaceit) expect(await read(PATHS.home)).toContain("Show your FACEIT level and matches");
 });
 
 it.each(pages.filter(({ url }) => url !== "/"))(

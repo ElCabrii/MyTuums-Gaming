@@ -33,8 +33,11 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
   `opted-in`, the address of any player is a 404 and `gaming-api` is never asked. CS2 also needs
   `FACEIT_LINKING_STATUS=live`. Riot also needs `RIOT_LINKING_STATUS=live` in production; elsewhere its
   pages show the accounts of the seed script. Without its flag, a provider's opt-out has no address.
-- **The home page, the privacy notice, the terms and the footer follow the same flags**, through
-  `openSources()` in `src/site.ts`. A text about FACEIT never shows while FACEIT is closed. Riot or
+- **The home page, the terms and the footer follow the same flags**, mostly through `openSources()` in
+  `src/site.ts`: they name FACEIT only while it is open. **The privacy notice describes Riot and FACEIT whatever
+  their flags**, because closing one keeps what is stored; only its first section follows them.
+- **The opt-out page puts what a person can do alone before our address.** While Riot is closed, it says what
+  Riot's section will hold, because Riot reviews this page. Riot or
   FACEIT on `live` needs Steam on `live`: no text exists for one without it, and `src/handler.ts` refuses it.
 - **`resolveProfile`, or `resolveCs2Profile`, answers before the cache is read, on every request.** So an opt-out or a pause
   shows at once, whatever is cached. Never move the cache in front of it.
@@ -94,7 +97,8 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
   It has twelve weeks at most, which is what a phone can hold. From Master up, its lines are points,
   100 apart, because Riot has no divisions there.
   Its tooltips open above the plot: over it, they would cover the weeks beside them.
-- **The Elo chart has a point for each day, up to 13 months of them**, too close for a tooltip each. It says its range
+- **The Elo chart has a point for each day, up to 13 months of them**, too close for a tooltip each. It has six lines at
+  most, whatever Elo FACEIT gives. It says its range
   in words to a screen reader, dates both ends, and marks each day only while the marks cannot touch.
 - **No logo of FACEIT is shown**, only its name.
 - **No logo of Riot Games, League of Legends or Teamfight Tactics is ever shown**, only their names

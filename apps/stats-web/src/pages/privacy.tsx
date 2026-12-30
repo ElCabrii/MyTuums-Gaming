@@ -15,8 +15,8 @@ const TODAY = {
 };
 
 /**
- * The Article 14 GDPR notice. Keep it in step with TRD.md: retention, sources, scope. It names FACEIT
- * from the deploy that opens it, and Riot ahead of time.
+ * The Article 14 GDPR notice. Keep it in step with TRD.md: retention, sources, scope. Riot and FACEIT are
+ * described whatever their flags: closing one stops its syncs, and what it brought stays stored.
  */
 export function PrivacyPage(context: PageContext) {
   const { locale, isFaceitLive } = context;
@@ -26,11 +26,7 @@ export function PrivacyPage(context: PageContext) {
     <Layout
       {...context}
       title={m.privacy_page_title(undefined, o)}
-      description={
-        isFaceitLive
-          ? m.privacy_description_faceit(undefined, o)
-          : m.privacy_description(undefined, o)
-      }
+      description={m.privacy_description(undefined, o)}
       path={PATHS.privacy}
     >
       <Document
@@ -38,8 +34,7 @@ export function PrivacyPage(context: PageContext) {
         updated={m.legal_updated({ date: formatDate(LEGAL_UPDATED, locale, "long") }, o)}
         lead={
           <>
-            {isFaceitLive ? m.privacy_lead_faceit(undefined, o) : m.privacy_lead(undefined, o)}{" "}
-            {m.privacy_core_before(undefined, o)}{" "}
+            {m.privacy_lead(undefined, o)} {m.privacy_core_before(undefined, o)}{" "}
             <TextLink href={`${MYTUUMS_ORIGIN}/privacy`}>
               {m.privacy_core_link(undefined, o)}
             </TextLink>
@@ -49,6 +44,7 @@ export function PrivacyPage(context: PageContext) {
       >
         <Section title={m.privacy_today_title(undefined, o)}>
           <p>{TODAY[openSources(context)](undefined, o)}</p>
+          {!isFaceitLive && <p>{m.privacy_today_faceit_closed(undefined, o)}</p>}
         </Section>
 
         <Section title={m.privacy_controller_title(undefined, o)}>
@@ -71,13 +67,9 @@ export function PrivacyPage(context: PageContext) {
               <Term name={m.privacy_data_riot_name(undefined, o)}>
                 {m.privacy_data_riot(undefined, o)}
               </Term>,
-              ...(isFaceitLive
-                ? [
-                    <Term name={m.privacy_data_faceit_name(undefined, o)}>
-                      {m.privacy_data_faceit(undefined, o)}
-                    </Term>,
-                  ]
-                : []),
+              <Term name={m.privacy_data_faceit_name(undefined, o)}>
+                {m.privacy_data_faceit(undefined, o)} {m.privacy_data_faceit_unasked(undefined, o)}
+              </Term>,
               <Term name={m.privacy_data_you_name(undefined, o)}>
                 {m.privacy_data_you(undefined, o)}
               </Term>,
@@ -86,19 +78,11 @@ export function PrivacyPage(context: PageContext) {
               </Term>,
             ]}
           />
-          <p>
-            {isFaceitLive
-              ? m.privacy_data_never_faceit(undefined, o)
-              : m.privacy_data_never(undefined, o)}
-          </p>
+          <p>{m.privacy_data_never(undefined, o)}</p>
         </Section>
 
         <Section title={m.privacy_scope_title(undefined, o)}>
-          <p>
-            {isFaceitLive
-              ? m.privacy_scope_text_faceit(undefined, o)
-              : m.privacy_scope_text(undefined, o)}
-          </p>
+          <p>{m.privacy_scope_text(undefined, o)}</p>
         </Section>
 
         <Section title={m.privacy_why_title(undefined, o)}>
@@ -133,13 +117,7 @@ export function PrivacyPage(context: PageContext) {
               <Term name={m.privacy_who_planetscale_name(undefined, o)}>
                 {m.privacy_who_planetscale(undefined, o)}
               </Term>,
-              <Term
-                name={
-                  isFaceitLive
-                    ? m.privacy_who_providers_name_faceit(undefined, o)
-                    : m.privacy_who_providers_name(undefined, o)
-                }
-              >
+              <Term name={m.privacy_who_providers_name(undefined, o)}>
                 {m.privacy_who_providers(undefined, o)}{" "}
                 <TextLink href="https://store.steampowered.com/privacy_agreement/">
                   {m.privacy_who_steam_link(undefined, o)}
@@ -148,14 +126,10 @@ export function PrivacyPage(context: PageContext) {
                 <TextLink href="https://www.riotgames.com/en/privacy-notice">
                   {m.privacy_who_riot_link(undefined, o)}
                 </TextLink>
-                {isFaceitLive && (
-                  <>
-                    ,{" "}
-                    <TextLink href="https://www.faceit.com/en/privacy">
-                      {m.privacy_who_faceit_link(undefined, o)}
-                    </TextLink>
-                  </>
-                )}
+                ,{" "}
+                <TextLink href="https://www.faceit.com/en/privacy">
+                  {m.privacy_who_faceit_link(undefined, o)}
+                </TextLink>
                 .
               </Term>,
             ]}
@@ -164,7 +138,7 @@ export function PrivacyPage(context: PageContext) {
 
         <Section title={m.privacy_transfer_title(undefined, o)}>
           <p>{m.privacy_transfer_text(undefined, o)}</p>
-          {isFaceitLive && <p>{m.privacy_transfer_faceit(undefined, o)}</p>}
+          <p>{m.privacy_transfer_faceit(undefined, o)}</p>
         </Section>
 
         <Section title={m.privacy_keep_title(undefined, o)}>
@@ -176,13 +150,9 @@ export function PrivacyPage(context: PageContext) {
               <Term name={m.privacy_keep_riot_name(undefined, o)}>
                 {m.privacy_keep_riot(undefined, o)}
               </Term>,
-              ...(isFaceitLive
-                ? [
-                    <Term name={m.privacy_keep_faceit_name(undefined, o)}>
-                      {m.privacy_keep_faceit(undefined, o)}
-                    </Term>,
-                  ]
-                : []),
+              <Term name={m.privacy_keep_faceit_name(undefined, o)}>
+                {m.privacy_keep_faceit(undefined, o)}
+              </Term>,
               <Term name={m.privacy_keep_nonce_name(undefined, o)}>
                 {m.privacy_keep_nonce(undefined, o)}
               </Term>,
@@ -208,11 +178,7 @@ export function PrivacyPage(context: PageContext) {
             </TextLink>
             . {m.privacy_rights_withdraw_after(undefined, o)}
           </p>
-          <p>
-            {isFaceitLive
-              ? m.privacy_rights_list_faceit(undefined, o)
-              : m.privacy_rights_list(undefined, o)}
-          </p>
+          <p>{m.privacy_rights_list(undefined, o)}</p>
           <p>
             {m.privacy_rights_contact_before(undefined, o)} <ContactLink />.{" "}
             {m.privacy_rights_contact_after(undefined, o)}

@@ -572,7 +572,7 @@ test("a FACEIT player is linked, synced, public, refreshed and opted out, whatev
       expect(html, page).not.toContain(secret);
     }
   }
-  expect(await (await visit(profile)).text()).toMatch(/Level 8.*1688 Elo.*Elo by day/s);
+  expect(await (await visit(profile)).text()).toMatch(/Level 8.*1688 Elo.*Elo of 1688 on/s);
   expect((await visit("/cs2/Mock_Player")).status).toBe(404);
 
   expect((await post(profile, "https://evil.example")).status).toBe(403);

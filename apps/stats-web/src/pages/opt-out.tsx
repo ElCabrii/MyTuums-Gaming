@@ -42,12 +42,6 @@ export function OptOutPage(context: PageContext) {
             </Section>
           </>
         )}
-        <Section title={m.optout_contact_title(undefined, o)}>
-          <p>
-            {m.optout_contact_before(undefined, o)} <ContactLink />{" "}
-            {m.optout_contact_after(undefined, o)}
-          </p>
-        </Section>
         {isRiotLive && (
           <Section title={m.optout_riot_title(undefined, o)}>
             <p>{m.optout_riot_live_text(undefined, o)}</p>
@@ -62,6 +56,17 @@ export function OptOutPage(context: PageContext) {
             <SignInLink href={faceitOptOutPath("start", locale)}>
               {m.optout_faceit_start(undefined, o)}
             </SignInLink>
+          </Section>
+        )}
+        <Section title={m.optout_contact_title(undefined, o)}>
+          <p>
+            {m.optout_contact_before(undefined, o)} <ContactLink />{" "}
+            {m.optout_contact_after(undefined, o)}
+          </p>
+        </Section>
+        {!isRiotLive && (
+          <Section title={m.optout_riot_title(undefined, o)}>
+            <p>{m.optout_riot_text(undefined, o)}</p>
           </Section>
         )}
       </Document>
