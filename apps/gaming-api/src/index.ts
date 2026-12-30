@@ -8,8 +8,8 @@ import type {
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { GamingEnv } from "./config.js";
 import { runCron } from "./cron.js";
-import { createInternalService } from "./internal-service.js";
-import { createPublicService } from "./public-service.js";
+import { createInternalService, type Cs2InternalMethod } from "./internal-service.js";
+import { createPublicService, type Cs2PublicMethod } from "./public-service.js";
 
 type Input<Name extends keyof InternalContract> = Parameters<
   NonNullable<InternalContract[Name]>
@@ -21,7 +21,7 @@ type PublicInput<Name extends Exclude<keyof PublicContract, "health">> = Paramet
 /** Bound by MyTuums only. RPC exposes prototype methods, hence one line for each. */
 export class GamingInternalService
   extends WorkerEntrypoint<GamingEnv, GamingInternalProps>
-  implements Required<InternalContract>
+  implements Required<Omit<InternalContract, Cs2InternalMethod>>
 {
   readonly #service = createInternalService(this.env, this.ctx.props);
 
@@ -66,7 +66,7 @@ export class GamingInternalService
 /** Bound by stats-web only. */
 export class StatsPublicService
   extends WorkerEntrypoint<GamingEnv, StatsPublicProps>
-  implements Required<PublicContract>
+  implements Required<Omit<PublicContract, Cs2PublicMethod>>
 {
   readonly #service = createPublicService(this.env, this.ctx.props);
 

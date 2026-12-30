@@ -323,20 +323,24 @@ describe("linking a Riot account", () => {
     expect(await count(platformAccount)).toBe(1);
   });
 
-  test("a Chess.com proof is refused and stores nothing, even with a code that Riot would take", async () => {
-    const { proof, ...link } = await linkInput("friend");
-    providers.requests.length = 0;
-    const answer = await service.linkAccount(call(), {
-      ...link,
-      provider: "chesscom",
-      proof: { ...proof, kind: "chesscom_oauth" },
-    });
-    expect(answer).toEqual(code("PROOF_INVALID"));
-    expect(providers.requests).toEqual([]);
-    expect(fakes.sent).toEqual([]);
-    expect(await count(platformAccount)).toBe(0);
-    expect(await count(accountSync)).toBe(0);
-  });
+  test.each(["chesscom", "faceit"] as const)(
+    "a proof of %s is refused and stores nothing, even with a code that Riot would take",
+    async (provider) => {
+      const { proof, ...link } = await linkInput("friend");
+      providers.requests.length = 0;
+      const answer = await service.linkAccount(
+        call(),
+        provider === "faceit"
+          ? { ...link, provider, proof: { ...proof, kind: "faceit_oauth" } }
+          : { ...link, provider, proof: { ...proof, kind: "chesscom_oauth" } },
+      );
+      expect(answer).toEqual(code("PROOF_INVALID"));
+      expect(providers.requests).toEqual([]);
+      expect(fakes.sent).toEqual([]);
+      expect(await count(platformAccount)).toBe(0);
+      expect(await count(accountSync)).toBe(0);
+    },
+  );
 
   test("the owner gets the surviving link back; anyone else is refused", async () => {
     const { linkId } = await linked("both");
@@ -861,6 +865,20 @@ describe("a public profile", () => {
 });
 
 describe("opting out", () => {
+  test("nobody who opts out of FACEIT is sent to Riot, or opts out there", async () => {
+    await linked("friend");
+    const answer = await stats.beginOptOut(call(), { locale: "en", provider: "faceit" });
+    expect(answer).toEqual(code("PROVIDER_DISABLED"));
+    const input = await optOutInput(PUUIDS.friend);
+    providers.requests.length = 0;
+    expect(await stats.completeOptOut(call(), { ...input, provider: "faceit" })).toEqual({
+      ok: true,
+      data: { status: "unavailable" },
+    });
+    expect(providers.requests).toEqual([]);
+    expect([await count(platformAccount), await count(suppression)]).toEqual([1, 0]);
+  });
+
   test("sends the person to Riot, and back to the page of their language", async () => {
     for (const [locale, path] of [
       ["en", "/opt-out/callback"],

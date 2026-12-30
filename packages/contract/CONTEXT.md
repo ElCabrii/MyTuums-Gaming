@@ -10,8 +10,9 @@ stats URL codec. MyTuums holds a copy of `src`. The design is in
 | `src/gaming-internal.ts`   | the methods MyTuums calls: each one's input, result and errors            |
 | `src/stats-public.ts`      | the methods `stats-web` calls, and what a public page may hold            |
 | `src/dto.ts`               | the values that cross a binding                                           |
+| `src/cs2.ts`               | the same for Counter-Strike 2 on FACEIT: numbers, maps, nicknames         |
 | `src/publication.ts`       | `publicationDecision()`: which pages are public, and which are indexed    |
-| `src/url.ts`               | locales, regions, Riot ID slugs, paths of profiles, matches and opt-out   |
+| `src/url.ts`               | locales, regions, Riot ID slugs, paths of profiles, matches and opt-outs  |
 | `scripts/contract-hash.ts` | the hash of `src`, tests excluded                                         |
 | `contract-hash.json`       | the recorded version and hash                                             |
 
@@ -27,7 +28,7 @@ stats URL codec. MyTuums holds a copy of `src`. The design is in
 - **A new value of an enum in an answer goes live in MyTuums first**, such as a provider or an error
   code. MyTuums refuses the whole answer over one that it does not know, so the other accounts of that
   person vanish too. A new optional field is safe: it is dropped. So `chesscom` is in the contract since
-  `1.6.0`, before Gaming can link such an account.
+  `1.6.0` and `faceit` since `1.7.0`, before Gaming can link such an account.
 - **An expected failure is a returned code**, listed with its method. A throw always
   means that the infrastructure failed.
 - **`gamingInternalPhase1bContract` and `statsPublicPhase1bContract` are apart** from the methods

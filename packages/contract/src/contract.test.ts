@@ -10,6 +10,7 @@ import {
   gamingInternalPhase1bContract,
   statsPublicPhase1bContract,
   type GamingInternalService,
+  type StatsPublicService,
 } from "./index.js";
 
 const LINK_ID = "aB3-dE5fG7hI9jK_";
@@ -543,5 +544,217 @@ describe("since 1.6.0", () => {
       expect(linkAccount.input.safeParse({ ...link, proof: bad }).success).toBe(false);
     }
     expect(linkAccount.input.safeParse({ ...link, provider: "riot" }).success).toBe(false);
+  });
+});
+
+describe("since 1.7.0", () => {
+  const { getGameData, listCs2Matches, getCs2MatchCard, getSharedCs2Matches } =
+    gamingInternalPhase1bContract;
+  const {
+    beginOptOut,
+    completeOptOut,
+    resolveCs2Profile,
+    loadCs2ProfilePage,
+    loadCs2MatchPage,
+    requestCs2Refresh,
+  } = statsPublicPhase1bContract;
+  const ROOM_ID = "1-8e0f2c1a-5b6d-4c3e-9f70-1a2b3c4d5e6f";
+  const faceit = {
+    level: 8,
+    elo: 1634,
+    region: "EU",
+    lifetime: { matches: 412, winRatePercent: 51, headshotPercent: 47, kdRatio: 1.34 },
+  };
+  const unplayed = { level: null, elo: null, region: null, lifetime: null };
+  const account = {
+    linkId: LINK_ID,
+    provider: "faceit",
+    displayName: "Player_1",
+    publicPath: null,
+    steam: null,
+    topRanks: [],
+    sync,
+  };
+  const card = {
+    v: 1,
+    matchId: ROOM_ID,
+    roomId: ROOM_ID,
+    map: "de_mirage",
+    finishedAt: AT,
+    result: "loss",
+    roundsWon: 11,
+    roundsLost: 13,
+    kills: 18,
+    deaths: 17,
+    assists: 4,
+    headshotPercent: 44,
+    mvps: 2,
+    adr: 81.6,
+  };
+  const summary = <T>(faceit: T) => ok({ accounts: [{ ...account, faceit }] });
+
+  it("carries the numbers of a FACEIT account, or none before its first sync", () => {
+    const answers = [faceit, { ...faceit, level: 11 }, unplayed, null].map(summary);
+    for (const answer of [...answers, ok({ accounts: [account] })]) {
+      expect(getUserGamingSummary.result.parse(answer)).toEqual(answer);
+    }
+    const item = { linkId: LINK_ID, playtimeMinutes: null, achievements: null, ranks: [], faceit };
+    expect(getGameData.result.parse(ok({ items: [item] }))).toEqual(ok({ items: [item] }));
+  });
+
+  it("strips what else FACEIT says of a player, and refuses numbers that cannot be", () => {
+    const leaked = { ...faceit, player_id: "a-guid", steam_id_64: "76561198012345678" };
+    expect(getUserGamingSummary.result.parse(summary(leaked))).toEqual(summary(faceit));
+    for (const bad of [
+      { elo: -1 },
+      { level: 1.5 },
+      { region: "x".repeat(17) },
+      { lifetime: undefined },
+      { lifetime: { ...faceit.lifetime, kdRatio: -0.1 } },
+    ]) {
+      const answer = summary({ ...faceit, ...bad });
+      expect(getUserGamingSummary.result.safeParse(answer).success).toBe(false);
+    }
+  });
+
+  it("still accepts what a 1.6.0 service answers and a 1.6.0 caller sends", () => {
+    const older = ok({ accounts: [{ ...account, provider: "chesscom", chess: null }] });
+    expect(getUserGamingSummary.result.parse(older)).toEqual(older);
+    const item = { linkId: LINK_ID, playtimeMinutes: 60, achievements: null, ranks: [] };
+    expect(getGameData.result.parse(ok({ items: [item] }))).toEqual(ok({ items: [item] }));
+    const optOut = { code: "riot-code", state: "s".repeat(32) };
+    expect(beginOptOut.input.parse({ locale: "fr" })).toEqual({ locale: "fr" });
+    expect(completeOptOut.input.parse(optOut)).toEqual(optOut);
+    type Cs2Method = "listCs2Matches" | "getCs2MatchCard" | "getSharedCs2Matches";
+    expectTypeOf<Omit<GamingInternalService, Cs2Method>>().toExtend<GamingInternalService>();
+    type Cs2Page =
+      "resolveCs2Profile" | "loadCs2ProfilePage" | "loadCs2MatchPage" | "requestCs2Refresh";
+    expectTypeOf<Omit<StatsPublicService, Cs2Page>>().toExtend<StatsPublicService>();
+  });
+
+  it("starts and ends a FACEIT link, with its issuer or without, and no other proof", () => {
+    const redirectUri = "https://mytuums.com/settings/gaming/callback/faceit";
+    const proof = {
+      kind: "faceit_oauth",
+      code: "faceit-code",
+      codeVerifier: "v".repeat(43),
+      nonce: "n".repeat(32),
+      redirectUri,
+    };
+    const start = {
+      provider: "faceit",
+      state: "s".repeat(32),
+      nonce: proof.nonce,
+      codeChallenge: "c".repeat(43),
+      returnTo: redirectUri,
+    };
+    const link = { linkId: LINK_ID, provider: "faceit", existingUserLinkIds: [], proof };
+    const issued = { ...link, proof: { ...proof, issuer: "https://api.faceit.com/auth" } };
+    expect(beginLink.input.parse(start)).toEqual(start);
+    expect(linkAccount.input.parse(link)).toEqual(link);
+    expect(linkAccount.input.parse(issued)).toEqual(issued);
+    for (const bad of [
+      steamProof,
+      { ...proof, kind: "chesscom_oauth" },
+      { ...proof, codeVerifier: "v".repeat(42) },
+      { ...proof, issuer: "x".repeat(257) },
+    ]) {
+      expect(linkAccount.input.safeParse({ ...link, proof: bad }).success).toBe(false);
+    }
+    expect(linkAccount.input.safeParse({ ...link, provider: "chesscom" }).success).toBe(false);
+  });
+
+  it("carries one map from the player's side, and strips the others in it", () => {
+    for (const change of [{}, { result: "draw" }, { matchId: `${ROOM_ID}.2` }, { adr: null }]) {
+      const answer = ok({ ...card, ...change });
+      expect(getCs2MatchCard.result.parse(answer)).toEqual(answer);
+    }
+    const leaked = ok({ ...card, players: ["Someone"], team: "Someone's team" });
+    expect(getCs2MatchCard.result.parse(leaked)).toEqual(ok(card));
+    for (const bad of [
+      { v: 2 },
+      { result: "remake" },
+      { finishedAt: "2026-12-24" },
+      { roundsLost: -1 },
+      { adr: undefined },
+    ]) {
+      expect(getCs2MatchCard.result.safeParse(ok({ ...card, ...bad })).success).toBe(false);
+    }
+  });
+
+  it("bounds the match ID and the nickname that come from an address", () => {
+    const matchIds = [ROOM_ID, `${ROOM_ID}.2`, `${ROOM_ID}.1`, `${ROOM_ID}.22`, "", "../x"];
+    const acceptsMatch = (matchId: string) =>
+      loadCs2MatchPage.input.safeParse({ accountId: ACCOUNT_ID, matchId }).success;
+    expect(matchIds.map(acceptsMatch)).toEqual([true, true, false, false, false, false]);
+
+    const nicknames = ["Player_1-x", "x".repeat(32), "", "x".repeat(33), "Two Words", "Fée", "a/b"];
+    const acceptsName = (nickname: string) =>
+      resolveCs2Profile.input.safeParse({ nickname }).success;
+    expect(nicknames.map(acceptsName)).toEqual([true, true, false, false, false, false, false]);
+  });
+
+  it("lists maps by link, and shared ones with both sides", () => {
+    const own = ok({ items: [{ ...card, linkId: LINK_ID }], nextCursor: null });
+    expect(listCs2Matches.result.parse(own)).toEqual(own);
+    expect(listCs2Matches.result.safeParse(ok({ items: [card], nextCursor: null })).success).toBe(
+      false,
+    );
+    const page = <T>(match: T) =>
+      ok({ items: [match], nextCursor: null, total: 1, totalIsCapped: false });
+    const shared = { matchId: ROOM_ID, finishedAt: AT, viewerCard: card, targetCard: card };
+    for (const sameTeam of [true, false, null]) {
+      const answer = page({ ...shared, sameTeam });
+      expect(getSharedCs2Matches.result.parse(answer)).toEqual(answer);
+    }
+    expect(getSharedCs2Matches.result.safeParse(page(shared)).success).toBe(false);
+  });
+
+  it("answers a public CS2 page with its cache key and no link ID, or not at all", () => {
+    const profile = {
+      nickname: "Player_1",
+      account: faceit,
+      eloHistory: [{ elo: 1634, level: 8, capturedAt: AT }],
+      recentMatches: [card],
+      nextCursor: null,
+      sync,
+    };
+    const found = ok({ decision: "ok", accountId: ACCOUNT_ID, ...CACHE_KEY });
+    expect(resolveCs2Profile.result.parse(found)).toEqual(found);
+    const page = <T>(data: T) => ok({ status: "ok", ...CACHE_KEY, data });
+    for (const data of [profile, { ...profile, account: null, eloHistory: undefined }]) {
+      expect(loadCs2ProfilePage.result.parse(page(data))).toEqual(page(data));
+    }
+    const badPoint = { ...profile, eloHistory: [{ elo: 1634, capturedAt: AT }] };
+    expect(loadCs2ProfilePage.result.safeParse(page(badPoint)).success).toBe(false);
+    const match = page({ nickname: "Player_1", match: card });
+    const leaked = page({ nickname: "Player_1", match: { ...card, linkId: LINK_ID } });
+    expect(loadCs2MatchPage.result.parse(leaked)).toEqual(match);
+
+    for (const [method, field] of [
+      [resolveCs2Profile, "decision"],
+      [loadCs2ProfilePage, "status"],
+      [loadCs2MatchPage, "status"],
+      [requestCs2Refresh, "status"],
+    ] as const) {
+      const hidden = ok({ [field]: "not_found", reason: "opted_out" });
+      expect(method.result.parse(hidden)).toEqual(ok({ [field]: "not_found" }));
+      expect(method.result.safeParse(ok({ [field]: "ok" })).success).toBe(false);
+    }
+  });
+
+  it("names the provider of an opt-out, which only Riot and FACEIT have", () => {
+    const begin = { locale: "en", provider: "faceit" };
+    expect(beginOptOut.input.parse(begin)).toEqual(begin);
+    expect(beginOptOut.input.safeParse({ ...begin, provider: "steam" }).success).toBe(false);
+    const complete = {
+      provider: "faceit",
+      code: "faceit-code",
+      state: "s".repeat(32),
+      issuer: "https://api.faceit.com/auth",
+    };
+    expect(completeOptOut.input.parse(complete)).toEqual(complete);
+    const bad = { ...complete, issuer: "x".repeat(257) };
+    expect(completeOptOut.input.safeParse(bad).success).toBe(false);
   });
 });

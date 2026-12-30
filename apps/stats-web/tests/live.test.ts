@@ -25,7 +25,10 @@ const RIOT = "https://auth.riotgames.com/authorize?state=synthetic";
 const STATE = "s".repeat(40);
 const unavailable = { ok: false, error: { code: "UNAVAILABLE" } } as const;
 
-type Gaming = Required<StatsPublicService>;
+/** In the contract since 1.7.0, and no page asks for them yet. */
+type Cs2PublicMethod =
+  "resolveCs2Profile" | "loadCs2ProfilePage" | "loadCs2MatchPage" | "requestCs2Refresh";
+type Gaming = Required<Omit<StatsPublicService, Cs2PublicMethod>>;
 let isPublic: boolean;
 type Version = { rev: number; privacyEpoch: number };
 let version: Version;
