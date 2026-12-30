@@ -100,7 +100,8 @@ profile starts hidden, until its owner asks for a public one.
 Chess.com's proof is a code too, which Gaming [exchanges itself](security.md#chesscom-sign-in). Its first
 sync waits for the Cron, as Steam's does. Whoever signs in again to an account that they already hold keeps
 that link, and Gaming takes over the username of now: Chess.com's public API finds a player by name alone,
-so after a new name this is the only way to go on. `CHESSCOM_LINKING_STATUS` keeps this sign-in closed.
+so after a new name this is the only way to go on. The account then starts afresh, and its next sync pins
+the player anew. `CHESSCOM_LINKING_STATUS` keeps this sign-in closed.
 
 An unlink deletes the player's side of each match, and each match that no linked player is
 left in.
@@ -251,8 +252,9 @@ Cron at a time reads it, one request after the other.
 3. **What is stored** is the latest reading: title, league, ratings, results and two puzzle scores. There is no
    history, so nothing expires. The next sync is a day later.
 4. **A failure ends the run.** The account backs off, five minutes and then twice as long each time, up to a
-   day. The rows that were not reached stay due. If Chess.com says how long to wait, nobody asks it
-   anything until then.
+   day. The rows that were not reached stay due. After a `429` or a `403` nobody
+   asks Chess.com anything for five minutes. If a `429` or a `503` says for how long in `Retry-After`, it is
+   that long, up to an hour.
 
 A player is gone when the name is not found, when the account is closed, or when the name now belongs to
 another `player_id` than at the first sync. Then the numbers are deleted, the account says `not_found`, and

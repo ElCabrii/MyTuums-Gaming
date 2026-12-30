@@ -61,8 +61,9 @@ a call, in a link and in a run of the Cron is in
   answers `PROVIDER_DISABLED`, and `linkAccount` answers `PROOF_INVALID` without asking anyone.
   `beginLink` also refuses any provider that it does not know, or it would send people to Steam.
 - **Only a new sign-in follows a new Chess.com username** (`onRelink` in `storeLink`), because the public API
-  finds players by name alone. It keeps the lease of a sync that runs, or a second one could ask
-  Chess.com next to it.
+  finds players by name alone. It starts the account afresh, without the pinned
+  `player_id`, but keeps the lease of a sync that runs, or a second one could ask Chess.com next to it. The
+  raised `rev` makes that sync drop its answer.
 - **A Chess.com account has no public page.** `publicProfile` is stored for it, and nothing reads it:
   `public-service.ts` finds accounts of Riot only.
 - **One gate decides what the public sees:** `publicProfileOf`. Every method of `StatsPublicService`

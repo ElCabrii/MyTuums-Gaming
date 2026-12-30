@@ -157,14 +157,14 @@ repair this database instead.
 `packages/db/src/grants.ts` gives `gaming_app` these rights and takes back all others at every
 deploy. A new table does not compile until it has its line there. A cascade needs no right.
 
-| Tables                                                                                                     | Read | Add | Change | Delete |
-| ---------------------------------------------------------------------------------------------------------- | ---- | --- | ------ | ------ |
-| `environment_identity`                                                                                     | yes  |     |        |        |
-| `privacy_epoch`                                                                                            | yes  |     | yes    |        |
-| `game_title`                                                                                               | yes  | yes |        |        |
-| `game_external_id`, `account_sync`, `chess_profile`                                                        | yes  | yes | yes    |        |
-| `ended_link`, `openid_nonce`, `match`, `suppression`                                                       | yes  | yes |        | yes    |
-| `platform_account`, `game_ownership`, `match_participant`, `current_rank`, `rank_snapshot`, `chess_rating` | yes  | yes | yes    | yes    |
+| Tables                                                                                                                      | Read | Add | Change | Delete |
+| --------------------------------------------------------------------------------------------------------------------------- | ---- | --- | ------ | ------ |
+| `environment_identity`                                                                                                      | yes  |     |        |        |
+| `privacy_epoch`                                                                                                             | yes  |     | yes    |        |
+| `game_title`                                                                                                                | yes  | yes |        |        |
+| `game_external_id`, `account_sync`                                                                                          | yes  | yes | yes    |        |
+| `ended_link`, `openid_nonce`, `match`, `suppression`                                                                        | yes  | yes |        | yes    |
+| `platform_account`, `game_ownership`, `match_participant`, `current_rank`, `rank_snapshot`, `chess_profile`, `chess_rating` | yes  | yes | yes    | yes    |
 
 A rollback keeps the newest rights. So take one away only when the version before does not use it
 either.
@@ -193,7 +193,8 @@ deletes what is older than 13 months, a batch at a time. The Cron of `gaming-ing
 `apps/gaming-ingest` writes both, and a cascade deletes them with the account.
 
 - **`chess_profile`** has one row per account: title, league, two puzzle scores, and `player_id`, which stays
-  even when the player is gone, or the next owner of the name would pass for them.
+  even when the player is gone, or the next owner of the name would pass for them. Only a new sign-in, in
+  `apps/gaming-api`, deletes the row before its account.
 - **`chess_rating`** has one row for each way of playing that has a rating.
 
 Both hold the latest reading and no date, so nothing in them has to expire.

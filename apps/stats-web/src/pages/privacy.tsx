@@ -132,6 +132,7 @@ export function PrivacyPage(context: PageContext) {
 
         <Section title={m.privacy_transfer_title(undefined, o)}>
           <p>{m.privacy_transfer_text(undefined, o)}</p>
+          <p>{m.privacy_transfer_chesscom(undefined, o)}</p>
         </Section>
 
         <Section title={m.privacy_keep_title(undefined, o)}>

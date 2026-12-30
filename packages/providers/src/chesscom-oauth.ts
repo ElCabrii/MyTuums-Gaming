@@ -3,7 +3,6 @@ import {
   assertLoopbackOrigin,
   fetchCappedJsonResponse,
   ProviderError,
-  stripNul,
   type FetchImpl,
 } from "./http.js";
 
@@ -25,11 +24,16 @@ const tokenSchema = z.union([
 ]);
 const claimsSchema = z.object({
   iss: z.literal(ISSUER),
-  aud: z.union([z.string(), z.array(z.string())]),
+  aud: z.union([z.string(), z.array(z.string()).min(1)]),
   azp: z.string().optional(),
   exp: z.number(),
   nonce: z.string(),
-  sub: z.string().min(1).max(255).transform(stripNul),
+  // Refused and not stripped, as a name would be: it identifies the account, and Postgres takes no NUL.
+  sub: z
+    .string()
+    .min(1)
+    .max(255)
+    .refine((sub) => !sub.includes("\0")),
   preferred_username: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
 });
 
@@ -82,7 +86,8 @@ function readIdToken(idToken: string, clientId: string, nonce: string) {
     const bytes = Uint8Array.from(atob(payload), (char) => char.charCodeAt(0));
     const claims = claimsSchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
     const isOurs =
-      [claims.aud].flat().includes(clientId) &&
+      // We trust no other audience, so a token that is also for another one is not for us.
+      [claims.aud].flat().every((audience) => audience === clientId) &&
       (claims.azp === undefined || claims.azp === clientId) &&
       claims.nonce === nonce &&
       claims.exp + CLOCK_SKEW_SECONDS > Date.now() / 1000;

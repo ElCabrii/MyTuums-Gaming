@@ -78,7 +78,7 @@ import {
 } from "./sync-state.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
-const { platformAccount, ACHIEVEMENTS_SCOPE } = schema;
+const { chessProfile, platformAccount, ACHIEVEMENTS_SCOPE } = schema;
 
 const NONCE_LIFETIME_MS = 24 * 60 * 60_000;
 /** The name is cosmetic and the Cron corrects it, so it must not use up the caller's deadline. */
@@ -368,10 +368,17 @@ async function linkChesscomAccount(
         .update(platformAccount)
         .set({ displayName: username, rev: sql`${platformAccount.rev} + 1` })
         .where(eq(platformAccount.id, accountId));
-      // A lease stays: gaming-ingest is then asking Chess.com, and nobody else may meanwhile.
+      // The sign-in proves who has the name now, so the next sync pins that player anew.
+      await tx.delete(chessProfile).where(eq(chessProfile.platformAccountId, accountId));
+      // As after a first link, but a lease stays: gaming-ingest is then asking Chess.com, and nobody
+      // else may meanwhile. The new `rev` makes it drop that answer.
       await tx
         .update(accountSync)
         .set({
+          sourceState: "unknown",
+          lastSuccessAt: null,
+          failures: 0,
+          lastErrorCode: null,
           cursor: {},
           priorityTier: 0,
           // Null while the account is paused.

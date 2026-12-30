@@ -63,16 +63,17 @@ Only the account's ID and name leave that function. The three tokens are dropped
 1. Gaming exchanges the code at `https://oauth.chess.com/token`, with the exact return address and the PKCE
    verifier. PKCE is what protects the exchange; a client secret is sent too when Chess.com gave one. Five
    seconds without an answer, more than 32 KiB or a redirect count as no answer.
-2. The ID token must name Chess.com (`iss`), our client (`aud`, and `azp` if it is there) and the `nonce` of this
-   sign-in, not have ended more than a minute ago, and hold a `sub` and a `preferred_username` of letters,
+2. The ID token must name Chess.com (`iss`), our client alone (`aud`, and `azp` if it is there) and the `nonce`
+   of this sign-in, not have ended more than a minute ago, and hold a `sub` and a `preferred_username` of letters,
    digits, `_` and `-`. It comes straight from Chess.com over TLS, so its signature is not checked again
    (OpenID Connect Core, 3.1.3.7).
 3. **The access and refresh tokens are never read.** The scope is `openid profile`, never `email` or one of the
    `chess.*` scopes.
 
 `sub` is the account. The username only finds it in the public API, and can pass to somebody else, so the
-first sync pins Chess.com's `player_id`. An account that Chess.com closed is only "not found" here: the
-reason, which can be cheating, is neither stored, shown nor logged.
+first sync pins Chess.com's `player_id`. A new sign-in clears it, because that proves who has the name now.
+An account that Chess.com closed is only "not found" here: the reason, which can be cheating, is neither
+stored, shown nor logged.
 
 ## Opting out
 

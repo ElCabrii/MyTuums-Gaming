@@ -57,8 +57,9 @@ in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the
 - **Chess.com is asked one thing at a time, by one run at a time.** `claimChess` gives nothing while any row
   of the scope `chess` has a live lease. Never put it on a queue, and never call its client from elsewhere.
 - **Any failure of Chess.com ends its run**, except an answer that cannot be read. Only the account that
-  was asked about backs off, and the others lose their lease and stay due. A `Retry-After` holds for the
-  whole lane: the failed row keeps a lease, `QUEUED_LEASE`, until it is over.
+  was asked about backs off, and the others lose their lease and stay due. A `429`, a `403`
+  and the `Retry-After` of a `503` pause the whole lane (`lanePauseSeconds`): the failed row keeps a lease,
+  `QUEUED_LEASE`, until it is over, even when its account was paused meanwhile.
 - **A Chess.com name can pass to somebody else.** So the first sync pins `player_id`, and a name that then
   has another one counts as not found. That, a `404`, a `410` and a closed account all delete the
   ratings and the rest of the numbers. Why an account was closed is never stored and never logged: it can

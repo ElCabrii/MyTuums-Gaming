@@ -246,6 +246,25 @@ describe("linking a Chess.com account", () => {
   });
 });
 
+test("signing in again to an account whose name was not found starts it afresh", async () => {
+  const { linkId, accountId } = await linked();
+  await synced(accountId);
+  // What a sync leaves once somebody else has the name.
+  const gone = { sourceState: "not_found", failures: 2, lastErrorCode: "TIMEOUT" } as const;
+  await inDb((db) => db.update(accountSync).set(gone));
+  await service.linkAccount(call(), await linkInput({ existingUserLinkIds: [linkId] }));
+  // With the old number still pinned, every later sync would say "not found" again.
+  expect(await count(chessProfile)).toBe(0);
+  expect(await syncOf(accountId)).toMatchObject({
+    sourceState: "unknown",
+    lastSuccessAt: null,
+    failures: 0,
+    lastErrorCode: null,
+    cursor: {},
+  });
+  expect(await summaryOf(linkId)).toMatchObject({ chess: null, sync: { status: "queued" } });
+});
+
 describe("a linked Chess.com account", () => {
   test("shows its numbers, and a refresh makes it due without a message", async () => {
     const { linkId, accountId } = await linked();

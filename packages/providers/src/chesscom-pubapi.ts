@@ -31,14 +31,16 @@ const modeSchema = section(
     record: z.object({ win: count, loss: count, draw: count }).optional(),
   }),
 );
-const statsSchema = z.object({
-  chess_rapid: modeSchema,
-  chess_blitz: modeSchema,
-  chess_bullet: modeSchema,
-  chess_daily: modeSchema,
-  tactics: section(z.object({ highest: z.object({ rating: count }).optional() })),
-  puzzle_rush: section(z.object({ best: z.object({ score: count }).optional() })),
-});
+const statsSchema = section(
+  z.object({
+    chess_rapid: modeSchema,
+    chess_blitz: modeSchema,
+    chess_bullet: modeSchema,
+    chess_daily: modeSchema,
+    tactics: section(z.object({ highest: z.object({ rating: count }).optional() })),
+    puzzle_rush: section(z.object({ best: z.object({ score: count }).optional() })),
+  }),
+);
 
 export const CHESS_MODES = ["rapid", "blitz", "bullet", "daily"] as const;
 export type ChessMode = (typeof CHESS_MODES)[number];
@@ -127,7 +129,7 @@ export function createChesscomApiClient({
       const path = `${encodeURIComponent(username.toLowerCase())}/stats`;
       const answer = await read("stats", path, etag, statsSchema);
       if (answer.status !== "found") return answer;
-      const { tactics, puzzle_rush, ...modes } = answer.value;
+      const { tactics, puzzle_rush, ...modes } = answer.value ?? {};
       const ratings = CHESS_MODES.flatMap((mode): ChesscomRating[] => {
         const { last, best, record } = modes[`chess_${mode}`] ?? {};
         if (!last) return [];

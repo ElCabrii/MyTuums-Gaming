@@ -232,6 +232,29 @@ test("a 429 ends the run, and nobody asks again before Chess.com allows it", asy
   expect(asked.slice(1)).toEqual(["mock-player-1 200", "mock-player-1/stats 200"]);
 });
 
+test("a pause holds for everybody, also when its account was paused meanwhile", async () => {
+  const id = await link("mock-player-1");
+  await link("mock-player-2", 1);
+  canned.set("/pub/player/mock-player-1", async () => {
+    await inDb((db) =>
+      db
+        .update(platformAccount)
+        .set({ paused: true, rev: sql`${platformAccount.rev} + 1` })
+        .where(eq(platformAccount.id, id)),
+    );
+    // A date, which is not read: the five minutes are our own.
+    return new Response("", { status: 429, headers: { "Retry-After": new Date().toUTCString() } });
+  });
+  await sync();
+  const row = await syncOf(id);
+  expect(row).toMatchObject({ failures: 0, lastErrorCode: null, leaseId: "queued" });
+  const minutes = ((row?.leaseUntil?.getTime() ?? 0) - Date.now()) / 60_000;
+  expect(minutes).toBeGreaterThan(4);
+  expect(minutes).toBeLessThanOrEqual(5);
+  expect(await sync()).toBe(0);
+  expect(asked).toEqual(["mock-player-1 429"]);
+});
+
 test("a failure of theirs ends the run, and an answer that cannot be read only its account", async () => {
   await link(PLAYERS.serverError);
   await link("mock-player-1", 1);
@@ -248,7 +271,7 @@ test("a failure of theirs ends the run, and an answer that cannot be read only i
   ]);
 });
 
-test("an answer for an account that was unlinked, renamed or paused meanwhile is dropped", async () => {
+test("an answer for an account that was unlinked, signed in to again or paused meanwhile is dropped", async () => {
   const during = new Map<string, (id: string) => Promise<object>>([
     [
       "mock-player-1",
@@ -260,7 +283,7 @@ test("an answer for an account that was unlinked, renamed or paused meanwhile is
         inDb((db) =>
           db
             .update(platformAccount)
-            .set({ displayName: "mock-player-9" })
+            .set({ rev: sql`${platformAccount.rev} + 1` })
             .where(eq(platformAccount.id, id)),
         ),
     ],

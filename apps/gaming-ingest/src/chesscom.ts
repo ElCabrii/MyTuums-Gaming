@@ -23,6 +23,10 @@ const BUDGET_MS = 40_000;
 const LEASE_END = sql`now() + interval '3 minutes'`;
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
+/** When they refuse us without saying for how long. */
+const DEFAULT_PAUSE_SECONDS = 5 * 60;
+/** Longer than this is more likely their mistake than their wish, and would stop every account. */
+const MAX_PAUSE_SECONDS = 60 * 60;
 
 type SyncUpdate = PgUpdateSetSource<typeof accountSync>;
 const cursorSchema = z
@@ -33,8 +37,10 @@ const inAbout = (delayMs: number) => new Date(Date.now() + delayMs * (1 + Math.r
 /**
  * Nothing while any row has a live lease: another run still reads, or Chess.com asked us to wait.
  * That is what keeps the requests serial.
- * shortcut: unlinking the very account that is being read removes its lease, so two requests can
- * then overlap once. A lock of its own would end that, if Chess.com ever minds.
+ * shortcut: the lease is on the row of one account, so unlinking that very account ends it. While
+ * it is read, two requests can then overlap once. While Chess.com wants us to wait, the next run asks
+ * too early, once: the refusal it gets starts a new pause, on another row. A row for the lane itself
+ * would end both, if Chess.com ever minds.
  */
 export function claimChess(db: Database) {
   const leaseId = newId();
@@ -54,6 +60,7 @@ export function claimChess(db: Database) {
       .select({
         accountId: platformAccount.id,
         username: platformAccount.displayName,
+        rev: platformAccount.rev,
         playerId: chessProfile.playerId,
         cursor: accountSync.cursor,
         failures: accountSync.failures,
@@ -91,11 +98,15 @@ export function claimChess(db: Database) {
 }
 type Claim = Awaited<ReturnType<typeof claimChess>>[number];
 
-/** Ends the lease, unless `work` sets one. Drops the answer of an account unlinked, paused or renamed since. */
+/**
+ * Drops the answer of an account unlinked, paused or signed in to again since. `lease` is set even
+ * then, because a pause is about all of us: without one, the row is free again.
+ */
 function finish(
   db: Database,
   claim: Claim,
   work: (tx: Transaction) => Promise<SyncUpdate> | SyncUpdate,
+  lease: Pick<SyncUpdate, "leaseId" | "leaseUntil"> = { leaseId: null, leaseUntil: null },
 ): Promise<void> {
   const row = and(
     eq(accountSync.platformAccountId, claim.accountId),
@@ -107,18 +118,18 @@ function finish(
       .select({
         paused: platformAccount.paused,
         syncLibrary: platformAccount.syncLibrary,
-        username: platformAccount.displayName,
+        rev: platformAccount.rev,
       })
       .from(platformAccount)
       .where(eq(platformAccount.id, claim.accountId))
       .for("no key update");
     const leased = await tx.select({ scope: accountSync.scope }).from(accountSync).where(row);
     if (!account || leased.length === 0) return;
-    const isCurrent = !account.paused && account.syncLibrary && account.username === claim.username;
+    const isCurrent = !account.paused && account.syncLibrary && account.rev === claim.rev;
     const update = isCurrent ? await work(tx) : {};
     await tx
       .update(accountSync)
-      .set({ leaseId: null, leaseUntil: null, ...update })
+      .set({ ...update, ...lease })
       .where(row);
   });
 }
@@ -206,19 +217,31 @@ async function readAccount(run: Run, chess: ChesscomApiClient, claim: Claim): Pr
   );
 }
 
-function recordFailure(db: Database, claim: Claim, code: string, retryAfterSeconds = 0) {
+/** How long nobody may ask Chess.com anything after this failure. */
+export function lanePauseSeconds({
+  status,
+  retryAfterSeconds = 0,
+}: Pick<ProviderError, "status" | "retryAfterSeconds">): number {
+  const asked = status === 429 || status === 503 ? retryAfterSeconds : 0;
+  const isRefused = status === 429 || status === 403;
+  return Math.min(asked || (isRefused ? DEFAULT_PAUSE_SECONDS : 0), MAX_PAUSE_SECONDS);
+}
+
+function recordFailure(db: Database, claim: Claim, code: string, pauseSeconds: number) {
   const failures = claim.failures + 1;
   const backoffMs = Math.min(5 * MINUTE_MS * 2 ** Math.min(failures - 1, 10), DAY_MS);
-  return finish(db, claim, () => ({
-    failures,
-    lastErrorCode: code,
-    nextSyncAt: inAbout(Math.max(backoffMs, retryAfterSeconds * 1000)),
-    // They ask all of us to wait, not only this account. The lease then keeps every run away.
-    ...(retryAfterSeconds > 0 && {
-      leaseId: QUEUED_LEASE,
-      leaseUntil: new Date(Date.now() + retryAfterSeconds * 1000),
+  const pauseMs = pauseSeconds * 1000;
+  return finish(
+    db,
+    claim,
+    () => ({
+      failures,
+      lastErrorCode: code,
+      nextSyncAt: inAbout(Math.max(backoffMs, pauseMs)),
     }),
-  }));
+    // They ask all of us to wait, not only this account. The lease then keeps every run away.
+    pauseMs > 0 ? { leaseId: QUEUED_LEASE, leaseUntil: new Date(Date.now() + pauseMs) } : undefined,
+  );
 }
 
 /** One minute's share of Chess.com. Any failure of theirs ends it: the rest stays due. */
@@ -241,8 +264,8 @@ export async function syncChess(run: Run, chess: ChesscomApiClient): Promise<num
         reportFailure(error, about, "chess_sync_failed");
         const isTheirs = error instanceof ProviderError;
         const code = isTheirs ? error.code : (safeErrorDetails(error).dbCode ?? "INTERNAL");
-        const wait = isTheirs ? error.retryAfterSeconds : undefined;
-        await inDb(run, (db) => recordFailure(db, mine, code, wait));
+        const pause = isTheirs ? lanePauseSeconds(error) : 0;
+        await inDb(run, (db) => recordFailure(db, mine, code, pause));
         if (isTheirs && code !== "BAD_RESPONSE") break;
       }
     }

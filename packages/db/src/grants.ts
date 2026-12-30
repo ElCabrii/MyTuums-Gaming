@@ -28,7 +28,7 @@ const APP_PRIVILEGES = {
   matchParticipant: "select, insert, update, delete",
   currentRank: "select, insert, update, delete",
   rankSnapshot: "select, insert, update, delete",
-  chessProfile: "select, insert, update",
+  chessProfile: "select, insert, update, delete",
   chessRating: "select, insert, update, delete",
   suppression: "select, insert, delete",
   privacyEpoch: "select, update",

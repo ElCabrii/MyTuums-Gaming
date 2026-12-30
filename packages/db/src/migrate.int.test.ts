@@ -173,7 +173,7 @@ test("the app login can use the tables and nothing more", async () => {
   );
   expect(Object.fromEntries(rows.map(({ name, privileges }) => [name, privileges]))).toEqual({
     account_sync: "INSERT SELECT UPDATE",
-    chess_profile: "INSERT SELECT UPDATE",
+    chess_profile: "DELETE INSERT SELECT UPDATE",
     chess_rating: "DELETE INSERT SELECT UPDATE",
     current_rank: "DELETE INSERT SELECT UPDATE",
     ended_link: "DELETE INSERT SELECT",

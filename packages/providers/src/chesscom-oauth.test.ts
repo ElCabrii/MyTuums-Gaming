@@ -102,11 +102,16 @@ describe("the exchange", () => {
   it.each([
     ["another issuer", { iss: "https://evil.example" }],
     ["another audience", { aud: "other-client" }],
-    ["another authorized party", { aud: [clientId, "other"], azp: "other" }],
+    ["another audience next to ours", { aud: [clientId, "other"], azp: clientId }],
+    ["an empty list of audiences", { aud: [] }],
+    ["another authorized party", { azp: "other" }],
     ["an end two minutes ago", { exp: inSeconds(-120) }],
     ["no end", { exp: undefined }],
     ["another nonce", { nonce: "other" }],
     ["no subject", { sub: "" }],
+    ["a NUL for a subject", { sub: "\0" }],
+    ["a NUL in its subject", { sub: "a\0" }],
+    ["a NUL in its username", { preferred_username: "a\0" }],
     ["no username", { preferred_username: undefined }],
     ["a username that would leave its place in an address", { preferred_username: "../titled" }],
   ])("refuses an ID token with %s", async (_name, change) => {

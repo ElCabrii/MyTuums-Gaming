@@ -45,9 +45,13 @@ it("reads PHP's empty list as an empty object", async () => {
     status: "found",
     value: { ratings: [], puzzleHighest: null, puzzleRushBest: null },
   });
-  const all = says(Response.json({ chess_rapid: [], chess_daily: [], tactics: [] }));
-  const client = createChesscomApiClient({ fetchImpl: all });
-  expect(await client.getStats("x", null)).toMatchObject({ value: { ratings: [] } });
+  for (const empty of [{ chess_rapid: [], chess_daily: [], tactics: [] }, []]) {
+    const client = createChesscomApiClient({ fetchImpl: says(Response.json(empty)) });
+    expect(await client.getStats("x", null)).toMatchObject({
+      status: "found",
+      value: { ratings: [], puzzleHighest: null, puzzleRushBest: null },
+    });
+  }
 });
 
 it("answers unchanged for the ETag of the last answer", async () => {
