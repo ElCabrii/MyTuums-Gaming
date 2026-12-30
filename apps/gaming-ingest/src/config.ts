@@ -27,10 +27,16 @@ const configSchema = z
     STEAM_API_BASE_URL: mockUrl,
     IGDB_API_BASE_URL: mockUrl,
     IGDB_TOKEN_URL: mockUrl,
+    CHESSCOM_PUBAPI_BASE_URL: mockUrl,
   })
   .superRefine((env, context) => {
-    const { RIOT_API_BASE_URL, STEAM_API_BASE_URL, IGDB_API_BASE_URL, IGDB_TOKEN_URL } = env;
-    const overrides = { RIOT_API_BASE_URL, STEAM_API_BASE_URL, IGDB_API_BASE_URL, IGDB_TOKEN_URL };
+    const overrides = {
+      RIOT_API_BASE_URL: env.RIOT_API_BASE_URL,
+      STEAM_API_BASE_URL: env.STEAM_API_BASE_URL,
+      IGDB_API_BASE_URL: env.IGDB_API_BASE_URL,
+      IGDB_TOKEN_URL: env.IGDB_TOKEN_URL,
+      CHESSCOM_PUBAPI_BASE_URL: env.CHESSCOM_PUBAPI_BASE_URL,
+    };
     for (const [name, url] of Object.entries(overrides)) {
       if (url === undefined) continue;
       try {

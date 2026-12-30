@@ -57,6 +57,8 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
   TFT set while its matches are kept for 13 months. It leaves out each name that `nameFromId` gets right,
   so a change to that function needs a sync of every set in the file.
 - **"Unranked" needs a finished sync.** Before the first one, the profile says that nothing was read.
+- **No page shows a Chess.com account.** Only the privacy policy names Chess.com LLC, and says that nothing is
+  collected yet. The three `privacy_today_*` texts change when its linking opens.
 - **Every address without a page gets the same 404**, a hidden player included. It never
   says why, and a redirect there would tell them apart.
 - **Production serves files without the Worker**, with the headers of `public/_headers`.

@@ -50,6 +50,13 @@
       "when": 1798381716578,
       "tag": "0006_steam-achievements",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798602562115,
+      "tag": "0007_chesscom",
+      "breakpoints": true
     }
   ]
 }

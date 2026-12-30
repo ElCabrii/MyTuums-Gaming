@@ -40,10 +40,12 @@ flowchart LR
   Ingest --> Riot
   Ingest --> Steam
   Ingest --> IGDB
+  Ingest -- one request at a time --> Chess[Chess.com]
   Api -- a sync is due --> Queues
   Api -- opt-outs --> Journal[(R2)]
   Api -- sign-in --> Riot
   Api -- sign-in --> Steam
+  Api -- sign-in --> Chess
 ```
 
 - **`gaming-api` has no address.** Only a Service Binding reaches it, and the props of that
@@ -94,6 +96,11 @@ Riot differs in three ways. Its proof is a code, which Gaming
 [exchanges itself](security.md#riot-sign-in). The first sync is a message to `gaming-ingest`, sent
 after the commit. And the link ends an earlier [opt-out](#opting-out) of that account. A Riot
 profile starts hidden, until its owner asks for a public one.
+
+Chess.com's proof is a code too, which Gaming [exchanges itself](security.md#chesscom-sign-in). Its first
+sync waits for the Cron, as Steam's does. Whoever signs in again to an account that they already hold keeps
+that link, and Gaming takes over the username of now: Chess.com's public API finds a player by name alone,
+so after a new name this is the only way to go on. `CHESSCOM_LINKING_STATUS` keeps this sign-in closed.
 
 An unlink deletes the player's side of each match, and each match that no linked player is
 left in.
@@ -172,7 +179,8 @@ cause is in Gaming's logs, and never in the error that the caller sees.
 
 Each private Worker has one. That of `gaming-api` only finishes [opt-outs](#opting-out), up to ten a
 minute, because the journal and its key are there. That of `gaming-ingest` first queues what is due of
-[Riot](#reading-riot), and then runs five steps. One that fails does not stop the next.
+[Riot](#reading-riot), then reads [Chess.com](#reading-chesscom), and then runs five steps for the rest. One
+that fails does not stop the next.
 
 1. **Steam.** It leases up to 40 due syncs for five minutes, then asks Steam for five
    libraries at a time and stores what changed. An account is read once a day. The full list
@@ -228,3 +236,24 @@ the answer said of the limits. A run waits up to a minute for its turn, and then
 queue. A backfill sleeps instead.
 
 No database connection stays open while Riot is asked.
+
+## Reading Chess.com
+
+**Source of truth:** `apps/gaming-ingest/src/chesscom.ts`, `packages/providers/src/chesscom-pubapi.ts`
+
+Chess.com's public API needs no key, and allows no parallel requests. So there is no queue: one run of the
+Cron at a time reads it, one request after the other.
+
+1. **The claim.** A run takes a named lock, and stops when any Chess.com row has a live lease: another run is
+   still reading. Else it leases up to 40 due rows for three minutes.
+2. **Two requests for each account**, its profile and its statistics, each with the `ETag` of the last answer. A
+   `304` keeps what is stored. A run begins no account after 40 seconds.
+3. **What is stored** is the latest reading: title, league, ratings, results and two puzzle scores. There is no
+   history, so nothing expires. The next sync is a day later.
+4. **A failure ends the run.** The account backs off, five minutes and then twice as long each time, up to a
+   day. The rows that were not reached stay due. If Chess.com says how long to wait, nobody asks it
+   anything until then.
+
+A player is gone when the name is not found, when the account is closed, or when the name now belongs to
+another `player_id` than at the first sync. Then the numbers are deleted, the account says `not_found`, and
+the link stays until its owner unlinks it or signs in again. The reason is never kept.

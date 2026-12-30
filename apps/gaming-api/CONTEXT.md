@@ -1,7 +1,7 @@
 # `apps/gaming-api`
 
 The private Worker: `GamingInternalService` for MyTuums, `StatsPublicService` for
-`stats-web`, and a Cron that finishes opt-outs. It links Steam and Riot accounts and reads what
+`stats-web`, and a Cron that finishes opt-outs. It links Steam, Riot and Chess.com accounts and reads what
 [`gaming-ingest`](../gaming-ingest/CONTEXT.md) stored of them, and never holds the key of Riot's API. It has no public URL. What happens in
 a call, in a link and in a run of the Cron is in
 [docs/architecture.md](../../docs/architecture.md).
@@ -14,6 +14,7 @@ a call, in a link and in a run of the Cron is in
 | `src/public-service.ts`   | what each method does for `stats-web`                                                    |
 | `src/matches.ts`          | matches as cards: recent, one, and shared by two people                                  |
 | `src/riot-profile.ts`     | whether a Riot profile is public, its path, and its ranks                                |
+| `src/chess-profile.ts`    | the numbers of a Chess.com account                                                       |
 | `src/sync-state.ts`       | what `account_sync` says of an account, and asking for a sync sooner                     |
 | `src/opt-out.ts`          | the sign-in of an opt-out, its journal, and what it deletes                              |
 | `src/cursor.ts`           | the cursors of pages                                                                     |
@@ -28,7 +29,7 @@ a call, in a link and in a run of the Cron is in
   caller's deadline, and cuts off one still opening or a statement still running.
   The caller gets `UNAVAILABLE`. A write goes through `commitInTime`, which checks the deadline once
   more just before the commit.
-- **No connection stays open while Steam, Riot or IGDB is asked, or R2 or a queue is written.** Claim, close, ask, then
+- **No connection stays open while Steam, Riot, Chess.com or IGDB is asked, or R2 or a queue is written.** Claim, close, ask, then
   open another.
 - **Lock `platform_account` before its `account_sync` rows**, as `gaming-ingest` does. Two writers
   could otherwise deadlock.
@@ -56,10 +57,14 @@ a call, in a link and in a run of the Cron is in
 - **`getSteamLibrary` with an `appId` answers that game alone, or no game, since contract `1.5.0`.** The query
   passes the ID as a subquery. As a plain value, Postgres expects many rows for a popular game, and
   walks the whole library instead of reading one row by the primary key.
-- **Contract `1.6.0` knows `chesscom`, and nothing here links it yet.** `beginLink` answers
-  `PROVIDER_DISABLED`, as for any provider but Steam and Riot, and `linkAccount` answers
-  `PROOF_INVALID`. The database refuses the provider too.
-
+- **Chess.com's sign-in is closed unless `CHESSCOM_LINKING_STATUS` is `live`.** Until then `beginLink`
+  answers `PROVIDER_DISABLED`, and `linkAccount` answers `PROOF_INVALID` without asking anyone.
+  `beginLink` also refuses any provider that it does not know, or it would send people to Steam.
+- **Only a new sign-in follows a new Chess.com username** (`onRelink` in `storeLink`), because the public API
+  finds players by name alone. It keeps the lease of a sync that runs, or a second one could ask
+  Chess.com next to it.
+- **A Chess.com account has no public page.** `publicProfile` is stored for it, and nothing reads it:
+  `public-service.ts` finds accounts of Riot only.
 - **One gate decides what the public sees:** `publicProfileOf`. Every method of `StatsPublicService`
   goes through it, and what it hides answers the same as what does not exist.
 - **A card is one's own side.** Nobody else's champion, result or number leaves `src/matches.ts`,

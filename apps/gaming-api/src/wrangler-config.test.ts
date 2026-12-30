@@ -41,11 +41,12 @@ test.each([
   if (environment === "development") return;
   expect(config.vars).toMatchObject({
     RIOT_LINKING_STATUS: "coming-soon",
+    CHESSCOM_LINKING_STATUS: "coming-soon",
     STATS_ORIGIN: unstable_readConfig({
       config: fileURLToPath(new URL(`../../stats-web/${file}`, import.meta.url).href),
     }).vars.STATS_ORIGIN,
   });
-  expect(Object.keys(config.vars)).toHaveLength(5);
-  // Riot's three only once its sign-in opens, or no deploy could pass before that.
+  expect(Object.keys(config.vars)).toHaveLength(6);
+  // Riot's three and Chess.com's client only once their sign-ins open, or no deploy could pass before that.
   expect(config.secrets).toEqual({ required: ["DATABASE_URL", "STEAM_WEB_API_KEY"] });
 });

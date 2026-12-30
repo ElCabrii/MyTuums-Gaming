@@ -37,6 +37,9 @@
     "RIOT_LINKING_STATUS": "coming-soon",
     // Where Riot sends people back after an opt-out. The same as in stats-web.
     "STATS_ORIGIN": "https://preview-stats.mytuums.com",
+    // "live" once Chess.com has given us a client and its written permission. The Worker then also
+    // needs the secret CHESSCOM_CLIENT_ID, and CHESSCOM_CLIENT_SECRET if they gave one.
+    "CHESSCOM_LINKING_STATUS": "coming-soon",
   },
   "secrets": {
     "required": ["DATABASE_URL", "STEAM_WEB_API_KEY"],

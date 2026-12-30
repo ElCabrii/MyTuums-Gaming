@@ -5,15 +5,16 @@ What protects the service, and where each check lives. To report a problem, see
 
 ## Trust boundaries
 
-| Who sends it                        | What is checked                                                        | Where                                                                        |
-| ----------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| a visitor of the public site        | the address, the method and, in preview, Access                        | `apps/stats-web/src/handler.ts`                                              |
-| a form of the public site           | that it comes from this site, its size and how often it is sent        | `apps/stats-web/src/routes.ts`, `profiles.tsx` and `opt-out.tsx`             |
-| another Worker, over its binding    | who it is, its environment, the method it may use, and its input       | `apps/gaming-api/src/rpc.ts`                                                 |
-| Steam, through the person's browser | the sign-in proof, below                                               | `packages/providers/src/steam-openid.ts`                                     |
-| Riot, through the person's browser  | the sign-in code, below                                                | `packages/providers/src/riot-rso.ts`, `apps/gaming-api/src/opt-out.ts`       |
-| Steam, Riot or IGDB, answering      | time, size, no redirect, and the shape of the answer                   | `packages/providers/src/http.ts`                                             |
-| the database URL and what it opens  | host, port, branch, login, TLS, name, and whose database it says it is | `packages/db/src/database-url.ts`, `packages/db/src/environment-identity.ts` |
+| Who sends it                              | What is checked                                                        | Where                                                                        |
+| ----------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| a visitor of the public site              | the address, the method and, in preview, Access                        | `apps/stats-web/src/handler.ts`                                              |
+| a form of the public site                 | that it comes from this site, its size and how often it is sent        | `apps/stats-web/src/routes.ts`, `profiles.tsx` and `opt-out.tsx`             |
+| another Worker, over its binding          | who it is, its environment, the method it may use, and its input       | `apps/gaming-api/src/rpc.ts`                                                 |
+| Steam, through the person's browser       | the sign-in proof, below                                               | `packages/providers/src/steam-openid.ts`                                     |
+| Riot, through the person's browser        | the sign-in code, below                                                | `packages/providers/src/riot-rso.ts`, `apps/gaming-api/src/opt-out.ts`       |
+| Chess.com, through the person's browser   | the sign-in code, below                                                | `packages/providers/src/chesscom-oauth.ts`                                   |
+| Steam, Riot, Chess.com or IGDB, answering | time, size, no redirect, and the shape of the answer                   | `packages/providers/src/http.ts`                                             |
+| the database URL and what it opens        | host, port, branch, login, TLS, name, and whose database it says it is | `packages/db/src/database-url.ts`, `packages/db/src/environment-identity.ts` |
 
 `gaming-api` has no address on the internet: no route, no `workers.dev` and no preview URL.
 
@@ -54,6 +55,24 @@ Gaming. Apart from that hash, Gaming keeps only the account's ID and name.
 
 Only the account's ID and name leave that function. The three tokens are dropped, and the scope is
 `openid` alone. No error holds the code, a token, the assertion or the key.
+
+## Chess.com sign-in
+
+`CHESSCOM_LINKING_STATUS` opens it. It works as Riot's does, with these differences:
+
+1. Gaming exchanges the code at `https://oauth.chess.com/token`, with the exact return address and the PKCE
+   verifier. PKCE is what protects the exchange; a client secret is sent too when Chess.com gave one. Five
+   seconds without an answer, more than 32 KiB or a redirect count as no answer.
+2. The ID token must name Chess.com (`iss`), our client (`aud`, and `azp` if it is there) and the `nonce` of this
+   sign-in, not have ended more than a minute ago, and hold a `sub` and a `preferred_username` of letters,
+   digits, `_` and `-`. It comes straight from Chess.com over TLS, so its signature is not checked again
+   (OpenID Connect Core, 3.1.3.7).
+3. **The access and refresh tokens are never read.** The scope is `openid profile`, never `email` or one of the
+   `chess.*` scopes.
+
+`sub` is the account. The username only finds it in the public API, and can pass to somebody else, so the
+first sync pins Chess.com's `player_id`. An account that Chess.com closed is only "not found" here: the
+reason, which can be cheating, is neither stored, shown nor logged.
 
 ## Opting out
 
@@ -136,13 +155,14 @@ every 30 seconds. Anything else is a `403` that does not say why, and a missing 
   Local ones are in the `.dev.vars` of each, which git ignores, and are fake.
 - `gaming-api` has the key that signs in at Riot and the one that hashes opt-outs, but no key of
   Riot's API. It has Steam's key, for the name of a new link.
+- `CHESSCOM_CLIENT_ID`, and `CHESSCOM_CLIENT_SECRET` if there is one, are on `gaming-api` alone.
 - `gaming-ingest` has the keys of the APIs of Riot, Steam and IGDB, and the database, but no key that
   signs anyone in or hashes opt-outs, and no access to their journal.
 - CI has none. The deploy uses the owner's own `gh` and wrangler logins.
 - An error about a database URL says what is wrong with it, never what it is.
 - To change one, set the new value, which takes effect at once, and then end the old one at its
   source. A later [rollback](operations.md#roll-back) can bring the old value back.
-- No setting can send a key elsewhere: another address for Steam, Riot or IGDB is accepted only
+- No setting can send a key elsewhere: another address for Steam, Riot, Chess.com or IGDB is accepted only
   outside preview and production, and only on the same machine.
 
 ## Logs

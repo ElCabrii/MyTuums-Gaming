@@ -44,6 +44,8 @@ type Writer = (typeof WRITERS)[number];
 type App = Writer | "stats-web";
 /** What `RIOT_LINKING_STATUS=live` of gaming-api needs on top of its `secrets.required`. */
 const RIOT_SIGN_IN_SECRETS = ["RSO_CLIENT_ID", "RSO_PRIVATE_KEY", "PRIVACY_HMAC_KEY"];
+/** What `CHESSCOM_LINKING_STATUS=live` of gaming-api needs. A client secret only if they gave one. */
+const CHESSCOM_SIGN_IN_SECRET = "CHESSCOM_CLIENT_ID";
 /** Riot gives each game a key of its own, so its sign-in opens only with both. */
 const RIOT_GAME_KEYS = ["RIOT_LOL_API_KEY", "RIOT_TFT_API_KEY"];
 /** One for both games, which gaming-ingest uses where a game has none. */
@@ -325,7 +327,8 @@ function readRiotLinkingStatus(target: Target, system: System): "coming-soon" | 
 function checkSecrets(app: Writer, target: Target, system: System): void {
   const required = new Set(system.readConfig(app, target).secrets?.required);
   // gaming-ingest has no such variable: that of gaming-api says for both whether people can link.
-  const isLive = system.readConfig("gaming-api", target).vars.RIOT_LINKING_STATUS === "live";
+  const { vars } = system.readConfig("gaming-api", target);
+  const isLive = vars.RIOT_LINKING_STATUS === "live";
   let output: string;
   try {
     output = system.read("pnpm", wrangler(app, target, ["secret", "list"]));
@@ -342,8 +345,9 @@ function checkSecrets(app: Writer, target: Target, system: System): void {
     const hasGameKey = RIOT_GAME_KEYS.some((name) => names.includes(name));
     const isShared = !isLive && (names.includes(RIOT_SHARED_KEY) || !hasGameKey);
     for (const name of isShared ? [RIOT_SHARED_KEY] : RIOT_GAME_KEYS) required.add(name);
-  } else if (isLive) {
-    for (const name of RIOT_SIGN_IN_SECRETS) required.add(name);
+  } else {
+    if (isLive) for (const name of RIOT_SIGN_IN_SECRETS) required.add(name);
+    if (vars.CHESSCOM_LINKING_STATUS === "live") required.add(CHESSCOM_SIGN_IN_SECRET);
   }
   const missing = [...required].filter((name) => !names.includes(name));
   if (missing.length === 0) return;

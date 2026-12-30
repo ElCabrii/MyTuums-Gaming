@@ -18,12 +18,24 @@ const riot: Partial<GamingVariables> = {
 };
 
 test("Riot's sign-in is closed unless it is opened", () => {
-  expect(readConfig(env)).toEqual({ ...env, RIOT_LINKING_STATUS: "coming-soon" });
+  const closed = { RIOT_LINKING_STATUS: "coming-soon", CHESSCOM_LINKING_STATUS: "coming-soon" };
+  expect(readConfig(env)).toEqual({ ...env, ...closed });
   expect(riotSignInOf(readConfig({ ...env, ...riot, RIOT_LINKING_STATUS: undefined }))).toBeNull();
   expect(riotSignInOf(readConfig({ ...env, ...riot }))).toMatchObject({ clientId: "client" });
 });
 
+test("Chess.com's sign-in opens with a client ID alone: PKCE needs no secret", () => {
+  const chess = { CHESSCOM_LINKING_STATUS: "live", CHESSCOM_CLIENT_ID: "client" } as const;
+  expect(readConfig({ ...env, ...chess })).toMatchObject(chess);
+});
+
 test.each<[string, Partial<GamingVariables>]>([
+  ["CHESSCOM_CLIENT_ID", { CHESSCOM_LINKING_STATUS: "live" }],
+  ["CHESSCOM_TOKEN_URL", { CHESSCOM_TOKEN_URL: "http://127.0.0.1:3019/chesscom/token" }],
+  [
+    "CHESSCOM_AUTHORIZE_URL",
+    { ENVIRONMENT: "test", CHESSCOM_AUTHORIZE_URL: "https://evil.example" },
+  ],
   ["STEAM_OPENID_ENDPOINT", { STEAM_OPENID_ENDPOINT: "http://127.0.0.1:3019/openid/login" }],
   ["STEAM_API_BASE_URL", { ENVIRONMENT: "preview", STEAM_API_BASE_URL: "http://127.0.0.1:3019" }],
   ["RIOT_TOKEN_URL", { ENVIRONMENT: "test", RIOT_TOKEN_URL: "https://evil.example/token" }],

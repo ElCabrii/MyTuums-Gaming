@@ -1,5 +1,5 @@
 /**
- * Stands in for Steam, Riot, Twitch and IGDB on this machine, so no test or local run
+ * Stands in for Steam, Riot, Chess.com, Twitch and IGDB on this machine, so no test or local run
  * reaches a live provider. `pnpm --filter @mytuums-gaming/providers mock` starts it.
  */
 import { createHash, createHmac } from "node:crypto";
@@ -93,6 +93,23 @@ export const MOCK_RIOT_CODES = {
   redirect: "mock-redirect-code",
   /** Gives a token that `accounts/me` refuses. */
   refusedToken: "mock-refused-token-code",
+} as const;
+
+/** The scenario is chosen by username. `mock-player-1`, `-2` and so on also exist; any other does not. */
+export const MOCK_CHESS_PLAYERS = {
+  /** A title, a league, and every number except those of bullet. */
+  titled: "Mock-Titled",
+  /** Never played: Chess.com's PHP writes an empty object as `[]`. */
+  newcomer: "mock-newcomer",
+  closed: "mock-closed",
+  rateLimited: "mock-limited",
+  serverError: "mock-server-error",
+} as const;
+
+/** These fail, whoever signs in. `buildMockChesscomCallback` makes the codes that work. */
+export const MOCK_CHESS_CODES = {
+  serverError: "mock-chess-server-error-code",
+  redirect: "mock-chess-redirect-code",
 } as const;
 
 const EXTERNAL_GAMES = [
@@ -361,6 +378,86 @@ function riotToken(request: IncomingMessage, form: URLSearchParams): MockReply {
   );
 }
 
+/** What Chess.com adds to the return address after a sign-in that began at `authorizeUrl`. */
+export function buildMockChesscomCallback({
+  authorizeUrl,
+  subject = "mock-chess-subject",
+  username = MOCK_CHESS_PLAYERS.titled,
+}: {
+  authorizeUrl: string;
+  subject?: string;
+  username?: string;
+}): URLSearchParams {
+  const query = new URL(authorizeUrl).searchParams;
+  const code = new URLSearchParams({ subject, username, id: crypto.randomUUID() });
+  for (const name of ["client_id", "redirect_uri", "code_challenge", "nonce"]) {
+    code.set(name, query.get(name) ?? "");
+  }
+  return new URLSearchParams({
+    code: toBase64Url(code.toString()),
+    state: query.get("state") ?? "",
+  });
+}
+
+function chessAuthorize(url: URL): MockReply {
+  const query = url.searchParams;
+  const redirectUri = query.get("redirect_uri") ?? "";
+  if (
+    query.get("response_type") !== "code" ||
+    query.get("scope") !== "openid profile" ||
+    query.get("code_challenge_method") !== "S256" ||
+    !URL.canParse(redirectUri)
+  ) {
+    return refuse(400, "invalid_request");
+  }
+  const target = new URL(redirectUri);
+  for (const [name, value] of buildMockChesscomCallback({ authorizeUrl: url.href })) {
+    target.searchParams.set(name, value);
+  }
+  return { status: 302, body: "", headers: { Location: target.href } };
+}
+
+function chessToken(form: URLSearchParams): MockReply {
+  if (form.get("grant_type") !== "authorization_code") return refuse(400, "unsupported_grant_type");
+  const code = form.get("code") ?? "";
+  if (code === MOCK_CHESS_CODES.serverError) return text(500, "mock failure");
+  if (code === MOCK_CHESS_CODES.redirect) {
+    return { status: 302, body: "", headers: { Location: "/chesscom/token" } };
+  }
+  const issued = new URLSearchParams(fromBase64Url(code));
+  const challenge = createHash("sha256")
+    .update(form.get("code_verifier") ?? "")
+    .digest("base64url");
+  if (
+    spent.has(code) ||
+    !issued.get("subject") ||
+    issued.get("client_id") !== form.get("client_id") ||
+    issued.get("redirect_uri") !== form.get("redirect_uri") ||
+    issued.get("code_challenge") !== challenge
+  ) {
+    return refuse(400, "invalid_grant");
+  }
+  spent.add(code);
+  const claims = {
+    iss: "https://oauth.chess.com",
+    aud: form.get("client_id") ?? "",
+    sub: issued.get("subject") ?? "",
+    preferred_username: issued.get("username") ?? "",
+    nonce: issued.get("nonce") ?? "",
+    exp: Math.floor(Date.now() / 1000) + 600,
+  };
+  return text(
+    200,
+    JSON.stringify({
+      token_type: "Bearer",
+      expires_in: 600,
+      access_token: "mock-chess-access-token",
+      refresh_token: "mock-chess-refresh-token",
+      id_token: `${toBase64Url('{"alg":"RS256"}')}.${toBase64Url(JSON.stringify(claims))}.mock`,
+    }),
+  );
+}
+
 type Json = string | number | boolean | Json[] | { [key: string]: Json };
 /** As Riot writes JSON: without zeros, empty texts and empty lists. */
 const riotJson = (value: Json) =>
@@ -610,6 +707,74 @@ function riotAccountByName(gameName: string, tagLine: string): MockReply {
   return riotFailure(puuid) ?? riotAccount(puuid);
 }
 
+const CHESS_NUMBERED = /^mock-player-(\d{1,6})$/;
+const chessNames = Object.values(MOCK_CHESS_PLAYERS).map((name) => name.toLowerCase());
+
+/** The PubAPI: it needs no key, but a User-Agent that says who asks. Null for any other path. */
+function chessPubApi(request: IncomingMessage, url: URL): MockReply | null {
+  const [, name, stats] = /^\/pub\/player\/([^/]+)(\/stats)?$/.exec(url.pathname) ?? [];
+  if (name === undefined || request.method !== "GET") return null;
+  if (!request.headers["user-agent"]?.includes("contact@mytuums.com")) {
+    return refuse(403, "The mock expects a contact address in the User-Agent.");
+  }
+  // The dates of the real API are no HTTP dates, so nobody may send one back.
+  if (request.headers["if-modified-since"]) return refuse(501, "The mock expects an ETag alone.");
+  const known = chessNames.indexOf(name);
+  const numbered = CHESS_NUMBERED.exec(name)?.[1];
+  if (known === -1 && numbered === undefined) {
+    return text(404, JSON.stringify({ code: 0, message: `User "${name}" not found.` }));
+  }
+  if (name === MOCK_CHESS_PLAYERS.rateLimited) {
+    return { status: 429, body: "", headers: { "Retry-After": "120" } };
+  }
+  if (name === MOCK_CHESS_PLAYERS.serverError) return text(503, "mock failure");
+  const body = JSON.stringify(
+    stats ? chessStats(name) : chessProfile(name, numbered ? Number(numbered) : 900_001 + known),
+  );
+  const etag = `W/"${createHash("sha256").update(body).digest("hex").slice(0, 32)}"`;
+  const headers = { ETag: etag, "Last-Modified": "Tuesday, 29-Dec-2026 13:45:41 GMT+0000" };
+  if (request.headers["if-none-match"] === etag) return { status: 304, body: "", headers };
+  return { status: 200, body, headers };
+}
+
+/** With all that must never be kept: a name, a place, the last visit, followers. */
+function chessProfile(username: string, playerId: number): Json {
+  const isTitled = username === MOCK_CHESS_PLAYERS.titled.toLowerCase();
+  const isClosed = username === MOCK_CHESS_PLAYERS.closed;
+  return {
+    player_id: playerId,
+    "@id": `https://api.chess.com/pub/player/${username}`,
+    url: `https://www.chess.com/member/${username}`,
+    username,
+    name: "Planted Person",
+    location: "Planted Town",
+    country: "https://api.chess.com/pub/country/FR",
+    followers: 12,
+    last_online: 1_798_000_000,
+    joined: 1_500_000_000,
+    status: isClosed ? "closed:fair_play_violations" : "premium",
+    is_streamer: false,
+    ...(isTitled && { title: "GM", league: "Legend" }),
+  };
+}
+
+function chessStats(username: string): Json {
+  if (username === MOCK_CHESS_PLAYERS.newcomer) return { tactics: [], puzzle_rush: [] };
+  const mode = (rating: number) => ({
+    last: { rating, date: 1_798_000_000, rd: 45 },
+    best: { rating: rating + 60, date: 1_790_000_000, game: "https://www.chess.com/game/1" },
+    record: { win: 30, loss: 20, draw: 5 },
+  });
+  return {
+    chess_rapid: mode(1512),
+    chess_blitz: mode(1430),
+    chess_daily: { last: { rating: 1201, date: 1_798_000_000, rd: 80 } },
+    fide: 2100,
+    tactics: { highest: { rating: 2450, date: 1 }, lowest: { rating: 400, date: 1 } },
+    puzzle_rush: { best: { total_attempts: 40, score: 37 } },
+  };
+}
+
 /** Every call that needs the API key. Null when the path is none of them. */
 function riotApi(request: IncomingMessage, url: URL): MockReply | null {
   const name = /^\/riot\/account\/v1\/accounts\/by-riot-id\/([^/]+)\/([^/]+)$/.exec(url.pathname);
@@ -702,7 +867,14 @@ async function route(request: IncomingMessage): Promise<MockReply> {
   const riot = riotApi(request, url);
   if (riot !== null) return { ...riot, headers: { ...RIOT_LIMITS, ...riot.headers } };
 
+  const chess = chessPubApi(request, url);
+  if (chess !== null) return chess;
+
   switch (`${request.method} ${url.pathname}`) {
+    case "GET /chesscom/authorize":
+      return chessAuthorize(url);
+    case "POST /chesscom/token":
+      return chessToken(new URLSearchParams(body));
     case "GET /authorize":
       return riotAuthorize(url);
     case "POST /token":
@@ -753,6 +925,8 @@ export interface MockProviderServer {
   tokenUrl: string;
   riotAuthorizeUrl: string;
   riotTokenUrl: string;
+  chesscomAuthorizeUrl: string;
+  chesscomTokenUrl: string;
   close(): Promise<void>;
 }
 
@@ -779,6 +953,8 @@ export async function startMockProviderServer({
     tokenUrl: `${origin}/oauth2/token`,
     riotAuthorizeUrl: `${origin}/authorize`,
     riotTokenUrl: `${origin}/token`,
+    chesscomAuthorizeUrl: `${origin}/chesscom/authorize`,
+    chesscomTokenUrl: `${origin}/chesscom/token`,
     close: () =>
       new Promise((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));

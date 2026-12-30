@@ -75,6 +75,7 @@ interface World {
   ingestSecrets: Answer;
   /** `RIOT_LINKING_STATUS` in the files of the two Workers that have it. */
   apiLinking: string;
+  chessLinking: string;
   statsLinking: string;
   bucket: Answer;
   /** Only those that do not answer as they should. */
@@ -106,6 +107,7 @@ function pretend(change: Partial<World> = {}) {
     secrets: listed(SECRETS),
     ingestSecrets: listed(INGEST_SECRETS),
     apiLinking: "coming-soon",
+    chessLinking: "coming-soon",
     statsLinking: "coming-soon",
     bucket: "",
     queues: {},
@@ -190,7 +192,10 @@ function pretend(change: Partial<World> = {}) {
           };
         case "gaming-api":
           return {
-            vars: { RIOT_LINKING_STATUS: world.apiLinking },
+            vars: {
+              RIOT_LINKING_STATUS: world.apiLinking,
+              CHESSCOM_LINKING_STATUS: world.chessLinking,
+            },
             secrets: { required: SECRETS },
             r2_buckets: [bucket("state")],
             queues: { producers: [interactive] },
@@ -594,6 +599,11 @@ describe("before anything changes, a deploy refuses", () => {
       /-api has no RSO_PRIVATE_KEY, PRIVACY_HMAC_KEY\./,
     ],
     [
+      "an open Chess.com sign-in without its client",
+      { chessLinking: "live" },
+      /-api has no CHESSCOM_CLIENT_ID\./,
+    ],
+    [
       "missing queues, all of them at once",
       {
         queues: {
@@ -652,6 +662,10 @@ test.each<[string, Partial<World>]>([
   [
     "a closed one with a key for each game and none for both",
     { ingestSecrets: OPEN.ingestSecrets },
+  ],
+  [
+    "an open Chess.com sign-in without a client secret, which PKCE makes optional,",
+    { chessLinking: "live", secrets: listed([...SECRETS, "CHESSCOM_CLIENT_ID"]) },
   ],
 ])("%s deploys", async (_name, change) => {
   const { system, changes } = pretend(change);

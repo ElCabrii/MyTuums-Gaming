@@ -21,9 +21,11 @@ import {
 } from "@mytuums-gaming/db";
 import { emitStructuredEvent } from "@mytuums-gaming/observability";
 import {
+  buildChesscomAuthorizeUrl,
   buildRiotAuthorizeUrl,
   buildSteamAuthorizeUrl,
   createSteamWebApiClient,
+  exchangeChesscomCode,
   exchangeRiotCode,
   ProviderError,
   stripNul,
@@ -55,6 +57,7 @@ import {
 } from "./cursor.js";
 import { findMatchCard, isReadable, listMatches, listSharedMatches } from "./matches.js";
 import { clearSuppression } from "./opt-out.js";
+import { readChess } from "./chess-profile.js";
 import { accountLabel, publicProfileOf, readRanks } from "./riot-profile.js";
 import {
   commitInTime,
@@ -101,6 +104,19 @@ function beginLink({ config }: RpcContext, input: Input<"beginLink">) {
       nonce,
       codeChallenge,
       authorizeUrlOverride: config.RIOT_AUTHORIZE_URL,
+    });
+    return Promise.resolve(success({ authorizeUrl }));
+  }
+  if (provider === "chesscom") {
+    const { CHESSCOM_LINKING_STATUS: status, CHESSCOM_CLIENT_ID: clientId } = config;
+    if (status !== "live" || !clientId) return Promise.resolve(failure("PROVIDER_DISABLED"));
+    const authorizeUrl = buildChesscomAuthorizeUrl({
+      clientId,
+      redirectUri: returnTo,
+      state,
+      nonce,
+      codeChallenge,
+      authorizeUrlOverride: config.CHESSCOM_AUTHORIZE_URL,
     });
     return Promise.resolve(success({ authorizeUrl }));
   }
@@ -172,11 +188,14 @@ function storeLink(
     account: proven,
     syncs,
     useProof,
+    onRelink,
   }: {
     account: NewAccount;
     syncs: Omit<PgInsertValue<typeof accountSync>, "platformAccountId">[];
     /** What the proof itself changes. False when it was used before. */
     useProof: (tx: Transaction) => Promise<boolean>;
+    /** The same person signed in again to an account they already hold. Returns its name now. */
+    onRelink?: (tx: Transaction, accountId: string) => Promise<string>;
   },
 ): Promise<Linked> {
   return commitInTime(context, async (tx) => {
@@ -210,7 +229,10 @@ function storeLink(
     if (heldLinkId !== linkId) {
       // Never transferred, whatever the proof says.
       if (!existingUserLinkIds.includes(heldLinkId)) return { answer: failure("ALREADY_LINKED") };
-      return { answer: success({ displayName, created: false, reusedLinkId: heldLinkId }) };
+      const name = (await onRelink?.(tx, id)) ?? displayName;
+      return {
+        answer: success({ displayName: name, created: false, reusedLinkId: heldLinkId }),
+      };
     }
     await tx.insert(accountSync).values(syncs.map((sync) => ({ ...sync, platformAccountId: id })));
     return { answer: success({ displayName, created: true, reusedLinkId: null }), createdId: id };
@@ -311,6 +333,57 @@ async function linkRiotAccount(
   return answer;
 }
 
+async function linkChesscomAccount(
+  context: RpcContext,
+  link: LinkInput<"chesscom">,
+): Promise<Result<"linkAccount">> {
+  const { config, call } = context;
+  const { proof } = link;
+  const { CHESSCOM_CLIENT_ID: clientId, CHESSCOM_CLIENT_SECRET: clientSecret } = config;
+  // Nobody could begin one, so this is not a proof of ours.
+  if (config.CHESSCOM_LINKING_STATUS !== "live" || !clientId) return failure("PROOF_INVALID");
+  const owner = await exchangeChesscomCode({
+    clientId,
+    clientSecret,
+    code: proof.code,
+    redirectUri: proof.redirectUri,
+    codeVerifier: proof.codeVerifier,
+    expectedNonce: proof.nonce,
+    tokenUrlOverride: config.CHESSCOM_TOKEN_URL,
+  });
+  if (!owner.ok) {
+    if (owner.reason !== "provider_unavailable") return refusedProof(context, link);
+    reportProviderFailure(owner.error, call.requestId);
+    return failure("PROVIDER_UNAVAILABLE");
+  }
+  const { subject, username } = owner;
+  const { answer } = await storeLink(context, link, {
+    account: { provider: "chesscom", providerAccountId: subject, displayName: username },
+    syncs: [{ scope: schema.CHESS_SCOPE, priorityTier: 0, nextSyncAt: sql`now()` }],
+    // Chess.com takes a code once, so there is nothing to remember.
+    useProof: () => Promise.resolve(true),
+    // The only way to follow a new name: the public API finds nobody by their number.
+    async onRelink(tx, accountId) {
+      await tx
+        .update(platformAccount)
+        .set({ displayName: username, rev: sql`${platformAccount.rev} + 1` })
+        .where(eq(platformAccount.id, accountId));
+      // A lease stays: gaming-ingest is then asking Chess.com, and nobody else may meanwhile.
+      await tx
+        .update(accountSync)
+        .set({
+          cursor: {},
+          priorityTier: 0,
+          // Null while the account is paused.
+          nextSyncAt: sql`case when ${accountSync.nextSyncAt} is not null then now() end`,
+        })
+        .where(eq(accountSync.platformAccountId, accountId));
+      return username;
+    },
+  });
+  return answer;
+}
+
 async function linkAccount(context: RpcContext, link: Input<"linkAccount">) {
   // Before the provider: it accepts a proof once, so a retry would fail there.
   const decided = await withGamingDb(context, (db) => findDecided(db, link));
@@ -320,8 +393,7 @@ async function linkAccount(context: RpcContext, link: Input<"linkAccount">) {
       ? await linkSteamAccount(context, link)
       : link.provider === "riot"
         ? await linkRiotAccount(context, link)
-        : // Nobody could begin a Chess.com link, so this is not a proof of ours.
-          failure("PROOF_INVALID"));
+        : await linkChesscomAccount(context, link));
   if (result.ok) {
     emitStructuredEvent({
       event: "link_completed",
@@ -460,13 +532,25 @@ function readSummaries(context: RpcContext, linkIds: string[]) {
         ...syncFields,
       })
       .from(platformAccount)
-      .leftJoin(accountSync, librarySync)
+      .leftJoin(
+        accountSync,
+        and(
+          eq(accountSync.platformAccountId, platformAccount.id),
+          // Each account has one of these at most.
+          inArray(accountSync.scope, ["library", schema.CHESS_SCOPE]),
+        ),
+      )
       .crossJoinLateral(totals)
       .where(inArray(platformAccount.linkId, linkIds));
     const riotIds = rows.filter(({ provider }) => provider === "riot").map(({ id }) => id);
-    if (riotIds.length === 0) return { rows, riotSyncs: [], ranks: null };
+    const chess = await readChess(
+      db,
+      rows.filter(({ provider }) => provider === "chesscom").map(({ id }) => id),
+    );
+    if (riotIds.length === 0) return { rows, chess, riotSyncs: [], ranks: null };
     return {
       rows,
+      chess,
       riotSyncs: await findRiotSyncs(db, riotIds),
       ranks: await readRanks(db, riotIds),
     };
@@ -512,7 +596,8 @@ async function getUserGamingSummary(
   const accounts = new Map(
     summaries.rows.map((row) => {
       const { linkId, provider, gameCount, totalPlaytimeMinutes, achievementsUnlocked } = row;
-      const hasTotals = row.lastSuccessAt !== null && row.sourceState !== "private";
+      const hasTotals =
+        provider === "steam" && row.lastSuccessAt !== null && row.sourceState !== "private";
       const account: GamingAccountDto = {
         linkId,
         provider,
@@ -522,6 +607,9 @@ async function getUserGamingSummary(
         steam: hasTotals ? { gameCount, totalPlaytimeMinutes, achievementsUnlocked } : null,
         topRanks: [],
         sync: toSyncDto(row, row, now),
+        ...(provider === "chesscom" && {
+          chess: row.sourceState === "visible" ? (summaries.chess.get(row.id) ?? null) : null,
+        }),
         ...(provider === "riot" ? describeRiotAccount(context, row, summaries, now) : null),
       };
       return [linkId, account] as const;

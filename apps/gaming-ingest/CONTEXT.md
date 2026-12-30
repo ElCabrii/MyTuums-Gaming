@@ -1,16 +1,18 @@
 # `apps/gaming-ingest`
 
 The private Worker that reads the providers for linked accounts: names, regions, ranks and matches
-from Riot, libraries and achievements from Steam, and the games they are from IGDB. It has
+from Riot, libraries and achievements from Steam, the games they are from IGDB, and ratings from Chess.com. It has
 no address and no RPC service. Only its queues, its Cron and its Workflow start it. What happens
-in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the-cron) and for
-[Riot](../../docs/architecture.md#reading-riot).
+in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the-cron), for
+[Riot](../../docs/architecture.md#reading-riot) and for
+[Chess.com](../../docs/architecture.md#reading-chesscom).
 
 | File                  | Owns                                                                           |
 | --------------------- | ------------------------------------------------------------------------------ |
 | `src/index.ts`        | the entrypoints: queues, Cron, the `RiotBackfill` Workflow, the Durable Object |
 | `src/messages.ts`     | what other Workers import: the queue message, the Workflow's input             |
-| `src/ingest.ts`       | one batch of a queue, and one minute of Riot's Cron                            |
+| `src/ingest.ts`       | one batch of a queue, and one minute of Riot's Cron and of Chess.com's         |
+| `src/chesscom.ts`     | one minute of Chess.com: the claim, the requests, and what is stored           |
 | `src/steam-cron.ts`   | one minute of Steam's: syncs, IGDB matches, and the deletions we promise       |
 | `src/achievements.ts` | which achievements of Steam are due, and their counts                          |
 | `src/testing.ts`      | what the tests of `gaming-api` import                                          |
@@ -46,16 +48,26 @@ in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the
 - **Background work never uses the last fifth of a limit.** It is for people who wait.
 - **A Workflow's step checks the account and both modes again.** Match IDs and counts are all that
   a step returns.
-- **`INGEST_MODE=paused` and `MAINTENANCE_MODE=writes-blocked` stop all reading of Riot.** Messages are
+- **`INGEST_MODE=paused` and `MAINTENANCE_MODE=writes-blocked` stop all reading of Riot and Chess.com.** Messages are
   taken off their queue, and their rows stay due. `writes-blocked` stops Steam's run too. `paused`
   leaves it the deletions.
-- **Both Crons share one trigger, Riot's first.** It only queues what is due, while Steam's run can
-  take minutes. Neither throws, so neither stops the other, and the next minute is a run of its own.
+- **All the Crons share one trigger: Riot's, Chess.com's, then Steam's.** The first only queues what is due,
+  the second takes about a minute at most, and the third can take several. None throws, so none stops
+  another, and the next minute is a run of its own.
+- **Chess.com is asked one thing at a time, by one run at a time.** `claimChess` gives nothing while any row
+  of the scope `chess` has a live lease. Never put it on a queue, and never call its client from elsewhere.
+- **Any failure of Chess.com ends its run**, except an answer that cannot be read. Only the account that
+  was asked about backs off, and the others lose their lease and stay due. A `Retry-After` holds for the
+  whole lane: the failed row keeps a lease, `QUEUED_LEASE`, until it is over.
+- **A Chess.com name can pass to somebody else.** So the first sync pins `player_id`, and a name that then
+  has another one counts as not found. That, a `404`, a `410` and a closed account all delete the
+  ratings and the rest of the numbers. Why an account was closed is never stored and never logged: it can
+  be an accusation of cheating.
 - **Two runs may overlap**, also those of two versions during a deploy. Every step claims its rows with
   a lease or `skip locked`, or deletes what is expired.
-- **Each claim names its scopes**: `RIOT_SYNC_SCOPES`, `STEAM_SYNC_SCOPES` or `ACHIEVEMENTS_SCOPE`. Each
+- **Each claim names its scopes**: `RIOT_SYNC_SCOPES`, `STEAM_SYNC_SCOPES`, `ACHIEVEMENTS_SCOPE` or `CHESS_SCOPE`. Each
   list has an index of its own, so no queue costs another anything.
-- **No connection stays open while Steam or IGDB is asked.** Claim, close, ask, then open another.
+- **No connection stays open while Steam, IGDB or Chess.com is asked.** Claim, close, ask, then open another.
 - **Take `game_external_id` rows in the text order of their IDs** (`byText`). Two writers could
   otherwise deadlock.
 - **A `429`, a `5xx`, a timeout or no network ends Steam for that run of the Cron.** Only the accounts
@@ -83,8 +95,8 @@ in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the
 - **A call for a game is sent with the key of that game.** `askRiot` takes the game and gives the client,
   so that a key and its count cannot come apart.
 - **Its secrets**: `DATABASE_URL`, `STEAM_WEB_API_KEY`, `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`, and `RIOT_LOL_API_KEY` with `RIOT_TFT_API_KEY`, or `RIOT_API_KEY` for a
-  game that has none. No key of Riot's sign-in or of the
-  opt-out, and no bucket.
+  game that has none. No key of a sign-in or of the
+  opt-out, and no bucket. Chess.com's public API needs no key.
 
 ## Commands
 

@@ -28,6 +28,9 @@ const SECRETS = {
   riotMatchId: "EUW1_7012345678",
   rsoCode: "dXJuOnBsYW50ZWQ6Y29kZTphYmNkZWZnaGlqa2xtbm9w",
   rsoToken: "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJwbGFudGVkIn0.c2lnbmF0dXJlLXBsYW50ZWQ",
+  // Why Chess.com closed an account can be an accusation of cheating.
+  chessStatus: "closed:fair_play_violations",
+  chessUrl: "https://api.chess.com/pub/player/planted_player/stats",
   databaseUrl: "postgresql://gaming_app:planted-password@db.example:6432/mytuums_gaming",
   sql: `select "display_name" from "platform_account" where "link_id" = $1`,
 };
@@ -148,6 +151,8 @@ describe("emitStructuredEvent", () => {
     "riot_ingest_failed",
     "riot_rate_limited",
     "riot_backfill_step",
+    "chess_sync_completed",
+    "chess_sync_failed",
     "opt_out_completed",
     "opt_out_replay_completed",
     "opt_out_replay_failed",

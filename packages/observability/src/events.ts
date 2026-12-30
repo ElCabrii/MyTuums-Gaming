@@ -16,6 +16,8 @@ const EVENTS = [
   "riot_ingest_failed",
   "riot_rate_limited",
   "riot_backfill_step",
+  "chess_sync_completed",
+  "chess_sync_failed",
   "opt_out_completed",
   "opt_out_replay_completed",
   "opt_out_replay_failed",
@@ -28,7 +30,15 @@ const LEVELS = ["info", "warn", "error"] as const;
 const SERVICES = ["gaming-api", "gaming-ingest", "stats-web"] as const;
 const CALLERS = ["core-app", "core-jobs", "stats-web"] as const;
 const PROVIDERS = ["steam", "riot", "igdb", "chesscom"] as const;
-const SYNC_SCOPES = ["profile", "library", "achievements", "riot_account", "lol", "tft"] as const;
+const SYNC_SCOPES = [
+  "profile",
+  "library",
+  "achievements",
+  "riot_account",
+  "lol",
+  "tft",
+  "chess",
+] as const;
 
 export type ObservabilityEventName = (typeof EVENTS)[number];
 export type ObservabilityService = (typeof SERVICES)[number];

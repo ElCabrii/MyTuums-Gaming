@@ -61,6 +61,9 @@ export function PrivacyPage(context: PageContext) {
               <Term name={m.privacy_data_riot_name(undefined, o)}>
                 {m.privacy_data_riot(undefined, o)}
               </Term>,
+              <Term name={m.privacy_data_chesscom_name(undefined, o)}>
+                {m.privacy_data_chesscom(undefined, o)}
+              </Term>,
               <Term name={m.privacy_data_you_name(undefined, o)}>
                 {m.privacy_data_you(undefined, o)}
               </Term>,
@@ -117,6 +120,10 @@ export function PrivacyPage(context: PageContext) {
                 <TextLink href="https://www.riotgames.com/en/privacy-notice">
                   {m.privacy_who_riot_link(undefined, o)}
                 </TextLink>
+                ,{" "}
+                <TextLink href="https://www.chess.com/legal/privacy">
+                  {m.privacy_who_chesscom_link(undefined, o)}
+                </TextLink>
                 .
               </Term>,
             ]}
@@ -135,6 +142,9 @@ export function PrivacyPage(context: PageContext) {
               </Term>,
               <Term name={m.privacy_keep_riot_name(undefined, o)}>
                 {m.privacy_keep_riot(undefined, o)}
+              </Term>,
+              <Term name={m.privacy_keep_chesscom_name(undefined, o)}>
+                {m.privacy_keep_chesscom(undefined, o)}
               </Term>,
               <Term name={m.privacy_keep_nonce_name(undefined, o)}>
                 {m.privacy_keep_nonce(undefined, o)}

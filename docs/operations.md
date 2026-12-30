@@ -31,26 +31,28 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 
 <!-- docs:check=worker-variables -->
 
-| Name                   | Worker                        | What it does                                                                            |
-| ---------------------- | ----------------------------- | --------------------------------------------------------------------------------------- |
-| `ENVIRONMENT`          | all                           | `development`, `test`, `preview` or `production`                                        |
-| `MAINTENANCE_MODE`     | `gaming-api`, `gaming-ingest` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers))             |
-| `INGEST_MODE`          | `gaming-api`, `gaming-ingest` | `on` or `paused`                                                                        |
-| `DATABASE_URL`         | `gaming-api`, `gaming-ingest` | secret: the app login on the pooled port `6432`, with `sslmode=require`                 |
-| `STEAM_WEB_API_KEY`    | `gaming-api`, `gaming-ingest` | secret, the same for both: the name of a new link, and the syncs                        |
-| `IGDB_CLIENT_ID`       | `gaming-ingest`               | secret, from a Twitch application of its own, not the one MyTuums uses                  |
-| `IGDB_CLIENT_SECRET`   | `gaming-ingest`               | secret, from the same application                                                       |
-| `RIOT_LINKING_STATUS`  | `gaming-api`, `stats-web`     | `coming-soon` or `live` ([when to change it](#open-riot-linking))                       |
-| `STATS_ORIGIN`         | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot sends people back after an opt-out |
-| `ACCESS_MODE`          | `stats-web`                   | `access` in preview, `public` in production                                             |
-| `ACCESS_TEAM_DOMAIN`   | `stats-web`                   | preview only: the Access team                                                           |
-| `ACCESS_AUDIENCE`      | `stats-web`                   | preview only: the audience tag of the Access application                                |
-| `PUBLIC_PROFILE_SCOPE` | `stats-web`                   | which profiles can be public at most: `sample` or `opted-in`                            |
-| `STEAM_LINKING_STATUS` | `stats-web`                   | `coming-soon` or `live` ([when to change it](#open-steam-linking))                      |
-| `RIOT_VERIFY_TOKEN`    | `stats-web`                   | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))                   |
+| Name                      | Worker                        | What it does                                                                            |
+| ------------------------- | ----------------------------- | --------------------------------------------------------------------------------------- |
+| `ENVIRONMENT`             | all                           | `development`, `test`, `preview` or `production`                                        |
+| `MAINTENANCE_MODE`        | `gaming-api`, `gaming-ingest` | `off` or `writes-blocked` ([freeze](#freeze-writes-or-pause-the-providers))             |
+| `INGEST_MODE`             | `gaming-api`, `gaming-ingest` | `on` or `paused`                                                                        |
+| `DATABASE_URL`            | `gaming-api`, `gaming-ingest` | secret: the app login on the pooled port `6432`, with `sslmode=require`                 |
+| `STEAM_WEB_API_KEY`       | `gaming-api`, `gaming-ingest` | secret, the same for both: the name of a new link, and the syncs                        |
+| `IGDB_CLIENT_ID`          | `gaming-ingest`               | secret, from a Twitch application of its own, not the one MyTuums uses                  |
+| `IGDB_CLIENT_SECRET`      | `gaming-ingest`               | secret, from the same application                                                       |
+| `RIOT_LINKING_STATUS`     | `gaming-api`, `stats-web`     | `coming-soon` or `live` ([when to change it](#open-riot-linking))                       |
+| `CHESSCOM_LINKING_STATUS` | `gaming-api`                  | `coming-soon` or `live` ([when to change it](#open-chesscom-linking))                   |
+| `STATS_ORIGIN`            | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot sends people back after an opt-out |
+| `ACCESS_MODE`             | `stats-web`                   | `access` in preview, `public` in production                                             |
+| `ACCESS_TEAM_DOMAIN`      | `stats-web`                   | preview only: the Access team                                                           |
+| `ACCESS_AUDIENCE`         | `stats-web`                   | preview only: the audience tag of the Access application                                |
+| `PUBLIC_PROFILE_SCOPE`    | `stats-web`                   | which profiles can be public at most: `sample` or `opted-in`                            |
+| `STEAM_LINKING_STATUS`    | `stats-web`                   | `coming-soon` or `live` ([when to change it](#open-steam-linking))                      |
+| `RIOT_VERIFY_TOKEN`       | `stats-web`                   | the text at `/riot.txt` ([how it is used](#prove-the-domain-to-riot))                   |
 
 `gaming-api` takes three more secrets once Riot linking is open: `RSO_CLIENT_ID`, `RSO_PRIVATE_KEY`
-and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)).
+and `PRIVACY_HMAC_KEY` ([how](#open-riot-linking)). Once Chess.com linking is open, it takes
+`CHESSCOM_CLIENT_ID`, and `CHESSCOM_CLIENT_SECRET` if Chess.com gave one ([how](#open-chesscom-linking)).
 
 `gaming-ingest` also takes the keys of Riot's API, as secrets. Riot gives
 [each game a key of its own](https://developer.riotgames.com/docs/faqs):
@@ -251,19 +253,19 @@ It first checks everything below. A dry run makes the same checks and changes no
 prints the commit, the CI results, the versions and modes that are live, and the migrations
 to run.
 
-| Check                                                                                                                                               | Preview     | Production |
-| --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------- |
-| the git tree is clean                                                                                                                               | stops       | stops      |
-| the commit is `main` on GitHub                                                                                                                      | not checked | stops      |
-| `Verify` and `Postgres suites` passed on exactly this commit                                                                                        | warns       | stops      |
-| writes are not frozen, or a flag says what to do                                                                                                    | stops       | stops      |
-| `MIGRATION_DATABASE_URL` opens the recorded database, as its migration login                                                                        | stops       | stops      |
-| every migration still to run is dated after those that already ran                                                                                  | stops       | stops      |
-| `gaming-api` and `stats-web` have the same `RIOT_LINKING_STATUS`                                                                                    | stops       | stops      |
-| `gaming-ingest` and `gaming-api` have their secrets: with `RIOT_LINKING_STATUS` on `live`, also the three of Riot's sign-in and a key for each game | stops       | stops      |
-| the EU bucket exists                                                                                                                                | stops       | stops      |
-| the four queues exist, in the EU                                                                                                                    | stops       | stops      |
-| `ACCESS_AUDIENCE` is set                                                                                                                            | stops       | not needed |
+| Check                                                                                                                                                                                                                    | Preview     | Production |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- | ---------- |
+| the git tree is clean                                                                                                                                                                                                    | stops       | stops      |
+| the commit is `main` on GitHub                                                                                                                                                                                           | not checked | stops      |
+| `Verify` and `Postgres suites` passed on exactly this commit                                                                                                                                                             | warns       | stops      |
+| writes are not frozen, or a flag says what to do                                                                                                                                                                         | stops       | stops      |
+| `MIGRATION_DATABASE_URL` opens the recorded database, as its migration login                                                                                                                                             | stops       | stops      |
+| every migration still to run is dated after those that already ran                                                                                                                                                       | stops       | stops      |
+| `gaming-api` and `stats-web` have the same `RIOT_LINKING_STATUS`                                                                                                                                                         | stops       | stops      |
+| `gaming-ingest` and `gaming-api` have their secrets: with `RIOT_LINKING_STATUS` on `live`, also the three of Riot's sign-in and a key for each game; with `CHESSCOM_LINKING_STATUS` on `live`, also `CHESSCOM_CLIENT_ID` | stops       | stops      |
+| the EU bucket exists                                                                                                                                                                                                     | stops       | stops      |
+| the four queues exist, in the EU                                                                                                                                                                                         | stops       | stops      |
+| `ACCESS_AUDIENCE` is set                                                                                                                                                                                                 | stops       | not needed |
 
 Then it builds, migrates the database, reads the live modes again, and deploys `gaming-ingest`,
 `gaming-api` and `stats-web`, in this order, each tagged with the commit. Whoever is sent to or called
@@ -292,10 +294,10 @@ wrangler file over the live modes, which ends a freeze.
 flag changes them, and a flag changes both Workers. While writes are frozen on one of them, a deploy
 without `--maintenance` stops. One that was never deployed starts with the modes of the other.
 
-| Flag                           | What stops                                                                                                                  | What goes on                                           |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, both Crons, and all reading of Riot | reading, and the public site                           |
-| `--ingest=paused`              | every call that a Cron, a queue or a backfill makes to Steam, IGDB or Riot, and a refresh that a person asks for            | linking, unlinking, the Cron's deletions, and opt-outs |
+| Flag                           | What stops                                                                                                                                | What goes on                                           |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, both Crons, and all reading of Riot and Chess.com | reading, and the public site                           |
+| `--ingest=paused`              | every call that a Cron, a queue or a backfill makes to Steam, IGDB, Riot or Chess.com, and a refresh that a person asks for               | linking, unlinking, the Cron's deletions, and opt-outs |
 
 `--maintenance=off` and `--ingest=on` end them. Keep a freeze short: it also stops the
 deletions that the privacy policy promises.
@@ -351,6 +353,13 @@ the same revision, a choice changes nothing here.
 **Never roll `gaming-ingest` alone back to a version from before Steam's Cron moved there.** Nobody would
 read Steam then, nor delete what is expired. Roll `gaming-api` back first, to a version from before the
 move too: its trigger is still there. The other way round is safe, and both sync Steam.
+
+**Once anyone has linked a Chess.com account, never roll MyTuums back to a version before `0.18.0`.** An older
+one refuses a whole answer over a provider that it does not know, so the Steam and Riot cards of that person
+vanish with it. `0.18.0` is therefore the rollback floor of MyTuums, and must be live in an environment before
+`CHESSCOM_LINKING_STATUS` is `live` there. Gaming itself has no such floor: rolled back below migration
+`0007_chesscom`, it still answers and still deletes everything on an unlink, but no longer syncs Chess.com
+or shows its numbers. Never narrow the two `CHECK` rules that `0007_chesscom` widened.
 
 **`gaming-ingest` cannot go back past a change of its Durable Object classes**, the one that created
 `RateLimitCoordinator` included
@@ -482,6 +491,38 @@ Back to `coming-soon`, in both files, stops new links and opt-outs, so a person 
 us to opt out. `PUBLIC_PROFILE_SCOPE` back to `sample` closes every public profile. Accounts that are
 linked stay. The Cron still finishes the journal as long as `PRIVACY_HMAC_KEY` is there.
 
+## Open Chess.com linking
+
+**Nothing of this may be done before Chess.com has given its permission in writing.** Its User Agreement of
+2026-03-25 needs that for what we do (sections 2.B, 2.D and 4D). Do all of it for preview, try it there, and
+then for production.
+
+Before any change:
+
+- [ ] Chess.com has given its written permission, and it covers storing and showing a member's statistics.
+- [ ] Chess.com has given an OAuth client, with the scopes `openid` and `profile` alone, and the return address
+      `/settings/gaming/callback/chesscom` of that MyTuums, letter for letter.
+- [ ] MyTuums `0.18.0` or newer is live in that environment ([why](#roll-back)), with its own part of the
+      sign-in.
+- [ ] The owner has approved the Chess.com texts of the privacy policy, in both languages.
+
+Then:
+
+- [ ] `CHESSCOM_CLIENT_ID` on `gaming-api`, with `wrangler secret put` as [the others](#5-the-secrets), and
+      `CHESSCOM_CLIENT_SECRET` if Chess.com gave one. Without it, PKCE alone protects the sign-in.
+- [ ] One pull request: `CHESSCOM_LINKING_STATUS` is `live` in `apps/gaming-api/wrangler.<environment>.jsonc`, and
+      `CHESSCOM_CLIENT_ID` is in its `secrets.required`; the test that pins `coming-soon`,
+      `apps/gaming-api/src/wrangler-config.test.ts`; the name in the table of [Configuration](#configuration);
+      and for production, the three `privacy_today_*` texts and `LEGAL_UPDATED` of `apps/stats-web`.
+- [ ] Deploy, and link an account of your own. Check what no test can
+      ([TRD.md](../TRD.md#open-questions), question 5): that `preferred_username` comes, that its lower case finds
+      the player, and that `sub` is the same at a second sign-in. If `sub` changes, stop: the design does not hold.
+- [ ] Compare the numbers with Chess.com, refresh, unlink, and check that the rows are gone.
+- [ ] For a day, look at `chess_sync_completed` and `chess_sync_failed` in the [logs](#logs), for a `403` or a `429`.
+
+Back to `coming-soon` stops new links. Accounts that are linked stay, and are still read. To stop that too,
+`--ingest=paused` works, but pauses Steam and Riot with it.
+
 ## Update Riot's names
 
 When a champion or a TFT set comes out, take their names from
@@ -505,19 +546,21 @@ The file holds only the names that an ID does not give. It is part of the Worker
 Each Worker writes one line per request, message or run to Cloudflare Workers Logs. No line holds an ID, a
 name, an address with its query, SQL or a secret ([why](security.md#logs)).
 
-| Event                                       | What it tells                                                                                                                                     |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `steam_cron_completed`                      | Steam's Cron, in `gaming-ingest`, is alive: one line a minute, with its failures. None while writes are frozen                                    |
-| `opt_out_replay_completed`                  | the Cron of `gaming-api` is alive: one line a minute. None while writes are frozen                                                                |
-| `opt_out_replay_failed`                     | the journal of opt-outs could not be carried out. It is tried again each minute                                                                   |
-| `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which                                                        |
-| `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                                                                                    |
-| `steam_sync_completed`                      | Steam was read. For `achievements`, `outcome` is `private` when Steam hides them, or `ok` with how many games were checked                        |
-| `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day                                                        |
-| `public_profile_served`                     | a page of a real player was served. `cacheHit` says whether it came from the cache                                                                |
-| `opt_out_completed`                         | someone came back from Riot to opt out. `outcome` is `done`, `expired` or `unavailable`. It never says whether the account was known              |
-| `riot_ingest_completed`                     | a sync ended, with how many matches it stored. With `operation` `schedule`, Riot's Cron is alive: one line a minute, with how many rows it queued |
-| `riot_ingest_failed`                        | Riot refused or was too slow, or something unexpected. The sync is tried again, later each time, up to a day                                      |
-| `riot_rate_limited`                         | Riot answered 429. `outcome` says whose limit it was. Often, it means that something else uses the key                                            |
-| `riot_backfill_step`                        | one step of a backfill: `ok`, `limited` or `stopped`                                                                                              |
-| `db_query_failed`, `db_slow_query`          | a query that failed, or took half a second or more                                                                                                |
+| Event                                       | What it tells                                                                                                                                               |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `steam_cron_completed`                      | Steam's Cron, in `gaming-ingest`, is alive: one line a minute, with its failures. None while writes are frozen                                              |
+| `opt_out_replay_completed`                  | the Cron of `gaming-api` is alive: one line a minute. None while writes are frozen                                                                          |
+| `opt_out_replay_failed`                     | the journal of opt-outs could not be carried out. It is tried again each minute                                                                             |
+| `environment_mismatch`                      | a wrong database, login or caller. Nothing is served until it is fixed; `check` says which                                                                  |
+| `rpc_failed`, `stats_request_failed`        | something unexpected, with the class and the code of the error                                                                                              |
+| `steam_sync_completed`                      | Steam was read. For `achievements`, `outcome` is `private` when Steam hides them, or `ok` with how many games were checked                                  |
+| `provider_call_failed`, `steam_sync_failed` | Steam or IGDB refused or was too slow. A sync is tried again, later each time, up to a day                                                                  |
+| `public_profile_served`                     | a page of a real player was served. `cacheHit` says whether it came from the cache                                                                          |
+| `opt_out_completed`                         | someone came back from Riot to opt out. `outcome` is `done`, `expired` or `unavailable`. It never says whether the account was known                        |
+| `riot_ingest_completed`                     | a sync ended, with how many matches it stored. With `operation` `schedule`, Riot's Cron is alive: one line a minute, with how many rows it queued           |
+| `riot_ingest_failed`                        | Riot refused or was too slow, or something unexpected. The sync is tried again, later each time, up to a day                                                |
+| `riot_rate_limited`                         | Riot answered 429. `outcome` says whose limit it was. Often, it means that something else uses the key                                                      |
+| `riot_backfill_step`                        | one step of a backfill: `ok`, `limited` or `stopped`                                                                                                        |
+| `chess_sync_completed`                      | a run of the Cron read Chess.com. `count` says how many accounts. None in a minute without a due one                                                        |
+| `chess_sync_failed`                         | Chess.com refused or was too slow, or something unexpected. That run ends, and the account is tried again later. A `403` or a `429` that lasts needs a look |
+| `db_query_failed`, `db_slow_query`          | a query that failed, or took half a second or more                                                                                                          |

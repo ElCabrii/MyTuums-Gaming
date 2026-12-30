@@ -50,6 +50,7 @@ transaction, and its locks would stay ([set them once](operations.md#2-the-time-
 | `account_sync_steam_due_idx`, only due Steam scopes   | the queue of Steam's Cron                       |
 | `account_sync_achievements_due_idx`, only that scope  | the queue of Steam achievements                 |
 | `account_sync_riot_due_idx`, only due Riot scopes     | the queue of Riot's Cron                        |
+| `account_sync_chess_due_idx`, only due Chess.com rows | the lane of Chess.com                           |
 | `account_sync_private_since_idx`, only private ones   | libraries whose seven days may be over          |
 | `match_started_at_idx`                                | the deletion of matches after 13 months         |
 | `match_participant_account_idx`                       | the matches of an account, newest first         |
@@ -98,6 +99,9 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
   `STEAM_SYNC_SCOPES`. Their row is due when a library sync ends, and null again once every game is
   counted. It exists only after a first consent. Turning achievements off resets it, because the app
   login may not delete it.
+- **Chess.com has a scope and an index of its own**, `CHESS_SCOPE`. Its claim gives nothing while any of its rows
+  has a live lease, so one run at a time reads it. Two claims at the same moment are kept apart by
+  `pg_try_advisory_xact_lock`: the second one does not wait, it ends.
 - **A Riot row that waits in a queue has the lease `queued`**, for 15 minutes. The consumer that
   takes it puts a lease of its own there.
 - **It is null while an account is paused or its sync is off**, which keeps the row out of the
@@ -153,14 +157,14 @@ repair this database instead.
 `packages/db/src/grants.ts` gives `gaming_app` these rights and takes back all others at every
 deploy. A new table does not compile until it has its line there. A cascade needs no right.
 
-| Tables                                                                                     | Read | Add | Change | Delete |
-| ------------------------------------------------------------------------------------------ | ---- | --- | ------ | ------ |
-| `environment_identity`                                                                     | yes  |     |        |        |
-| `privacy_epoch`                                                                            | yes  |     | yes    |        |
-| `game_title`                                                                               | yes  | yes |        |        |
-| `game_external_id`, `account_sync`                                                         | yes  | yes | yes    |        |
-| `ended_link`, `openid_nonce`, `match`, `suppression`                                       | yes  | yes |        | yes    |
-| `platform_account`, `game_ownership`, `match_participant`, `current_rank`, `rank_snapshot` | yes  | yes | yes    | yes    |
+| Tables                                                                                                     | Read | Add | Change | Delete |
+| ---------------------------------------------------------------------------------------------------------- | ---- | --- | ------ | ------ |
+| `environment_identity`                                                                                     | yes  |     |        |        |
+| `privacy_epoch`                                                                                            | yes  |     | yes    |        |
+| `game_title`                                                                                               | yes  | yes |        |        |
+| `game_external_id`, `account_sync`, `chess_profile`                                                        | yes  | yes | yes    |        |
+| `ended_link`, `openid_nonce`, `match`, `suppression`                                                       | yes  | yes |        | yes    |
+| `platform_account`, `game_ownership`, `match_participant`, `current_rank`, `rank_snapshot`, `chess_rating` | yes  | yes | yes    | yes    |
 
 A rollback keeps the newest rights. So take one away only when the version before does not use it
 either.
@@ -183,6 +187,21 @@ An account that still has matches cannot be deleted: the foreign key has no casc
 cascade would leave matches that belong to nobody. `detachMatches` goes first. It deletes each match
 with no other linked player, and the account's row in the rest. `deleteExpiredHistory`
 deletes what is older than 13 months, a batch at a time. The Cron of `gaming-ingest` calls it.
+
+## The tables of Chess.com
+
+`apps/gaming-ingest` writes both, and a cascade deletes them with the account.
+
+- **`chess_profile`** has one row per account: title, league, two puzzle scores, and `player_id`, which stays
+  even when the player is gone, or the next owner of the name would pass for them.
+- **`chess_rating`** has one row for each way of playing that has a rating.
+
+Both hold the latest reading and no date, so nothing in them has to expire.
+
+`0007_chesscom` also widens the `CHECK` rules of `account_sync.scope` and `platform_account.provider`. Never
+narrow them again: a rollback leaves rows behind that need them. `game_title.has_stats` is unused, but was
+not dropped with it. Drizzle names every column when it inserts, so the `gaming-api` before the drop could
+store no new game. That takes two releases: out of the schema first, then the drop.
 
 ## Phase 1B: ready for partitions
 

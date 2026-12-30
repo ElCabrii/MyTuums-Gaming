@@ -164,7 +164,8 @@ export function reportFailure(
     requestId,
     scope,
     operation,
-  }: { requestId?: string; scope?: RiotSyncMessage["scope"]; operation: string },
+  }: { requestId?: string; scope?: RiotSyncMessage["scope"] | "chess"; operation: string },
+  name: "riot_ingest_failed" | "chess_sync_failed" = "riot_ingest_failed",
 ): void {
   const event = { service: "gaming-ingest", requestId, scope } as const;
   if (cause instanceof EnvironmentMismatchError) {
@@ -173,14 +174,14 @@ export function reportFailure(
   } else if (cause instanceof ProviderError) {
     emitStructuredEvent({
       ...event,
-      event: "riot_ingest_failed",
+      event: name,
       level: "warn",
-      provider: "riot",
+      provider: cause.provider,
       operation: cause.operation,
       outcome: cause.code,
       status: cause.status,
     });
   } else {
-    reportBackendFailure({ ...event, event: "riot_ingest_failed", operation }, cause);
+    reportBackendFailure({ ...event, event: name, operation }, cause);
   }
 }

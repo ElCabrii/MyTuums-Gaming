@@ -41,7 +41,8 @@ export default {
     return new Response(null, { status: 404 });
   },
   async scheduled(_controller, env) {
-    // Riot first: it only queues what is due, while Steam's syncs can take minutes. Neither throws.
+    // Riot only queues what is due, Chess.com takes under a minute, and Steam's syncs can take
+    // several. So in that order. None of them throws.
     await runCron(env, bindingsOf(env));
     await runSteamCron(env);
   },
