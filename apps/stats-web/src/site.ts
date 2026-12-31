@@ -6,7 +6,7 @@ export const MYTUUMS_REGISTER = `${MYTUUMS_ORIGIN}/register`;
 /** Its first tab has the gaming accounts. */
 export const MYTUUMS_SETTINGS = `${MYTUUMS_ORIGIN}/settings/account`;
 export const CONTACT_EMAIL = "contact@mytuums.com";
-export const LEGAL_UPDATED = "2026-12-30T00:00:00.000Z";
+export const LEGAL_UPDATED = "2026-12-31T00:00:00.000Z";
 
 /**
  * Riot's required notice, word for word from developer.riotgames.com/policies/general
