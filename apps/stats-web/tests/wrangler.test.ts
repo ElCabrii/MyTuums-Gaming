@@ -9,7 +9,6 @@ describe.each([
     environment: "preview",
     host: "preview-stats.mytuums.com",
     access: "access",
-    scope: "opted-in",
     steam: "live",
     // The Worker checks Access, so no file may be served without it.
     isWorkerFirst: true,
@@ -18,12 +17,11 @@ describe.each([
     environment: "production",
     host: "stats.mytuums.com",
     access: "public",
-    scope: "sample",
     steam: "live",
     // Files skip the Worker in Frankfurt and take their headers from public/_headers.
     isWorkerFirst: false,
   },
-])("wrangler.$environment.jsonc", ({ environment, host, access, scope, steam, isWorkerFirst }) => {
+])("wrangler.$environment.jsonc", ({ environment, host, access, steam, isWorkerFirst }) => {
   const config = read(`wrangler.${environment}.jsonc`);
 
   it("serves one host, with the Worker in Frankfurt", () => {
@@ -43,12 +41,12 @@ describe.each([
       ENVIRONMENT: environment,
       STATS_ORIGIN: `https://${host}`,
       ACCESS_MODE: access,
-      PUBLIC_PROFILE_SCOPE: scope,
+      PUBLIC_PROFILE_SCOPE: "opted-in",
       STEAM_LINKING_STATUS: steam,
       // Until Riot approves its sign-in.
       RIOT_LINKING_STATUS: "coming-soon",
       // It opens in all three Workers together.
-      FACEIT_LINKING_STATUS: environment === "preview" ? "live" : "coming-soon",
+      FACEIT_LINKING_STATUS: "live",
     });
   });
 

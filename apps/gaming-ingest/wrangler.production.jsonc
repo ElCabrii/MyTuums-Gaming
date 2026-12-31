@@ -59,14 +59,19 @@
     // `wrangler deploy`: it would write these over the live ones and end a freeze.
     "MAINTENANCE_MODE": "off",
     "INGEST_MODE": "on",
-    // "live" in the three Workers together, once FACEIT has given us its clients and its key. It then
-    // needs the secret FACEIT_API_KEY.
-    "FACEIT_LINKING_STATUS": "coming-soon",
+    // The same in all three Workers, which the deploy checks. "live" needs the secret FACEIT_API_KEY.
+    "FACEIT_LINKING_STATUS": "live",
   },
   // Riot's API needs keys too: one for each game, or RIOT_API_KEY for both. This list cannot say
   // "or", so the deploy checks them (packages/db/scripts/deploy.ts).
   "secrets": {
-    "required": ["DATABASE_URL", "STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"],
+    "required": [
+      "DATABASE_URL",
+      "STEAM_WEB_API_KEY",
+      "IGDB_CLIENT_ID",
+      "IGDB_CLIENT_SECRET",
+      "FACEIT_API_KEY",
+    ],
   },
   "observability": {
     "enabled": true,

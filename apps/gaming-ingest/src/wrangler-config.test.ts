@@ -37,7 +37,7 @@ test.each([
       MAINTENANCE_MODE: "off",
       INGEST_MODE: "on",
       // FACEIT opens here together with gaming-api and stats-web.
-      FACEIT_LINKING_STATUS: environment === "production" ? "coming-soon" : "live",
+      FACEIT_LINKING_STATUS: "live",
     },
     observability: {
       redact_query_string: true,
@@ -48,9 +48,10 @@ test.each([
   // No key of Riot's sign-in or of the opt-out, and no bucket.
   // Hosted, the deploy says which keys of Riot are needed: one for each game, or one for both.
   const riot = environment === "development" ? ["RIOT_API_KEY"] : [];
-  const faceit = environment === "production" ? [] : ["FACEIT_API_KEY"];
   const steam = ["STEAM_WEB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET"];
-  expect(config.secrets).toEqual({ required: ["DATABASE_URL", ...steam, ...riot, ...faceit] });
+  expect(config.secrets).toEqual({
+    required: ["DATABASE_URL", ...steam, ...riot, "FACEIT_API_KEY"],
+  });
   expect(config.r2_buckets).toEqual([]);
   expect(config.routes ?? []).toEqual([]);
   if (environment === "development") return;

@@ -41,21 +41,22 @@ test.each([
   if (environment === "development") return;
   expect(config.vars).toMatchObject({
     RIOT_LINKING_STATUS: "coming-soon",
-    FACEIT_LINKING_STATUS: environment === "preview" ? "live" : "coming-soon",
+    FACEIT_LINKING_STATUS: "live",
     STATS_ORIGIN: unstable_readConfig({
       config: fileURLToPath(new URL(`../../stats-web/${file}`, import.meta.url).href),
     }).vars.STATS_ORIGIN,
   });
   expect(Object.keys(config.vars)).toHaveLength(6);
-  // Those of Riot and FACEIT only once their sign-in opens, or no deploy could pass before that.
-  const faceit = [
-    "FACEIT_CLIENT_ID",
-    "FACEIT_CLIENT_SECRET",
-    "FACEIT_OPT_OUT_CLIENT_ID",
-    "FACEIT_OPT_OUT_CLIENT_SECRET",
-    "PRIVACY_HMAC_KEY",
-  ];
+  // Those of Riot only once its sign-in opens, or no deploy could pass before that.
   expect(config.secrets).toEqual({
-    required: ["DATABASE_URL", "STEAM_WEB_API_KEY", ...(environment === "preview" ? faceit : [])],
+    required: [
+      "DATABASE_URL",
+      "STEAM_WEB_API_KEY",
+      "FACEIT_CLIENT_ID",
+      "FACEIT_CLIENT_SECRET",
+      "FACEIT_OPT_OUT_CLIENT_ID",
+      "FACEIT_OPT_OUT_CLIENT_SECRET",
+      "PRIVACY_HMAC_KEY",
+    ],
   });
 });

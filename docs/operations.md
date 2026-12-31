@@ -499,7 +499,7 @@ linked stay. The Cron still finishes the journal as long as `PRIVACY_HMAC_KEY` i
 
 ## Open FACEIT linking
 
-FACEIT is built. The files of preview say `live`, and those of production `coming-soon`. Do this for preview, try it there, and then for production. The status of `stats-web` opens the
+FACEIT is built. The files of preview and of production say `live`, and a deploy opens it. Do this for preview, try it there, and then for production. The status of `stats-web` opens the
 pages of CS2 and the opt-out, and names FACEIT on the home page and in the terms. The privacy notice describes FACEIT already, and
 stops saying that its linking is closed. People must be able to opt out from the first link on. The deploy replaces `stats-web` last, so **nobody links before it has ended**:
 MyTuums offers FACEIT only after that.
@@ -541,8 +541,8 @@ Then:
 - [ ] Link an account of your own in MyTuums. Within two minutes, look for `faceit_sync_completed` with a `count` in the
       [logs](#logs), and for no `faceit_sync_failed`. A `status` of 403 can mean that FACEIT blocks Cloudflare's addresses.
 - [ ] Preview only: look at the `Cache-Control` and `ratelimit-*` headers of the Data API. The terms forbid keeping an answer
-      longer than its cache header says. If one is short, **decide again before production opens**
-      ([open question 5](../TRD.md#open-questions)).
+      longer than its cache header says. If one is short, **decide again before production opens**. On 2026-12-31 there was
+      no `Cache-Control` at all, and the limit was 20 requests a second ([question 5](../TRD.md#open-questions)).
 - [ ] Make the profile public, open it at `/cs2/<nickname>` in the exact case, open one of its matches, and refresh it.
 - [ ] Read `/legal/privacy`, `/legal/terms` and `/opt-out` in both languages: each names FACEIT, and
       the first no longer says that its linking is closed.
@@ -578,7 +578,7 @@ it goes, in this order:
 
 4. **Keep the opt-outs, unless FACEIT will never come back.** They are hashes that protect whoever opted out, in the
    database and in the journal. To delete them too, sign in to wrangler and add `--forget-opt-outs` to both commands. This part reaches the bucket
-   through wrangler, and has not been tried on a hosted one yet: look at the counts first. If it fails, delete the prefix
+   through wrangler, and was tried on the hosted one of preview on 2026-12-31, not on that of production: look at the counts first. If it fails, delete the prefix
    `opt-out/faceit/` of the `state` bucket in the dashboard, then run the script again.
 5. **Check.** Run it once more without `--apply`: every count is 0. The [logs](#logs) show no `faceit_sync_completed`.
 6. Take the names of FACEIT's secrets out of `secrets.required` of both Workers and deploy. Then delete the
