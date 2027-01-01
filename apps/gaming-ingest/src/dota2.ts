@@ -33,6 +33,8 @@ const BUDGET_MS = 40_000;
 /** What one account may take of a run, so that a first sync does not keep the others waiting. */
 const MATCHES_PER_TURN = 20;
 const MATCHES_AT_FIRST = 50;
+/** How long after its start a match that Valve lists and does not give is asked for again. */
+const MISSING_FOR_MS = 60 * 60_000;
 /** Valve goes back 500 matches, and most of them can be events. */
 const PAGES = 5;
 /** Unranked, turbo included, and ranked. Not events, bots, practice or the lobby of new players. */
@@ -70,7 +72,11 @@ const cursorSchema = z.object({ lastMatchId: z.int().positive() });
 const markOf = ({ cursor }: Pick<Claim, "cursor">) =>
   cursorSchema.safeParse(cursor).data?.lastMatchId ?? 0;
 
-/** The matches still to read, oldest first. Null when the player shares none. */
+/**
+ * The matches still to read, oldest first. Null when the player shares none.
+ * shortcut: a match has its number from its start, so one that its player abandoned, and that ends after
+ * their next one was read, is never read; look a few hours back from the mark once somebody misses one.
+ */
 async function findNew(
   ask: Ask,
   steam: Dota2ApiClient,
@@ -97,7 +103,7 @@ type Row = Dota2Match & { heroName: string };
 interface Reading {
   isPrivate: boolean;
   rows: Row[];
-  /** The newest match that was asked for, whether or not it could be read. */
+  /** The newest match that is done with, whether or not it could be read. */
   mark: number;
   hasMore: boolean;
 }
@@ -117,6 +123,12 @@ async function read(
   const names = await heroes(ask);
   for (const entry of entries.slice(0, MATCHES_PER_TURN)) {
     const match = await ask(() => steam.getDota2Match(claim.playerId, entry));
+    if (match === "missing") {
+      // `hasMore` stays, so the next run asks again.
+      if (Date.now() - entry.startedAt.getTime() < MISSING_FOR_MS) return;
+      reading.mark = entry.matchId;
+      continue;
+    }
     reading.mark = entry.matchId;
     // A hero of 0 is someone who never picked one.
     if (match && match.heroId > 0) {
@@ -176,7 +188,7 @@ const ABOUT_ONE_ACCOUNT: ReadonlySet<string> = new Set(["BAD_RESPONSE", "TOO_LAR
 export async function syncDota2(run: Dota2Run, steam: Dota2ApiClient): Promise<void> {
   const { requestId, pauseMs = CALL_EVERY_MS } = run;
   const started = Date.now();
-  const claims = await inDb(run, lane.claim);
+  const claims = await inDb(run, (db) => db.transaction(lane.claim));
   const [first] = claims;
   if (!first) return;
   const ask = createPace(pauseMs);
@@ -205,6 +217,13 @@ export async function syncDota2(run: Dota2Run, steam: Dota2ApiClient): Promise<v
         const isTheirs = error instanceof ProviderError;
         const code = isTheirs ? error.code : (safeErrorDetails(error).dbCode ?? "INTERNAL");
         const pauseSeconds = isTheirs ? pauseSecondsOf(error) : 0;
+        if (isTheirs && error.operation === "GetHeroes") {
+          // The fault of no account, and a match without the name of its hero would stay so for good.
+          if (pauseSeconds > 0) {
+            await inDb(run, (db) => lane.pause(db, claim.accountId, pauseSeconds));
+          }
+          break;
+        }
         await inDb(run, (db) =>
           lane.storeFailure(db, claim, code, pauseSeconds, (tx) =>
             isTheirs ? storeMatches(tx, claim, reading) : {},

@@ -1,5 +1,8 @@
--- drizzle-kit wrote these statements and put account_sync first. platform_account goes first instead: a
--- request locks it before account_sync, and the other order ends in a deadlock with one that runs now.
+-- drizzle-kit wrote these statements and put account_sync first. platform_account goes first instead,
+-- because every request locks the two in that order, and the other one can deadlock with any of them.
+-- One window is left: once a minute, the claim in gaming-ingest's lane.ts reads account_sync and, one
+-- round trip later, platform_account. If that meets this migration, Postgres can end it with 40P01,
+-- which undoes all of it: run the deploy again.
 ALTER TABLE "platform_account" ADD COLUMN "sync_dota2" boolean DEFAULT false NOT NULL;
 --> statement-breakpoint
 CREATE TABLE "dota2_match" (

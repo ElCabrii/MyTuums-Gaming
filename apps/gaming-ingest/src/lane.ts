@@ -37,50 +37,48 @@ export function createLane(scope: "faceit" | "dota2", limit: number, isOn: SQL) 
   const isScope = eq(accountSync.scope, scope);
 
   /** Nothing while any row has a live lease: another run still reads, or we were asked to wait. */
-  function claim(db: Database) {
+  async function claim(tx: Transaction) {
     const leaseId = newId();
-    return db.transaction(async (tx) => {
-      const { rows } = await tx.execute<{ is_mine: boolean }>(
-        sql`select pg_try_advisory_xact_lock(hashtextextended(${`${scope}-lane`}, 0)) as is_mine`,
-      );
-      if (!rows[0]?.is_mine) return [];
-      const reading = await tx.$count(
-        accountSync,
-        and(isScope, gt(accountSync.leaseUntil, sql`now()`)),
-      );
-      if (reading > 0) return [];
-      const due = await tx
-        .select({
-          accountId: platformAccount.id,
-          playerId: platformAccount.providerAccountId,
-          rev: platformAccount.rev,
-          failures: accountSync.failures,
-          sourceState: accountSync.sourceState,
-          priorityTier: accountSync.priorityTier,
-          cursor: accountSync.cursor,
-        })
-        .from(accountSync)
-        .innerJoin(platformAccount, eq(platformAccount.id, accountSync.platformAccountId))
-        .where(
-          and(
-            isScope,
-            lte(accountSync.nextSyncAt, sql`now()`),
-            or(isNull(accountSync.leaseUntil), lt(accountSync.leaseUntil, sql`now()`)),
-            eq(platformAccount.paused, false),
-            isOn,
-          ),
-        )
-        .orderBy(asc(accountSync.priorityTier), asc(accountSync.nextSyncAt))
-        .limit(limit)
-        .for("update", { of: accountSync, skipLocked: true });
-      if (due.length === 0) return [];
-      const accountIds = due.map(({ accountId }) => accountId);
-      await tx
-        .update(accountSync)
-        .set({ leaseId, leaseUntil: LEASE_END })
-        .where(and(isScope, inArray(accountSync.platformAccountId, accountIds)));
-      return due.map((row) => ({ ...row, leaseId }));
-    });
+    const { rows } = await tx.execute<{ is_mine: boolean }>(
+      sql`select pg_try_advisory_xact_lock(hashtextextended(${`${scope}-lane`}, 0)) as is_mine`,
+    );
+    if (!rows[0]?.is_mine) return [];
+    const reading = await tx.$count(
+      accountSync,
+      and(isScope, gt(accountSync.leaseUntil, sql`now()`)),
+    );
+    if (reading > 0) return [];
+    const due = await tx
+      .select({
+        accountId: platformAccount.id,
+        playerId: platformAccount.providerAccountId,
+        rev: platformAccount.rev,
+        failures: accountSync.failures,
+        sourceState: accountSync.sourceState,
+        priorityTier: accountSync.priorityTier,
+        cursor: accountSync.cursor,
+      })
+      .from(accountSync)
+      .innerJoin(platformAccount, eq(platformAccount.id, accountSync.platformAccountId))
+      .where(
+        and(
+          isScope,
+          lte(accountSync.nextSyncAt, sql`now()`),
+          or(isNull(accountSync.leaseUntil), lt(accountSync.leaseUntil, sql`now()`)),
+          eq(platformAccount.paused, false),
+          isOn,
+        ),
+      )
+      .orderBy(asc(accountSync.priorityTier), asc(accountSync.nextSyncAt))
+      .limit(limit)
+      .for("update", { of: accountSync, skipLocked: true });
+    if (due.length === 0) return [];
+    const accountIds = due.map(({ accountId }) => accountId);
+    await tx
+      .update(accountSync)
+      .set({ leaseId, leaseUntil: LEASE_END })
+      .where(and(isScope, inArray(accountSync.platformAccountId, accountIds)));
+    return due.map((row) => ({ ...row, leaseId }));
   }
 
   /**
@@ -119,7 +117,11 @@ export function createLane(scope: "faceit" | "dota2", limit: number, isOn: SQL) 
    * shortcut: unlinking the account that holds it ends the pause; keep it in a row of its own if a
    * provider ever minds the one request that then comes too early.
    */
-  async function pause(tx: Transaction, accountId: string, seconds: number): Promise<void> {
+  async function pause(
+    tx: Pick<Database, "select" | "update">,
+    accountId: string,
+    seconds: number,
+  ): Promise<void> {
     const holder = tx
       .select({ id: accountSync.platformAccountId })
       .from(accountSync)
@@ -165,5 +167,5 @@ export function createLane(scope: "faceit" | "dota2", limit: number, isOn: SQL) 
       .set({ leaseId: null, leaseUntil: null })
       .where(and(isScope, eq(accountSync.leaseId, leaseId)));
 
-  return { claim, finish, storeFailure, release };
+  return { claim, finish, pause, storeFailure, release };
 }

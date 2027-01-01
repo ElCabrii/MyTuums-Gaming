@@ -29,11 +29,10 @@ const OFFSETS = [0, 100, 200];
 type FaceitRun = Pick<Run, "config" | "requestId">;
 const lane = createLane(FACEIT_SCOPE, CLAIMS_PER_RUN, eq(platformAccount.syncLibrary, true));
 
-/** With the end of the last map we hold of each. */
-export async function claimFaceit(db: Database) {
-  const claims = await lane.claim(db);
+async function claimWithLastMaps(tx: Transaction) {
+  const claims = await lane.claim(tx);
   if (claims.length === 0) return [];
-  const lastMaps = await db
+  const lastMaps = await tx
     .select({ accountId: cs2Match.platformAccountId, finishedAt: max(cs2Match.finishedAt) })
     .from(cs2Match)
     .where(
@@ -46,6 +45,8 @@ export async function claimFaceit(db: Database) {
   const lastMapOf = new Map(lastMaps.map((it) => [it.accountId, it.finishedAt]));
   return claims.map((row) => ({ ...row, lastMap: lastMapOf.get(row.accountId) ?? null }));
 }
+/** With the end of the last map we hold of each. When that cannot be read, nothing is claimed. */
+export const claimFaceit = (db: Database) => db.transaction(claimWithLastMaps);
 type Claim = Awaited<ReturnType<typeof claimFaceit>>[number];
 
 interface Reading {

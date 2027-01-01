@@ -47,7 +47,7 @@ import {
   sql,
   type AnyColumn,
 } from "drizzle-orm";
-import type { PgInsertValue } from "drizzle-orm/pg-core";
+import { alias, type PgInsertValue } from "drizzle-orm/pg-core";
 import type * as z from "zod";
 import { chooseScope } from "./consents.js";
 import { faceitSignInOf, riotSignInOf, type GamingEnv } from "./config.js";
@@ -536,6 +536,8 @@ const librarySync = and(
   eq(accountSync.scope, "library"),
 );
 
+const dota2Sync = alias(accountSync, "dota2_sync");
+
 /** The one row that says how a Steam or a FACEIT account is doing. A Riot account has several. */
 const mainSync = and(
   eq(accountSync.platformAccountId, platformAccount.id),
@@ -821,12 +823,27 @@ async function getSteamLibrary(context: RpcContext, query: Input<"getSteamLibrar
 
   return withGamingDb(context, async (db) => {
     const [account] = await db
-      .select({ id: platformAccount.id, ...accountState, ...syncFields })
+      .select({
+        id: platformAccount.id,
+        ...accountState,
+        ...syncFields,
+        dota2RefreshAt: dota2Sync.lastManualRefreshAt,
+      })
       .from(platformAccount)
       .innerJoin(accountSync, librarySync)
+      .leftJoin(
+        dota2Sync,
+        and(
+          eq(dota2Sync.platformAccountId, platformAccount.id),
+          eq(dota2Sync.scope, DOTA2_SCOPE),
+          isNotNull(dota2Sync.nextSyncAt),
+        ),
+      )
       .where(and(eq(platformAccount.linkId, query.linkId), eq(platformAccount.provider, "steam")));
     if (!account) return failure("NOT_FOUND");
-    const sync = toSyncDto(account, account, new Date());
+    // A refresh can have marked Dota 2 alone, and the account has one wait.
+    const dota2 = { ...account, lastManualRefreshAt: account.dota2RefreshAt };
+    const sync = toSyncDto(account, account, new Date(), [account, dota2]);
     if (account.sourceState === "private") return success({ items: [], nextCursor: null, sync });
 
     const rows = await findLibraryPage(db, account.id, query, after);

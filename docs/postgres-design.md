@@ -111,7 +111,7 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
 - **FACEIT has one reader.** Its claim takes `pg_try_advisory_xact_lock`, and nothing while any of its rows has a
   live lease. A pause that FACEIT asks for is such a lease too.
 - **Dota 2 has one reader of its own**, by the same code and with the scope `DOTA2_SCOPE`. Like that of achievements, its row exists
-  only after a first consent, and turning Dota 2 off resets it. `cursor` holds the newest match that was read.
+  only after a first consent, and turning Dota 2 off resets it. `cursor` holds the newest match that is done with.
 - **It is null while an account is paused or its sync is off**, which keeps the row out of the
   index and out of the queue.
 - **Resuming sets it to a day after the last success**, or to now if there was none. When the

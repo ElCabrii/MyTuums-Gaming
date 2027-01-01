@@ -77,9 +77,12 @@ and for [Dota 2](../../docs/architecture.md#reading-dota-2).
   part, 43,200 a day, and every call goes through `ask`, which counts.
 - **Nothing asks Valve for a match without `sync_dota2`**, or while `DOTA2_STATUS` is not `live`. `gaming-api` deletes the rows and ends
   the lease when it is turned off.
-- **Dota 2's matches are read from the oldest to the newest**, and `cursor.lastMatchId` is the last one that was asked for. So a
-  run that is cut off loses nothing, and one that cannot be read never blocks the account. What was read is stored before a
-  failure is.
+- **Dota 2's matches are read from the oldest to the newest**, and `cursor.lastMatchId` is the last one that is done with. So a
+  run that is cut off loses nothing, and what was read is stored before a failure is. A match that Valve does not give is asked for
+  again until an hour after its start, and then passed over, like one of 0 seconds or without the player. **The player's own line
+  that cannot be read is never passed over**: it fails the account, loudly, because Valve has then changed its answer.
+- **Without the names of the heroes a run of Dota 2 ends, and marks no account.** A match is never changed, so one stored without
+  its name would stay so.
 - **Only `status: 15` erases stored matches of Dota 2.** Any other odd answer is a failure.
 - **Dota 2's sync never raises `platform_account.rev`.** The library sync drops its answer when it has moved.
 - **No connection stays open while Steam, FACEIT or IGDB is asked.** Claim, close, ask, then open another.

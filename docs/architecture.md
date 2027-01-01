@@ -290,12 +290,15 @@ lease and pause.
    match is broken, so it is asked for by its sequence number. That number means "start at": when the match is not there,
    Valve gives the next one, of strangers. So its ID is checked, and the player's line is found by their account number. The other lines are
    dropped at once.
-3. **The names of the heroes**, once for a run, and only when there is a match. The name is stored with the match.
+3. **The names of the heroes**, once for a run, before its first match. The name is stored with the match, for good. So without
+   the list the run ends: no account is marked or put off, and the next run asks again. A single hero that cannot be read is
+   left out, and a match with it says `Hero` and the number.
 4. **The transaction.** It stores the matches, and how far the reading got. It drops them all when Dota 2 was turned off, or the
    account paused or unlinked, in the meantime. When matches are left, the account is due again at once, behind those that
    wait.
 
-A match that Valve does not have, that lasted 0 seconds or in which the player has no line is passed over for good. A
+A match that Valve lists and does not give is asked for again by each run until an hour after its start, and the newer ones
+wait behind it. After that it is passed over for good, as is one that lasted 0 seconds or in which the player has no line. A
 line of the player that cannot be read fails the account, loudly: Valve has then changed its answer.
 
 A run makes 30 calls at most, one a second, because Steam counts them with those for the libraries. When Valve refuses

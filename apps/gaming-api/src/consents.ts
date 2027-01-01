@@ -38,10 +38,15 @@ export async function chooseScope(
       .where(and(eq(accountSync.platformAccountId, accountId), eq(accountSync.scope, scope)));
     return;
   }
-  // A failure keeps its wait, and like for a library, no pause or saved setting shortens it.
+  // A failure keeps its wait, and like for a library, no pause or saved setting shortens it. Nor does
+  // one shorten the day between two readings of Dota 2. Off and on again does: that starts anew.
+  const due =
+    scope === DOTA2_SCOPE
+      ? sql`coalesce(${accountSync.lastSuccessAt} + interval '1 day', now())`
+      : sql`now()`;
   const next = sql`coalesce(${accountSync.nextSyncAt}, case
     when ${accountSync.failures} > 0 or ${accountSync.sourceState} = 'private'
-    then now() + interval '1 day' else now() end)`;
+    then now() + interval '1 day' else ${due} end)`;
   await tx
     .insert(accountSync)
     .values({

@@ -221,6 +221,17 @@ describe("the consent", () => {
         .set({ lastManualRefreshAt: null, nextSyncAt: new Date(Date.now() + DAY_MS) }),
     );
     dataOf(await refresh(link));
+    // As when the library was being read: only Dota 2 was marked, and the library says so too.
+    await inDb((db) =>
+      db
+        .update(accountSync)
+        .set({ lastManualRefreshAt: null })
+        .where(and(eq(accountSync.platformAccountId, link.id), eq(accountSync.scope, "library"))),
+    );
+    const library = dataOf(
+      await service.getSteamLibrary(call(), { linkId: link.linkId, sort: "playtime", limit: 1 }),
+    );
+    expect(library.sync.nextRefreshAt).not.toBeNull();
     const row = await syncOf(link);
     expect(row).toMatchObject({ priorityTier: 0 });
     expect(row?.nextSyncAt?.getTime()).toBeLessThan(Date.now() + 5_000);
@@ -239,6 +250,20 @@ describe("the consent", () => {
     expect((await syncOf(on))?.nextSyncAt).not.toBeNull();
     expect(await syncOf(off)).toBeUndefined();
     expect(await cardOf(on, 1)).toMatchObject({ ok: true });
+  });
+
+  test("a pause does not shorten the day between two readings, and off and on does", async () => {
+    const link = await turnedOn();
+    const lastSuccessAt = new Date(Date.now() - DAY_MS / 4);
+    await changeSync(link, { lastSuccessAt, nextSyncAt: new Date(Date.now() + DAY_MS) });
+    for (const change of [{}, { syncDota2: true }]) {
+      dataOf(await prefer(link, { ...change, paused: true }));
+      dataOf(await prefer(link, change));
+      expect((await syncOf(link))?.nextSyncAt).toEqual(new Date(lastSuccessAt.getTime() + DAY_MS));
+    }
+    dataOf(await prefer(link, { syncDota2: false }));
+    dataOf(await prefer(link, { syncDota2: true }));
+    expect((await syncOf(link))?.nextSyncAt?.getTime()).toBeLessThan(Date.now() + 5_000);
   });
 
   test("its withdrawal deletes every match, and ends a reading that runs now", async () => {

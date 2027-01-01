@@ -135,11 +135,26 @@ it("tells a player who shares no match from one who has none, and from a strange
 
 it("refuses the match that a sequence number gives when it is another one", async () => {
   // The same player, who can be in the next match too.
-  expect(await read(match({ match_id: 501 }))).toBeNull();
-  expect(await read()).toBeNull();
+  expect(await read(match({ match_id: 501 }))).toBe("missing");
+  expect(await read()).toBe("missing");
   const history = await valve.getDota2History(dota2Player);
   const missing = history?.matches.find(({ matchId }) => matchId === MATCHES.missing) ?? entry;
-  expect(await valve.getDota2Match(dota2Player, missing)).toBeNull();
+  expect(await valve.getDota2Match(dota2Player, missing)).toBe("missing");
+});
+
+it("leaves out a hero that it cannot read, and refuses a list without any", async () => {
+  const odd: Json[] = [
+    null,
+    { id: 2 },
+    { id: 3, localized_name: "" },
+    { id: 4, localized_name: "\0" },
+    { id: "5", localized_name: "Crystal Maiden" },
+  ];
+  const some = clientThatReads({ heroes: [...odd, { id: 1, localized_name: "Anti-\0Mage" }] });
+  expect([...(await some.getDota2Heroes())]).toEqual([[1, "Anti-Mage"]]);
+  for (const result of [{ heroes: odd }, { heroes: [] }, {}]) {
+    await expect(clientThatReads(result).getDota2Heroes()).rejects.toMatchObject(badResponse);
+  }
 });
 
 it("finds no line in a match without the player, or that lasted 0 seconds", async () => {

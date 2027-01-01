@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { ProviderError } from "./http.js";
+import { ProviderError, stripNul } from "./http.js";
 import { createSteamCall, type SteamApiOptions } from "./steam-web-api.js";
 
 // Dota 2 in Steam's Web API. `GetMatchDetails` has answered 500 since 2024, so one match is asked for by
@@ -62,12 +62,10 @@ const dota2PlayerSchema = z.object({
   gold_per_min: small,
   xp_per_min: small,
 });
-const heroesSchema = z.object({
-  result: z.object({
-    heroes: z.array(
-      z.object({ id: z.int().positive(), localized_name: z.string().min(1).max(64) }),
-    ),
-  }),
+const heroesSchema = z.object({ result: z.object({ heroes: z.array(z.unknown()) }) });
+const heroSchema = z.object({
+  id: z.int().positive(),
+  localized_name: z.string().max(64).transform(stripNul).pipe(z.string().min(1)),
 });
 
 export interface Dota2HistoryEntry {
@@ -104,9 +102,15 @@ export interface Dota2ApiClient {
     steamId64: string,
     startAtMatchId?: number,
   ): Promise<{ matches: Dota2HistoryEntry[]; isLast: boolean } | null>;
-  /** The player's own line. Null when Valve has no such match, or not with this player. */
-  getDota2Match(steamId64: string, entry: Dota2HistoryEntry): Promise<Dota2Match | null>;
-  /** English name by hero ID. */
+  /**
+   * The player's own line. "missing" when Valve does not give that match, or not yet. Null when it lasted
+   * 0 seconds or has no line of this player.
+   */
+  getDota2Match(
+    steamId64: string,
+    entry: Dota2HistoryEntry,
+  ): Promise<Dota2Match | "missing" | null>;
+  /** English name by hero ID, without the heroes that cannot be read. Never empty. */
   getDota2Heroes(): Promise<Map<number, string>>;
 }
 
@@ -152,9 +156,10 @@ export function createDota2ApiClient(options: SteamApiOptions): Dota2ApiClient {
       );
       // It answers with the first match from that number on, which can be one of strangers.
       const match = data.result.matches.find((it) => it.match_id === matchId);
+      if (!match) return "missing";
       const accountId = Number(accountIdOf(steamId64));
-      const line = match?.players.find((player) => player.account_id === accountId);
-      if (!match || !line || match.duration === 0) return null;
+      const line = match.players.find((player) => player.account_id === accountId);
+      if (!line || match.duration === 0) return null;
       const { data: own } = dota2PlayerSchema.safeParse(line);
       // Loudly: skipping it would lose every match from the day that Valve changes its answer.
       if (!own) throw new ProviderError({ provider: "steam", operation, code: "BAD_RESPONSE" });
@@ -179,14 +184,23 @@ export function createDota2ApiClient(options: SteamApiOptions): Dota2ApiClient {
     },
 
     async getDota2Heroes() {
+      const operation = "GetHeroes";
       const { data } = await call(
         "/IEconDOTA2_570/GetHeroes/v1/",
-        "GetHeroes",
+        operation,
         { language: "en_us" },
         DOTA2_MAX_BYTES,
         heroesSchema,
       );
-      return new Map(data.result.heroes.map((hero) => [hero.id, hero.localized_name]));
+      const names = new Map<number, string>();
+      for (const entry of data.result.heroes) {
+        const { data: hero } = heroSchema.safeParse(entry);
+        if (hero) names.set(hero.id, hero.localized_name);
+      }
+      if (names.size === 0) {
+        throw new ProviderError({ provider: "steam", operation, code: "BAD_RESPONSE" });
+      }
+      return names;
     },
   };
 }

@@ -290,6 +290,10 @@ Cloudflare has to confirm it for `gaming-ingest` and `gaming-api`, which have no
 A migration that waits ten seconds for a table gives up, because every other query on that
 table waits behind it. The deploy then stops with `lock timeout`, and the database is as it was.
 
+On `40P01`, run the deploy again. The migration met a query that locks the same tables in the other order, Postgres
+ended one of the two, and the database is as it was. For `0008_dota2` the chance is small: one claim of `gaming-ingest` a
+minute, for the length of one round trip.
+
 A deploy that stops halfway can be run again. When the new version still does not answer after
 two minutes, it fails, and the old one may need to [come back](#roll-back).
 

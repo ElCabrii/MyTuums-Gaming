@@ -57,8 +57,10 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
 - **`cs2_match` has one row for each linked player and map, and no right to change one.** Its rows, and
   those of the other two CS2 tables, go with the account by a cascade. `dota2_match` is the same for Dota 2.
 - **In a migration, `platform_account` comes before `account_sync`**, the order in which a request locks them. `drizzle-kit`
-  can write them the other way round, which ends in a deadlock with a request that runs at that moment. Move the
-  statement by hand, as in `0008`.
+  can write them the other way round, which can deadlock with any request that runs at that moment. Move the
+  statement by hand, as in `0008`. One window is left: once a minute, `claim` of `lane.ts` in `gaming-ingest` reads
+  `account_sync` and, one round trip later, `platform_account`. A migration that loses there is undone as a whole, with
+  `40P01`, and the deploy [can be run again](../../docs/operations.md#deploy).
 - **`search_key` of Riot is written and looked up with `riotSearchKey`** only, and that of FACEIT is the
   nickname in its exact case. Two accounts can share one
   for a while, after a player takes a name that another gave up.

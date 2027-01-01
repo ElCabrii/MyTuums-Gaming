@@ -256,6 +256,32 @@ describe("a sync", () => {
     expect(await syncRow(id)).toMatchObject({ cursor: { lastMatchId: 4 }, failures: 0 });
   });
 
+  test("waits for a match that Valve lists and does not give yet, for an hour after its start", async () => {
+    played = [
+      { id: 1, lobby: RANKED, daysAgo: 1 },
+      { id: 2, lobby: RANKED, daysAgo: 0.5 / 24, isMissing: true },
+      { id: 3, lobby: RANKED, daysAgo: 0 },
+    ];
+    const id = await turnedOn("ana");
+    await sync();
+    expect(await storedIds(id)).toEqual([1]);
+    const row = await syncRow(id);
+    expect(row).toMatchObject({ cursor: { lastMatchId: 1 }, failures: 0, leaseId: null });
+    expect(row?.nextSyncAt?.getTime()).toBeLessThanOrEqual(Date.now());
+    played = played.map((match) => ({ ...match, isMissing: false }));
+    await sync();
+    expect(await storedIds(id)).toEqual([1, 2, 3]);
+
+    // The one of 61 minutes ago is given up.
+    played.push(
+      { id: 4, lobby: RANKED, daysAgo: 61 / 1440, isMissing: true },
+      { id: 5, lobby: RANKED, daysAgo: 0 },
+    );
+    await makeDue();
+    await sync();
+    expect(await storedIds(id)).toEqual([1, 2, 3, 5]);
+  });
+
   test("makes 30 calls a run at most, and keeps what it read until then", async () => {
     played = matches(50);
     const [ana, bo] = [await turnedOn("ana"), await turnedOn("bo")];
@@ -308,6 +334,42 @@ describe("a refusal", () => {
       leaseId: null,
       cursor: { lastMatchId: 1 },
     });
+  });
+
+  test.each<[string, () => Response]>([
+    ["404", () => new Response(null, { status: 404 })],
+    ["500", () => new Response(null, { status: 500 })],
+    ["an answer without heroes", () => answer({})],
+  ])("of the heroes' names, by %s, ends the run and marks nobody", async (_name, refuse) => {
+    played = matches(3);
+    const ids = [await turnedOn("ana"), await turnedOn("bo")];
+    const rowsNow = () => Promise.all(ids.map((id) => syncRow(id)));
+    const before = await rowsNow();
+    during = (method) => (method === "GetHeroes" ? refuse() : undefined);
+    await sync();
+    expect(asked).toEqual(["GetMatchHistory", "GetHeroes"]);
+    expect(await rowsNow()).toEqual(before);
+    expect(await inDb((db) => db.$count(dota2Match))).toBe(0);
+    during = undefined;
+    await sync();
+    for (const id of ids) {
+      expect((await stored(id)).map(({ heroName }) => heroName)).toEqual(
+        matches(3).map(() => "Anti-Mage"),
+      );
+    }
+  });
+
+  test("of the heroes' names, by a limit, pauses the lane and marks nobody", async () => {
+    played = matches(3);
+    const id = await turnedOn("ana");
+    during = (method) =>
+      method === "GetHeroes"
+        ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+        : undefined;
+    await sync();
+    expect(await syncRow(id)).toMatchObject({ failures: 0, cursor: {}, leaseId: "queued" });
+    await sync();
+    expect(asked).toHaveLength(2);
   });
 
   test("to understand the player's own line fails that account alone, and skips nothing", async () => {
