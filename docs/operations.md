@@ -566,7 +566,7 @@ says that its linking is closed. `LEGAL_UPDATED` is the day of that deploy.
 
 ## Open Dota 2
 
-Dota 2 on Steam is built, and closed in the files of preview and of production. It needs no new secret: its calls use
+Dota 2 on Steam is built: `live` in the files of preview, and closed in those of production. It needs no new secret: its calls use
 `STEAM_WEB_API_KEY`. Do this for preview, try it there for a day, and then for production.
 
 - [ ] The MyTuums of that environment has contract `1.8.0` and sends `syncDota2`. It offers the switch only once Gaming says
