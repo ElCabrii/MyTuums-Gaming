@@ -27,11 +27,12 @@ const faceit: Partial<GamingVariables> = {
   STATS_ORIGIN: "https://stats.mytuums.com",
 };
 
-test("Riot's sign-in is closed unless it is opened", () => {
+test("Riot, FACEIT and Dota 2 are closed unless they are opened", () => {
   expect(readConfig(env)).toEqual({
     ...env,
     RIOT_LINKING_STATUS: "coming-soon",
     FACEIT_LINKING_STATUS: "coming-soon",
+    DOTA2_STATUS: "coming-soon",
   });
   expect(riotSignInOf(readConfig({ ...env, ...riot, RIOT_LINKING_STATUS: undefined }))).toBeNull();
   expect(riotSignInOf(readConfig({ ...env, ...riot }))).toMatchObject({ clientId: "client" });

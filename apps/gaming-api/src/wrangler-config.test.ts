@@ -42,11 +42,12 @@ test.each([
   expect(config.vars).toMatchObject({
     RIOT_LINKING_STATUS: "coming-soon",
     FACEIT_LINKING_STATUS: "live",
+    DOTA2_STATUS: "coming-soon",
     STATS_ORIGIN: unstable_readConfig({
       config: fileURLToPath(new URL(`../../stats-web/${file}`, import.meta.url).href),
     }).vars.STATS_ORIGIN,
   });
-  expect(Object.keys(config.vars)).toHaveLength(6);
+  expect(Object.keys(config.vars)).toHaveLength(7);
   // Those of Riot only once its sign-in opens, or no deploy could pass before that.
   expect(config.secrets).toEqual({
     required: [

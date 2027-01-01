@@ -67,6 +67,15 @@ export class GamingInternalService
   getSharedCs2Matches(call: Call, input: Input<"getSharedCs2Matches">) {
     return this.#service.getSharedCs2Matches(call, input);
   }
+  listDota2Matches(call: Call, input: Input<"listDota2Matches">) {
+    return this.#service.listDota2Matches(call, input);
+  }
+  getDota2MatchCard(call: Call, input: Input<"getDota2MatchCard">) {
+    return this.#service.getDota2MatchCard(call, input);
+  }
+  getSharedDota2Matches(call: Call, input: Input<"getSharedDota2Matches">) {
+    return this.#service.getSharedDota2Matches(call, input);
+  }
   reconcileLinks(call: Call, input: Input<"reconcileLinks">) {
     return this.#service.reconcileLinks(call, input);
   }

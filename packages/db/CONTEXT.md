@@ -13,7 +13,7 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
 | `src/request-database.ts`      | `withDb`: one connection for one unit of work, its deadline, retries                                                                                                                          |
 | `src/gaming-db.ts`             | `withGamingDb`: `withDb` on the database of this environment only, until the caller's deadline                                                                                                |
 | `src/pgpass-stub.cts`          | what both Workers bundle in the place of `pgpass` (`alias` in their `wrangler*.jsonc`)                                                                                                        |
-| `src/match-lifetime.ts`        | `detachMatches` for an unlink or an opt-out, and the deletion after 13 months, of FACEIT's too                                                                                                |
+| `src/match-lifetime.ts`        | `detachMatches` for an unlink or an opt-out, and the deletion after 13 months, of FACEIT's and Dota 2's too                                                                                   |
 | `src/achievements.ts`          | `eraseAchievements`, for a private answer of Steam and for an owner who turns them off                                                                                                        |
 | `src/link-lock.ts`             | the lock that linking and unlinking share                                                                                                                                                     |
 | `src/grants.ts`                | what the app login may do                                                                                                                                                                     |
@@ -50,12 +50,17 @@ database. The reasons are in [docs/postgres-design.md](../../docs/postgres-desig
 - **An index on an expression serves only that same expression.** Sort and compare the
   recent library with `lastPlayedOrNever`, which `game_ownership_recent_idx` holds.
 - **A claim from `account_sync` names its scopes**, `STEAM_SYNC_SCOPES`,
-  `ACHIEVEMENTS_SCOPE`, `RIOT_SYNC_SCOPES` or `FACEIT_SCOPE`. Each
+  `ACHIEVEMENTS_SCOPE`, `RIOT_SYNC_SCOPES`, `FACEIT_SCOPE` or `DOTA2_SCOPE`. Each
   list has its own index, so one queue never slows another.
 - **`match_participant` has rows of linked players only, and never a PUUID or a
   name.** Call `detachMatches` before deleting a Riot account.
 - **`cs2_match` has one row for each linked player and map, and no right to change one.** Its rows, and
-  those of the other two CS2 tables, go with the account by a cascade.
+  those of the other two CS2 tables, go with the account by a cascade. `dota2_match` is the same for Dota 2.
+- **In a migration, `platform_account` comes before `account_sync`**, the order in which a request locks them. `drizzle-kit`
+  can write them the other way round, which can deadlock with any request that runs at that moment. Move the
+  statement by hand, as in `0008`. One window is left: once a minute, `claim` of `lane.ts` in `gaming-ingest` reads
+  `account_sync` and, one round trip later, `platform_account`. A migration that loses there is undone as a whole, with
+  `40P01`, and the deploy [can be run again](../../docs/operations.md#deploy).
 - **`search_key` of Riot is written and looked up with `riotSearchKey`** only, and that of FACEIT is the
   nickname in its exact case. Two accounts can share one
   for a while, after a player takes a name that another gave up.

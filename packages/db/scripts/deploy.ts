@@ -320,10 +320,14 @@ export function resolveModes(
   } satisfies Record<Writer, Modes>;
 }
 
-/** The Workers that have each status. gaming-ingest reads Riot while its sign-in is closed. */
+/**
+ * The Workers that have each status. gaming-ingest reads Riot while its sign-in is closed, and
+ * stats-web never shows Dota 2.
+ */
 const LINKING_STATUS = {
   RIOT_LINKING_STATUS: ["gaming-api", "stats-web"],
   FACEIT_LINKING_STATUS: ["gaming-api", "gaming-ingest", "stats-web"],
+  DOTA2_STATUS: ["gaming-api", "gaming-ingest"],
 } satisfies Record<string, App[]>;
 type LinkingStatus = keyof typeof LINKING_STATUS;
 
@@ -534,6 +538,7 @@ export async function deploy(options: DeployOptions, system: System = realSystem
       "all three Workers agree on FACEIT_LINKING_STATUS",
       () => showLinkingStatus("FACEIT_LINKING_STATUS"),
     ],
+    ["gaming-api and gaming-ingest agree on DOTA2_STATUS", () => showLinkingStatus("DOTA2_STATUS")],
     ...WRITERS.map((app): [string, () => void] => [
       `${workerName(app, target)} has its secrets`,
       () => checkSecrets(app, target, system),

@@ -60,6 +60,7 @@
     "MAINTENANCE_MODE": "off",
     "INGEST_MODE": "on",
     "FACEIT_LINKING_STATUS": "live",
+    "DOTA2_STATUS": "live",
     // The mock of `pnpm --filter @mytuums-gaming/providers mock`: nothing local reaches a live
     // provider. Hosted environments refuse these five.
     "RIOT_API_BASE_URL": "http://127.0.0.1:3019",

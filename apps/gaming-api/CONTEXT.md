@@ -19,7 +19,8 @@ a call, in a link and in a run of the Cron is in
 | `src/sync-state.ts`       | what `account_sync` says of an account, and asking for a sync sooner                     |
 | `src/opt-out.ts`          | the state of an opt-out, its journal, and what it deletes, for Riot and FACEIT           |
 | `src/cursor.ts`           | the cursors of pages                                                                     |
-| `src/achievements.ts`     | turning achievements on and off                                                          |
+| `src/dota2.ts`            | Dota 2 on Steam: its numbers, cards, lists and shared matches                            |
+| `src/consents.ts`         | turning achievements and Dota 2 on and off                                               |
 | `src/cron.ts`             | one minute of the Cron: the opt-outs that were cut off                                   |
 | `src/config.ts`           | the Worker's variables and secrets, checked                                              |
 | `tests/`                  | the suites that need Postgres; the built Worker is tested in `e2e/three-workers.test.ts` |
@@ -47,6 +48,11 @@ a call, in a link and in a run of the Cron is in
 - **Turning achievements off** (`sync_achievements`) erases the counts, also
   of a game that waits to be counted again, and ends the lease, so that an answer on its way is dropped.
   Without `syncAchievements`, `updateLinkPreferences` changes nothing of it.
+- **Turning Dota 2 off** (`sync_dota2`) deletes its matches in the same way, also while it is closed. Without `syncDota2`,
+  the choice stays as it is. Resuming an account or refreshing it never turns Dota 2 on: both leave out a `dota2` row
+  that is not on.
+- **`isDota2Live` closes all that is shown of Dota 2.** The `dota2` of an account is then absent, and not null, which means
+  that its owner has it off: MyTuums offers the switch only when the field is there.
 - **`getGameData` answers for the links it is given, up to 200 since contract `1.4.0`, and cannot know
   who asks.** MyTuums sends the person's own, or those of others, once it alone has decided that this
   person may see them. Of several Steam apps of one IGDB game, the most played gives both the playtime
@@ -67,13 +73,13 @@ a call, in a link and in a run of the Cron is in
   method of `StatsPublicService` goes through one, and what it hides answers the same as what does not exist.
 - **A FACEIT nickname is compared in its exact case.** Two accounts can have the same one for a while, after
   a rename. Only the one that was linked or read last can have the page: when it is private, nobody has it.
-- **A CS2 card is one row of `cs2_match`.** The cursor of a list also holds the account, because two of the
-  asked accounts can have the same map.
+- **A CS2 card is one row of `cs2_match`, and a Dota 2 card one of `dota2_match`.** The cursor of a list also holds the account, because two of the
+  asked accounts can have the same map or match.
 - **FACEIT has a client for each return address**, so `faceitSignInOf` gives one to link and another to opt
   out. The `state` of an opt-out is signed for its provider, and refused by the other. The hashes and the
   journal of Riot must stay byte for byte as they were.
-- **A card is one's own side.** Nobody else's champion, result or number leaves `src/matches.ts` or `src/cs2.ts`,
-  except in `getSharedMatches` and `getSharedCs2Matches`, to MyTuums and for two linked players. A link ID never goes to
+- **A card is one's own side.** Nobody else's champion, result or number leaves `src/matches.ts`, `src/cs2.ts` or `src/dota2.ts`,
+  except in `getSharedMatches`, `getSharedCs2Matches` and `getSharedDota2Matches`, to MyTuums and for two linked players. A link ID never goes to
   `stats-web`.
 - **Every read of matches filters on 13 months.** What the Cron has not deleted yet must not be
   shown.
@@ -87,7 +93,7 @@ a call, in a link and in a run of the Cron is in
   says already. The row gets the lease `QUEUED_LEASE`, which shows as queued. If the message is
   lost, gaming-ingest's Cron sends another 15 minutes later. FACEIT has no message: its Cron finds the row
   within a minute.
-- **Import from `packages/providers` by name, and never its LoL, TFT or FACEIT Data API clients.** Only
+- **Import from `packages/providers` by name, and never its LoL, TFT, FACEIT Data API or Dota 2 clients.** Only
   `gaming-ingest` needs them, and they would not fit in this bundle.
 
 ## Commands

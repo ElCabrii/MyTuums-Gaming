@@ -11,6 +11,7 @@ stats URL codec. MyTuums holds a copy of `src`. The design is in
 | `src/stats-public.ts`      | the methods `stats-web` calls, and what a public page may hold            |
 | `src/dto.ts`               | the values that cross a binding                                           |
 | `src/cs2.ts`               | the same for Counter-Strike 2 on FACEIT: numbers, maps, nicknames         |
+| `src/dota2.ts`             | the same for Dota 2 on Steam: matches, and the numbers of the last 50     |
 | `src/publication.ts`       | `publicationDecision()`: which pages are public, and which are indexed    |
 | `src/url.ts`               | locales, regions, Riot ID slugs, paths of profiles, matches and opt-outs  |
 | `scripts/contract-hash.ts` | the hash of `src`, tests excluded                                         |

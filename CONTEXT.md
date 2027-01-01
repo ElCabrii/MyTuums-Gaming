@@ -6,64 +6,69 @@ PlanetScale Postgres. The design and its reasons are in [TRD.md](TRD.md), and ho
 work together is in [docs/architecture.md](docs/architecture.md). Read the context of the
 workspace you change: it has the invariants.
 
-| Workspace                                                               | Package                         | Owns                                                                                             |
-| ----------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `apps/gaming-api` ([context](apps/gaming-api/CONTEXT.md))               | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, sign-in proofs, opt-outs                                      |
-| `apps/gaming-ingest` ([context](apps/gaming-ingest/CONTEXT.md))         | `@mytuums-gaming/gaming-ingest` | private Worker: Steam, Riot and FACEIT syncs, IGDB, the Cron, Riot's queues, backfill and limits |
-| `apps/stats-web` ([context](apps/stats-web/CONTEXT.md))                 | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                                                      |
-| `packages/db` ([context](packages/db/CONTEXT.md))                       | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI, FACEIT's purge          |
-| `packages/providers` ([context](packages/providers/CONTEXT.md))         | `@mytuums-gaming/providers`     | Steam, Riot, FACEIT and IGDB clients, the loopback mock                                          |
-| `packages/contract` ([context](packages/contract/CONTEXT.md))           | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec                              |
-| `packages/observability` ([context](packages/observability/CONTEXT.md)) | `@mytuums-gaming/observability` | what may be logged                                                                               |
-| `packages/tsconfig`                                                     | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                                                   |
-| `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of the three built Workers together                                                     |
+| Workspace                                                               | Package                         | Owns                                                                                                     |
+| ----------------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `apps/gaming-api` ([context](apps/gaming-api/CONTEXT.md))               | `@mytuums-gaming/gaming-api`    | private Worker: both RPC services, sign-in proofs, opt-outs                                              |
+| `apps/gaming-ingest` ([context](apps/gaming-ingest/CONTEXT.md))         | `@mytuums-gaming/gaming-ingest` | private Worker: Steam, Riot, FACEIT and Dota 2 syncs, IGDB, the Cron, Riot's queues, backfill and limits |
+| `apps/stats-web` ([context](apps/stats-web/CONTEXT.md))                 | `@mytuums-gaming/stats-web`     | the only public Worker: `stats.mytuums.com`                                                              |
+| `packages/db` ([context](packages/db/CONTEXT.md))                       | `@mytuums-gaming/db`            | Drizzle schema, migrations, grants, the database guards, the deploy CLI, FACEIT's purge                  |
+| `packages/providers` ([context](packages/providers/CONTEXT.md))         | `@mytuums-gaming/providers`     | Steam, Riot, FACEIT and IGDB clients, the loopback mock                                                  |
+| `packages/contract` ([context](packages/contract/CONTEXT.md))           | `@mytuums-gaming/contract`      | RPC schemas and types, `publicationDecision()`, the stats URL codec                                      |
+| `packages/observability` ([context](packages/observability/CONTEXT.md)) | `@mytuums-gaming/observability` | what may be logged                                                                                       |
+| `packages/tsconfig`                                                     | `@mytuums-gaming/tsconfig`      | `base`, `node` and `worker` TypeScript presets                                                           |
+| `e2e`                                                                   | `@mytuums-gaming/e2e`           | the test of the three built Workers together                                                             |
 
 Phase 1A is live. Phase 1B is built: `apps/gaming-ingest` reads Riot, `apps/gaming-api` links,
 serves and opts out Riot accounts, and `stats-web` shows them. But `RIOT_LINKING_STATUS`
 keeps that closed in production ([what is left](docs/phase-1b.md)).
 CS2 on FACEIT is built the same way, public pages included. `FACEIT_LINKING_STATUS` is `live` in the files of
-preview and production, and a deploy opens it ([how](docs/operations.md#open-faceit-linking)). Only the owner deploys
+preview and production, and a deploy opens it ([how](docs/operations.md#open-faceit-linking)).
+Dota 2 on Steam is built too, for MyTuums only, and `DOTA2_STATUS` keeps it closed in both
+([how to open it](docs/operations.md#open-dota-2)). Only the owner deploys
 ([how](docs/operations.md#deploy)). CI runs the same checks as `pnpm verify` and deploys
 nothing ([context](.github/CONTEXT.md)).
 
 ## Where a change goes
 
-| Change                                          | Go to                                                                                                                                         |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| An RPC method, its input or its errors          | `packages/contract/src/gaming-internal.ts` or `stats-public.ts`                                                                               |
-| A value that crosses the binding                | `packages/contract/src/dto.ts`                                                                                                                |
-| Which profiles are public or indexed            | `packages/contract/src/publication.ts`                                                                                                        |
-| Profile URLs, regions, the `/fr` prefix         | `packages/contract/src/url.ts`                                                                                                                |
-| What an RPC method does                         | `apps/gaming-api/src/internal-service.ts` or `public-service.ts`                                                                              |
-| Who may call, and what each call logs           | `apps/gaming-api/src/rpc.ts`                                                                                                                  |
-| How a library is sorted                         | `librarySorts` in `apps/gaming-api/src/internal-service.ts`, with an index for it                                                             |
-| When achievements are read                      | `apps/gaming-ingest/src/achievements.ts`                                                                                                      |
-| What turning achievements on or off does        | `apps/gaming-api/src/achievements.ts`                                                                                                         |
-| Steam sync, IGDB matching, cleanup              | `apps/gaming-ingest/src/steam-cron.ts`                                                                                                        |
-| Opting out of Riot or FACEIT, and the journal   | `apps/gaming-api/src/opt-out.ts`                                                                                                              |
-| What a match card or a profile shows            | `apps/gaming-api/src/matches.ts` and `riot-profile.ts`                                                                                        |
-| What a CS2 card, list or profile holds          | `apps/gaming-api/src/cs2.ts`, and `cs2-public.ts` for `stats-web`                                                                             |
-| FACEIT's syncs                                  | `apps/gaming-ingest/src/faceit.ts`                                                                                                            |
-| Riot syncs, their queues and the backfill       | `apps/gaming-ingest/src`, by [its context](apps/gaming-ingest/CONTEXT.md)                                                                     |
-| A message that asks for a Riot sync             | `apps/gaming-ingest/src/messages.ts`                                                                                                          |
-| A table, an index or a constraint               | `packages/db/src/schema/gaming.ts`, then `pnpm db:generate`                                                                                   |
-| A provider call or its parsing                  | `packages/providers/src`, and the same answer in `mock-server.ts`                                                                             |
-| A public page                                   | `apps/stats-web/src/pages`, its path in `apps/stats-web/src/site.ts` (`INDEXED_PATHS` too, if search engines may list it), then `check:pages` |
-| A public file, or a header of one               | `apps/stats-web/public`, its rule in `_headers` there, and its route in `apps/stats-web/src/app.tsx`                                          |
-| Text on a public page                           | `apps/stats-web/messages/en.json` and `fr.json`                                                                                               |
-| How a real player's page is found or kept       | `apps/stats-web/src/profiles.tsx`                                                                                                             |
-| Host, Access check, security headers            | `apps/stats-web/src/handler.ts` and `access.ts`; the headers also in `apps/stats-web/public/_headers`                                         |
-| A Worker variable, binding or secret name       | all three `wrangler*.jsonc` of that app, and the list in `docs/operations.md`                                                                 |
-| The name of a champion or a TFT trait           | `sync-ddragon` of `apps/stats-web` ([when to run it](docs/operations.md#update-riots-names))                                                  |
-| A new logged event or field                     | `packages/observability/src/events.ts`; a new field needs its own check there                                                                 |
-| A new readable route in logs                    | the word lists in `packages/observability/src/route.ts`; until then it logs as `*`                                                            |
-| What a deploy checks, and its order             | `packages/db/scripts/deploy.ts`                                                                                                               |
-| The script that stores Riot accounts in preview | `packages/db/scripts/seed-preview-riot.ts`                                                                                                    |
-| The script that deletes all of FACEIT's data    | `packages/db/scripts/purge-faceit.ts`                                                                                                         |
-| What CI runs                                    | `.github/workflows/ci.yml`                                                                                                                    |
-| Lint, TypeScript, shared versions               | root configs, `packages/tsconfig`, the catalog in `pnpm-workspace.yaml`                                                                       |
-| How large a Worker may be                       | `scripts/check-bundles.ts`                                                                                                                    |
-| What the documentation must hold                | `scripts/check-docs.ts`                                                                                                                       |
+| Change                                             | Go to                                                                                                                                         |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| An RPC method, its input or its errors             | `packages/contract/src/gaming-internal.ts` or `stats-public.ts`                                                                               |
+| A value that crosses the binding                   | `packages/contract/src/dto.ts`                                                                                                                |
+| Which profiles are public or indexed               | `packages/contract/src/publication.ts`                                                                                                        |
+| Profile URLs, regions, the `/fr` prefix            | `packages/contract/src/url.ts`                                                                                                                |
+| What an RPC method does                            | `apps/gaming-api/src/internal-service.ts` or `public-service.ts`                                                                              |
+| Who may call, and what each call logs              | `apps/gaming-api/src/rpc.ts`                                                                                                                  |
+| How a library is sorted                            | `librarySorts` in `apps/gaming-api/src/internal-service.ts`, with an index for it                                                             |
+| When achievements are read                         | `apps/gaming-ingest/src/achievements.ts`                                                                                                      |
+| What turning achievements or Dota 2 on or off does | `apps/gaming-api/src/consents.ts`                                                                                                             |
+| Steam sync, IGDB matching, cleanup                 | `apps/gaming-ingest/src/steam-cron.ts`                                                                                                        |
+| Opting out of Riot or FACEIT, and the journal      | `apps/gaming-api/src/opt-out.ts`                                                                                                              |
+| What a match card or a profile shows               | `apps/gaming-api/src/matches.ts` and `riot-profile.ts`                                                                                        |
+| What a CS2 card, list or profile holds             | `apps/gaming-api/src/cs2.ts`, and `cs2-public.ts` for `stats-web`                                                                             |
+| What a Dota 2 card or list holds                   | `apps/gaming-api/src/dota2.ts`                                                                                                                |
+| FACEIT's syncs                                     | `apps/gaming-ingest/src/faceit.ts`                                                                                                            |
+| Dota 2's syncs                                     | `apps/gaming-ingest/src/dota2.ts`                                                                                                             |
+| The claim, backoff and pause of both               | `apps/gaming-ingest/src/lane.ts`                                                                                                              |
+| Riot syncs, their queues and the backfill          | `apps/gaming-ingest/src`, by [its context](apps/gaming-ingest/CONTEXT.md)                                                                     |
+| A message that asks for a Riot sync                | `apps/gaming-ingest/src/messages.ts`                                                                                                          |
+| A table, an index or a constraint                  | `packages/db/src/schema/gaming.ts`, then `pnpm db:generate`                                                                                   |
+| A provider call or its parsing                     | `packages/providers/src`, and the same answer in `mock-server.ts`                                                                             |
+| A public page                                      | `apps/stats-web/src/pages`, its path in `apps/stats-web/src/site.ts` (`INDEXED_PATHS` too, if search engines may list it), then `check:pages` |
+| A public file, or a header of one                  | `apps/stats-web/public`, its rule in `_headers` there, and its route in `apps/stats-web/src/app.tsx`                                          |
+| Text on a public page                              | `apps/stats-web/messages/en.json` and `fr.json`                                                                                               |
+| How a real player's page is found or kept          | `apps/stats-web/src/profiles.tsx`                                                                                                             |
+| Host, Access check, security headers               | `apps/stats-web/src/handler.ts` and `access.ts`; the headers also in `apps/stats-web/public/_headers`                                         |
+| A Worker variable, binding or secret name          | all three `wrangler*.jsonc` of that app, and the list in `docs/operations.md`                                                                 |
+| The name of a champion or a TFT trait              | `sync-ddragon` of `apps/stats-web` ([when to run it](docs/operations.md#update-riots-names))                                                  |
+| A new logged event or field                        | `packages/observability/src/events.ts`; a new field needs its own check there                                                                 |
+| A new readable route in logs                       | the word lists in `packages/observability/src/route.ts`; until then it logs as `*`                                                            |
+| What a deploy checks, and its order                | `packages/db/scripts/deploy.ts`                                                                                                               |
+| The script that stores Riot accounts in preview    | `packages/db/scripts/seed-preview-riot.ts`                                                                                                    |
+| The script that deletes all of FACEIT's data       | `packages/db/scripts/purge-faceit.ts`                                                                                                         |
+| What CI runs                                       | `.github/workflows/ci.yml`                                                                                                                    |
+| Lint, TypeScript, shared versions                  | root configs, `packages/tsconfig`, the catalog in `pnpm-workspace.yaml`                                                                       |
+| How large a Worker may be                          | `scripts/check-bundles.ts`                                                                                                                    |
+| What the documentation must hold                   | `scripts/check-docs.ts`                                                                                                                       |
 
 ## Cross-cutting invariants
 
@@ -100,6 +105,8 @@ nothing ([context](.github/CONTEXT.md)).
 - **`FACEIT_LINKING_STATUS` is the same in all three Workers**, which a deploy checks. While it is
   `coming-soon`, nobody can sign in at FACEIT, nothing reads it, and nothing of it is shown, also of
   accounts that are linked. They can still be unlinked, and opt-outs still finish.
+- **`DOTA2_STATUS` is the same in `gaming-api` and `gaming-ingest`**, which a deploy checks. While it is `coming-soon`, no match is
+  read or shown, and Dota 2 can still be turned off. `stats-web` does not have it: no public page shows Dota 2.
 - **`STEAM_LINKING_STATUS` tells the public what is true.** It stays `coming-soon` in
   production until MyTuums lets people link Steam.
 - **Placement belongs on `stats-web`.** Cloudflare ignores it on an RPC callee.

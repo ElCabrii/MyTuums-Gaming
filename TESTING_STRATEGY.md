@@ -38,7 +38,7 @@ Use the cheapest layer that can catch the failure.
    Durable Object, its queues and its Workflow in workerd.
 4. **End to end** (`e2e/three-workers.test.ts`): the three built Workers in one workerd, bound as
    they are deployed, over real Postgres and PgBouncer. Only for what needs several Workers or
-   workerd itself. It takes about twelve seconds, five of them for the health check to expire.
+   workerd itself. It takes about 25 seconds: five for the health check to expire, and nine for Dota 2's one call a second.
 
 A public page is also opened in a real browser after a visual change, with `check:pages`
 ([how](apps/stats-web/CONTEXT.md#commands)). That one is not part of `pnpm verify`.

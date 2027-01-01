@@ -31,6 +31,7 @@ const APP_PRIVILEGES = {
   cs2Profile: "select, insert, update, delete",
   cs2EloSnapshot: "select, insert, update, delete",
   cs2Match: "select, insert, delete",
+  dota2Match: "select, insert, delete",
   suppression: "select, insert, delete",
   privacyEpoch: "select, update",
 } satisfies Record<TableName, string>;

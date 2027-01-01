@@ -43,12 +43,13 @@ import {
   isNotNull,
   isNull,
   ne,
+  notInArray,
   sql,
   type AnyColumn,
 } from "drizzle-orm";
-import type { PgInsertValue } from "drizzle-orm/pg-core";
+import { alias, type PgInsertValue } from "drizzle-orm/pg-core";
 import type * as z from "zod";
-import { chooseAchievements } from "./achievements.js";
+import { chooseScope } from "./consents.js";
 import { faceitSignInOf, riotSignInOf, type GamingEnv } from "./config.js";
 import {
   decodeCs2Cursor,
@@ -60,6 +61,15 @@ import {
   listSharedCs2Matches,
   readFaceit,
 } from "./cs2.js";
+import {
+  decodeDota2Cursor,
+  findDota2Card,
+  isDota2Live,
+  listDota2Matches,
+  listSharedDota2Matches,
+  readDota2,
+  type Dota2State,
+} from "./dota2.js";
 import {
   decodeLibraryCursor,
   decodeMatchCursor,
@@ -88,7 +98,7 @@ import {
 } from "./sync-state.js";
 
 const { accountSync, endedLink, gameExternalId, gameOwnership, gameTitle, openidNonce } = schema;
-const { platformAccount, ACHIEVEMENTS_SCOPE, FACEIT_SCOPE } = schema;
+const { platformAccount, ACHIEVEMENTS_SCOPE, DOTA2_SCOPE, FACEIT_SCOPE } = schema;
 
 const NONCE_LIFETIME_MS = 24 * 60 * 60_000;
 /** The name is cosmetic and the Cron corrects it, so it must not use up the caller's deadline. */
@@ -453,19 +463,21 @@ function unlinkAccount(context: RpcContext, { linkId }: Input<"unlinkAccount">) 
 }
 
 function updateLinkPreferences(context: RpcContext, input: Input<"updateLinkPreferences">) {
-  const { linkId, linkRevision, publicProfile, syncLibrary, syncAchievements, paused } = input;
+  const { linkId, linkRevision, publicProfile, syncLibrary, syncAchievements, syncDota2, paused } =
+    input;
   return commitInTime(context, async (tx) => {
     const [account] = await tx
       .select({
         id: platformAccount.id,
         provider: platformAccount.provider,
         appliedRevision: platformAccount.linkRevision,
+        hadDota2: platformAccount.syncDota2,
       })
       .from(platformAccount)
       .where(eq(platformAccount.linkId, linkId))
       .for("no key update");
     if (!account) return failure("NOT_FOUND");
-    const { id, provider, appliedRevision } = account;
+    const { id, provider, appliedRevision, hadDota2 } = account;
     if (appliedRevision >= linkRevision) return success({ appliedRevision });
     await tx
       .update(platformAccount)
@@ -475,6 +487,7 @@ function updateLinkPreferences(context: RpcContext, input: Input<"updateLinkPref
         syncLibrary,
         // Riot has none. Drizzle leaves out what is undefined.
         syncAchievements: provider === "steam" ? syncAchievements : undefined,
+        syncDota2: provider === "steam" ? syncDota2 : undefined,
         paused,
         rev: sql`${platformAccount.rev} + ((${platformAccount.publicProfile}, ${platformAccount.syncLibrary}, ${platformAccount.paused}) is distinct from (${publicProfile}::boolean, ${syncLibrary}::boolean, ${paused}::boolean))::int`,
       })
@@ -498,14 +511,21 @@ function updateLinkPreferences(context: RpcContext, input: Input<"updateLinkPref
       .where(
         and(
           eq(platformAccountId, id),
-          // Achievements can be off. When they are on, the next library sync puts them back.
+          // Achievements and Dota 2 can be off. Those that are on come back below.
           isSynced
-            ? and(isNull(nextSyncAt), ne(accountSync.scope, ACHIEVEMENTS_SCOPE))
+            ? and(
+                isNull(nextSyncAt),
+                notInArray(accountSync.scope, [ACHIEVEMENTS_SCOPE, DOTA2_SCOPE]),
+              )
             : isNotNull(nextSyncAt),
         ),
       );
     if (provider === "steam" && syncAchievements !== undefined) {
-      await chooseAchievements(tx, id, { isOn: syncAchievements, isSynced });
+      await chooseScope(tx, id, ACHIEVEMENTS_SCOPE, { isOn: syncAchievements, isSynced });
+    }
+    // Also when nothing is said of it: no other sync puts back what a pause took out.
+    if (provider === "steam" && (syncDota2 !== undefined || hadDota2)) {
+      await chooseScope(tx, id, DOTA2_SCOPE, { isOn: syncDota2 ?? true, isSynced });
     }
     return success({ appliedRevision: linkRevision });
   });
@@ -515,6 +535,8 @@ const librarySync = and(
   eq(accountSync.platformAccountId, platformAccount.id),
   eq(accountSync.scope, "library"),
 );
+
+const dota2Sync = alias(accountSync, "dota2_sync");
 
 /** The one row that says how a Steam or a FACEIT account is doing. A Riot account has several. */
 const mainSync = and(
@@ -569,14 +591,16 @@ function readSummaries(context: RpcContext, linkIds: string[]) {
       .leftJoin(accountSync, mainSync)
       .crossJoinLateral(totals)
       .where(inArray(platformAccount.linkId, linkIds));
-    const idsOf = (wanted: "riot" | "faceit") =>
+    const idsOf = (wanted: "riot" | "faceit" | "steam") =>
       rows.filter(({ provider }) => provider === wanted).map(({ id }) => id);
     const riotIds = idsOf("riot");
+    const dota2 = await readDota2(db, isDota2Live(context.config) ? idsOf("steam") : []);
     const faceit = await readFaceit(db, isFaceitLive(context.config) ? idsOf("faceit") : []);
-    if (riotIds.length === 0) return { rows, faceit, riotSyncs: [], ranks: null };
+    if (riotIds.length === 0) return { rows, faceit, dota2, riotSyncs: [], ranks: null };
     return {
       rows,
       faceit,
+      dota2,
       riotSyncs: await findRiotSyncs(db, riotIds),
       ranks: await readRanks(db, riotIds),
     };
@@ -610,6 +634,22 @@ function describeRiotAccount(
     topRanks: account.paused ? [] : (ranks?.get(account.id) ?? []).slice(0, 3),
     sync: first?.sync ?? toSyncDto(own, account, now, syncs),
     games,
+  };
+}
+
+/** What a Steam account also has while Dota 2 is open. */
+function describeSteamAccount(
+  account: Summaries["rows"][number],
+  state: Dota2State | undefined,
+  now: Date,
+) {
+  if (!state) return { dota2: null };
+  const { sync, recent } = state;
+  // A refresh marks both, so each knows when the next one is possible.
+  const syncs = [account, sync];
+  return {
+    sync: toSyncDto(account, account, now, syncs),
+    dota2: { sync: toSyncDto(sync, account, now, syncs), recent },
   };
 }
 
@@ -647,6 +687,9 @@ async function getUserGamingSummary(
         steam: hasTotals ? { gameCount, totalPlaytimeMinutes, achievementsUnlocked } : null,
         topRanks: [],
         sync: toSyncDto(row, row, now),
+        ...(provider === "steam" && isDota2Live(context.config)
+          ? describeSteamAccount(row, summaries.dota2.get(row.id), now)
+          : null),
         ...(provider === "riot" ? describeRiotAccount(context, row, summaries, now) : null),
         ...(provider === "faceit" ? describeFaceitAccount(context, row, summaries) : null),
       };
@@ -780,12 +823,27 @@ async function getSteamLibrary(context: RpcContext, query: Input<"getSteamLibrar
 
   return withGamingDb(context, async (db) => {
     const [account] = await db
-      .select({ id: platformAccount.id, ...accountState, ...syncFields })
+      .select({
+        id: platformAccount.id,
+        ...accountState,
+        ...syncFields,
+        dota2RefreshAt: dota2Sync.lastManualRefreshAt,
+      })
       .from(platformAccount)
       .innerJoin(accountSync, librarySync)
+      .leftJoin(
+        dota2Sync,
+        and(
+          eq(dota2Sync.platformAccountId, platformAccount.id),
+          eq(dota2Sync.scope, DOTA2_SCOPE),
+          isNotNull(dota2Sync.nextSyncAt),
+        ),
+      )
       .where(and(eq(platformAccount.linkId, query.linkId), eq(platformAccount.provider, "steam")));
     if (!account) return failure("NOT_FOUND");
-    const sync = toSyncDto(account, account, new Date());
+    // A refresh can have marked Dota 2 alone, and the account has one wait.
+    const dota2 = { ...account, lastManualRefreshAt: account.dota2RefreshAt };
+    const sync = toSyncDto(account, account, new Date(), [account, dota2]);
     if (account.sourceState === "private") return success({ items: [], nextCursor: null, sync });
 
     const rows = await findLibraryPage(db, account.id, query, after);
@@ -1034,6 +1092,38 @@ async function getSharedCs2Matches(context: RpcContext, input: Input<"getSharedC
   );
 }
 
+async function getDota2Matches(
+  context: RpcContext,
+  { linkIds, cursor, limit }: Input<"listDota2Matches">,
+) {
+  const after = decodeDota2Cursor(cursor);
+  if (after === null) return failure("BAD_CURSOR");
+  if (!isDota2Live(context.config)) return success({ items: [], nextCursor: null });
+  return success(
+    await withGamingDb(context, (db) => listDota2Matches(db, linkIds, { after, limit })),
+  );
+}
+
+async function getDota2MatchCard(context: RpcContext, input: Input<"getDota2MatchCard">) {
+  if (!isDota2Live(context.config)) return failure("NOT_FOUND");
+  const card = await withGamingDb(context, (db) => findDota2Card(db, input));
+  return card ? success(card) : failure("NOT_FOUND");
+}
+
+async function getSharedDota2Matches(
+  context: RpcContext,
+  { cursor, limit, ...links }: Input<"getSharedDota2Matches">,
+) {
+  const after = decodeDota2Cursor(cursor);
+  if (after === null) return failure("BAD_CURSOR");
+  if (!isDota2Live(context.config)) {
+    return success({ items: [], nextCursor: null, total: 0, totalIsCapped: false });
+  }
+  return success(
+    await withGamingDb(context, (db) => listSharedDota2Matches(db, links, { after, limit })),
+  );
+}
+
 async function reconcileLinks(
   context: RpcContext,
   { cursor = "", limit }: Input<"reconcileLinks">,
@@ -1180,6 +1270,27 @@ export function createInternalService(
         call,
         input,
         getSharedCs2Matches,
+      ),
+    listDota2Matches: (call, input) =>
+      runRpc(
+        { ...rpc, method: "listDota2Matches", input: contract.listDota2Matches.input },
+        call,
+        input,
+        getDota2Matches,
+      ),
+    getDota2MatchCard: (call, input) =>
+      runRpc(
+        { ...rpc, method: "getDota2MatchCard", input: contract.getDota2MatchCard.input },
+        call,
+        input,
+        getDota2MatchCard,
+      ),
+    getSharedDota2Matches: (call, input) =>
+      runRpc(
+        { ...rpc, method: "getSharedDota2Matches", input: contract.getSharedDota2Matches.input },
+        call,
+        input,
+        getSharedDota2Matches,
       ),
     reconcileLinks: (call, input) =>
       runRpc(

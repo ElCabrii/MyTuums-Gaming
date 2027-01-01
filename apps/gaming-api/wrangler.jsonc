@@ -32,6 +32,7 @@
     "INGEST_MODE": "on",
     "RIOT_LINKING_STATUS": "live",
     "FACEIT_LINKING_STATUS": "live",
+    "DOTA2_STATUS": "live",
     "STATS_ORIGIN": "http://localhost:3011",
     // The mock of `pnpm --filter @mytuums-gaming/providers mock`: nothing local reaches a live
     // provider. Hosted environments refuse these eight.

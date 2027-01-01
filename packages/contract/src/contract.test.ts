@@ -770,3 +770,97 @@ describe("since 1.7.0", () => {
     expect(completeOptOut.input.safeParse(bad).success).toBe(false);
   });
 });
+
+describe("since 1.8.0", () => {
+  const { listDota2Matches, getDota2MatchCard, getSharedDota2Matches } =
+    gamingInternalPhase1bContract;
+  const card = {
+    v: 1,
+    matchId: "9100000000",
+    startedAt: AT,
+    durationSeconds: 2040,
+    hero: { id: 1, name: "Anti-Mage" },
+    gameMode: 22,
+    isRanked: true,
+    side: "radiant",
+    result: "win",
+    kills: 12,
+    deaths: 3,
+    assists: 8,
+    lastHits: 210,
+    denies: 14,
+    goldPerMinute: 612,
+    experiencePerMinute: 701,
+  };
+  const account = {
+    linkId: LINK_ID,
+    provider: "steam",
+    displayName: "Player",
+    publicPath: null,
+    steam: null,
+    topRanks: [],
+    sync,
+  };
+  const topHero = { ...card.hero, matches: 2, wins: 1 };
+  const recent = { matches: 2, wins: 1, kills: 20, deaths: 9, assists: 11, topHeroes: [topHero] };
+
+  it("tells a closed Dota 2 from one that is off, and one without a match yet", () => {
+    for (const change of [{}, { dota2: null }, { dota2: { sync, recent: null } }]) {
+      const answer = ok({ accounts: [{ ...account, ...change }] });
+      expect(getUserGamingSummary.result.parse(answer)).toEqual(answer);
+    }
+    const summary = <T>(recent: T) => ok({ accounts: [{ ...account, dota2: { sync, recent } }] });
+    expect(getUserGamingSummary.result.parse(summary(recent))).toEqual(summary(recent));
+    for (const bad of [{ matches: 0 }, { matches: 51 }, { topHeroes: Array(4).fill(topHero) }]) {
+      const answer = summary({ ...recent, ...bad });
+      expect(getUserGamingSummary.result.safeParse(answer).success).toBe(false);
+    }
+  });
+
+  it("carries one match from the player's side, in any mode, and strips the others in it", () => {
+    for (const change of [{}, { gameMode: 4_000 }, { side: "dire", result: "loss" }]) {
+      const answer = ok({ ...card, ...change });
+      expect(getDota2MatchCard.result.parse(answer)).toEqual(answer);
+    }
+    const leaked = ok({ ...card, players: [{ account_id: 1 }], accountId: 86_745_912 });
+    expect(getDota2MatchCard.result.parse(leaked)).toEqual(ok(card));
+    for (const bad of [
+      { v: 2 },
+      { matchId: 9_100_000_000 },
+      { hero: { id: 0, name: "Nobody" } },
+      { result: "draw" },
+      { kills: -1 },
+    ]) {
+      expect(getDota2MatchCard.result.safeParse(ok({ ...card, ...bad })).success).toBe(false);
+    }
+  });
+
+  it("takes only a match ID that fits a number, and lists by link", () => {
+    const accepts = (matchId: string) =>
+      getDota2MatchCard.input.safeParse({ linkId: LINK_ID, matchId }).success;
+    const matchIds = ["9100000000", "9".repeat(15), "", "0", "01", "-1", "1e9", "9".repeat(17)];
+    expect(matchIds.map(accepts)).toEqual([true, true, ...Array<boolean>(6).fill(false)]);
+
+    const own = ok({ items: [{ ...card, linkId: LINK_ID }], nextCursor: null });
+    expect(listDota2Matches.result.parse(own)).toEqual(own);
+    const { matchId, startedAt } = card;
+    const pair = { matchId, startedAt, sameTeam: true, viewerCard: card, targetCard: card };
+    const shared = ok({ items: [pair], nextCursor: null, total: 1, totalIsCapped: false });
+    expect(getSharedDota2Matches.result.parse(shared)).toEqual(shared);
+  });
+
+  it("still accepts what a 1.7.0 service answers and a 1.7.0 caller sends", () => {
+    const preferences = {
+      linkId: LINK_ID,
+      linkRevision: 2,
+      publicProfile: false,
+      syncLibrary: true,
+      paused: false,
+    };
+    for (const input of [preferences, { ...preferences, syncDota2: false }]) {
+      expect(updateLinkPreferences.input.parse(input)).toEqual(input);
+    }
+    type Dota2Method = "listDota2Matches" | "getDota2MatchCard" | "getSharedDota2Matches";
+    expectTypeOf<Omit<GamingInternalService, Dota2Method>>().toExtend<GamingInternalService>();
+  });
+});

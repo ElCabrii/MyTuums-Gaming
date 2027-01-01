@@ -156,6 +156,13 @@ every 30 seconds. Anything else is a `403` that does not say why, and a missing 
   ([when](operations.md#if-faceit-ends-our-access)). It counts, and deletes only after `--apply` and a typed
   confirmation. It prints counts and never an account.
 
+## Other players
+
+Valve sends a Dota 2 match with all ten players, and has no call for one line. `getDota2Match` finds the line of the player who
+agreed, by their account number, and returns nothing of the other nine: no number, no hero, no count of them. They are in the memory of
+the Worker for that one request, and no table, log or error has a place for them. Tests look for a stranger's number in all that
+is stored.
+
 ## Secrets
 
 - Only the `gaming-api` and `gaming-ingest` Workers hold secrets, set with `wrangler secret put`.

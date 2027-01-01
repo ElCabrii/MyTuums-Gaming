@@ -171,19 +171,18 @@ const EVERY_ACHIEVEMENT = "10000";
 /** About 230 KB for 100 games. For one that does not fit, the caller asks about fewer. */
 const ACHIEVEMENTS_MAX_BYTES = 4 * 1024 * 1024;
 
-/** `baseUrl` is for the loopback mock only; production leaves it out. */
-export function createSteamWebApiClient({
-  apiKey,
-  baseUrl,
-  fetchImpl,
-}: {
+export interface SteamApiOptions {
   apiKey: string;
+  /** For the loopback mock only; production leaves it out. */
   baseUrl?: string;
   fetchImpl?: FetchImpl;
-}): SteamWebApiClient {
+}
+
+/** Shared with `dota2-api.ts`. */
+export function createSteamCall({ apiKey, baseUrl, fetchImpl }: SteamApiOptions) {
   if (baseUrl !== undefined) assertLoopbackOrigin(baseUrl);
 
-  function call<T>(
+  return function call<T>(
     path: string,
     operation: string,
     query: Record<string, string>,
@@ -201,7 +200,11 @@ export function createSteamWebApiClient({
       fetchImpl,
       schema,
     });
-  }
+  };
+}
+
+export function createSteamWebApiClient(options: SteamApiOptions): SteamWebApiClient {
+  const call = createSteamCall(options);
 
   return {
     async getPlayerSummaries(steamIds) {

@@ -44,6 +44,8 @@ export const STEAM_SYNC_SCOPES = ["profile", "library"] as const;
 export const ACHIEVEMENTS_SCOPE = "achievements";
 /** Read by one run of the Cron at a time, one request after the other. */
 export const FACEIT_SCOPE = "faceit";
+/** Dota 2 of a Steam account. A row exists once its owner has turned it on. */
+export const DOTA2_SCOPE = "dota2";
 export const RIOT_SYNC_SCOPES = ["riot_account", "lol", "tft"] as const;
 
 /** One row saying whose database this is. Only a migration writes it; the app login reads it. */
@@ -137,6 +139,8 @@ export const platformAccount = pgTable(
     syncLibrary: boolean("sync_library").notNull().default(true),
     /** On only after its own consent in MyTuums. */
     syncAchievements: boolean("sync_achievements").notNull().default(false),
+    /** The same, for the matches of Dota 2. */
+    syncDota2: boolean("sync_dota2").notNull().default(false),
     paused: boolean("paused").notNull().default(false),
     rev: integer("rev").notNull().default(1),
     createdAt: ts("created_at").notNull().defaultNow(),
@@ -183,7 +187,13 @@ export const accountSync = pgTable(
       .notNull()
       .references(() => platformAccount.id, { onDelete: "cascade" }),
     scope: text("scope", {
-      enum: [...STEAM_SYNC_SCOPES, ACHIEVEMENTS_SCOPE, ...RIOT_SYNC_SCOPES, FACEIT_SCOPE],
+      enum: [
+        ...STEAM_SYNC_SCOPES,
+        ACHIEVEMENTS_SCOPE,
+        ...RIOT_SYNC_SCOPES,
+        FACEIT_SCOPE,
+        DOTA2_SCOPE,
+      ],
     }).notNull(),
     region: text("region"),
     platformRouting: text("platform_routing"),
@@ -220,12 +230,15 @@ export const accountSync = pgTable(
     index("account_sync_faceit_due_idx")
       .on(t.priorityTier, t.nextSyncAt)
       .where(sql`${t.nextSyncAt} is not null and ${t.scope} = 'faceit'`),
+    index("account_sync_dota2_due_idx")
+      .on(t.priorityTier, t.nextSyncAt)
+      .where(sql`${t.nextSyncAt} is not null and ${t.scope} = 'dota2'`),
     index("account_sync_private_since_idx")
       .on(t.privateSince)
       .where(sql`${t.privateSince} is not null`),
     check(
       "account_sync_scope",
-      sql`${t.scope} in ('profile', 'library', 'achievements', 'riot_account', 'lol', 'tft', 'faceit')`,
+      sql`${t.scope} in ('profile', 'library', 'achievements', 'riot_account', 'lol', 'tft', 'faceit', 'dota2')`,
     ),
     check("account_sync_priority_tier", sql`${t.priorityTier} between 0 and 3`),
     check(
@@ -454,6 +467,42 @@ export const cs2Match = pgTable(
     index("cs2_match_finished_at_idx").on(t.finishedAt),
     check("cs2_match_result", sql`${t.result} in ('win', 'loss', 'draw')`),
     check("cs2_match_map_number", sql`${t.mapNumber} between 1 and 9`),
+  ],
+);
+
+/**
+ * A linked player's own line of one Dota 2 match, which never changes. Valve's answer holds all ten
+ * players; nobody else has a row, and no column names or counts them.
+ */
+export const dota2Match = pgTable(
+  "dota2_match",
+  {
+    platformAccountId: text("platform_account_id")
+      .notNull()
+      .references(() => platformAccount.id, { onDelete: "cascade" }),
+    matchId: bigint("match_id", { mode: "number" }).notNull(),
+    startedAt: ts("started_at").notNull(),
+    durationSeconds: integer("duration_seconds").notNull(),
+    heroId: smallint("hero_id").notNull(),
+    /** As Valve named it that day. English and French names are the same. */
+    heroName: text("hero_name").notNull(),
+    gameMode: smallint("game_mode").notNull(),
+    isRanked: boolean("is_ranked").notNull(),
+    isRadiant: boolean("is_radiant").notNull(),
+    isWin: boolean("is_win").notNull(),
+    kills: smallint("kills").notNull(),
+    deaths: smallint("deaths").notNull(),
+    assists: smallint("assists").notNull(),
+    lastHits: smallint("last_hits").notNull(),
+    denies: smallint("denies").notNull(),
+    goldPerMinute: smallint("gold_per_minute").notNull(),
+    experiencePerMinute: smallint("experience_per_minute").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.platformAccountId, t.matchId] }),
+    index("dota2_match_account_idx").on(t.platformAccountId, t.startedAt, t.matchId),
+    index("dota2_match_started_at_idx").on(t.startedAt),
+    check("dota2_match_duration", sql`${t.durationSeconds} > 0`),
   ],
 );
 

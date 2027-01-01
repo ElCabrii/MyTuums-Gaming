@@ -20,6 +20,8 @@ const configSchema = z
     /** One key for both, such as the Development key of preview: used where a game has none. */
     RIOT_API_KEY: riotKey.optional(),
     STEAM_WEB_API_KEY: z.string().min(1),
+    /** "live" once Dota 2 may be read and shown. It needs no secret of its own. */
+    DOTA2_STATUS: z.enum(["coming-soon", "live"]).default("coming-soon"),
     /** Without both, games keep waiting for their IGDB match and everything else works. */
     IGDB_CLIENT_ID: z.string().optional(),
     IGDB_CLIENT_SECRET: z.string().optional(),

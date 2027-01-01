@@ -5,6 +5,7 @@ import { withDb, type Database } from "./request-database.js";
 import {
   cs2EloSnapshot,
   cs2Match,
+  dota2Match,
   match,
   matchParticipant,
   platformAccount,
@@ -154,6 +155,25 @@ test("matches, rank points and Elo points go after 13 months, a batch at a time"
         headshotPercent: 1,
         mvps: 1,
       });
+      await db.insert(dota2Match).values({
+        platformAccountId: "ana",
+        matchId: daysAgo,
+        startedAt: new Date(Date.now() - daysAgo * DAY_MS),
+        durationSeconds: 1,
+        heroId: 1,
+        heroName: "Anti-Mage",
+        gameMode: 22,
+        isRanked: true,
+        isRadiant: true,
+        isWin: true,
+        kills: 1,
+        deaths: 1,
+        assists: 1,
+        lastHits: 1,
+        denies: 1,
+        goldPerMinute: 1,
+        experiencePerMinute: 1,
+      });
     });
   }
   const expire = () => inDb((db) => deleteExpiredHistory(db, 1));
@@ -162,6 +182,7 @@ test("matches, rank points and Elo points go after 13 months, a batch at a time"
     rankSnapshots: count,
     cs2Matches: count,
     eloSnapshots: count,
+    dota2Matches: count,
   });
   expect(await expire()).toEqual(each(1));
   expect(await matchesLeft()).toEqual(["kept", "old-2"]);
@@ -171,4 +192,6 @@ test("matches, rank points and Elo points go after 13 months, a batch at a time"
   expect(await inDb((db) => db.$count(matchParticipant))).toBe(1);
   const maps = await inDb((db) => db.select({ roomId: cs2Match.roomId }).from(cs2Match));
   expect(maps).toEqual([{ roomId: "kept" }]);
+  const dota2 = await inDb((db) => db.select({ matchId: dota2Match.matchId }).from(dota2Match));
+  expect(dota2).toEqual([{ matchId: 390 }]);
 });
