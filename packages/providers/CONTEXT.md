@@ -4,19 +4,20 @@ The clients for Steam, Riot, FACEIT and IGDB, and a mock that stands in for all 
 a Worker; only the mock needs Node. The design is in [TRD.md](../../TRD.md), "Auth &
 security".
 
-| File                   | Owns                                                                     |
-| ---------------------- | ------------------------------------------------------------------------ |
-| `src/http.ts`          | every request: time and size limits, no redirects, `ProviderError`       |
-| `src/steam-openid.ts`  | the Steam sign-in URL, and the check of the proof that comes back        |
-| `src/steam-web-api.ts` | names, libraries, achievements, and the signs of a private or hidden one |
-| `src/igdb-external.ts` | which IGDB game a Steam app is, and the Twitch token for asking          |
-| `src/riot-rso.ts`      | the Riot sign-in URL, and the exchange of its code for an account        |
-| `src/riot-api.ts`      | Riot's hosts, and its accounts, ranks and matches                        |
-| `src/riot-account.ts`  | the shape of a Riot account, for both files above                        |
-| `src/faceit-oauth.ts`  | the FACEIT sign-in URL, and the exchange of its code for a player        |
-| `src/faceit-api.ts`    | FACEIT's players, their lifetime numbers and their own CS2 maps          |
-| `src/types.ts`         | `Lookup`: found, private or missing                                      |
-| `src/mock-server.ts`   | the mock of every provider; the ID that is asked about picks the answer  |
+| File                   | Owns                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------- |
+| `src/http.ts`          | every request: time and size limits, no redirects, `ProviderError`               |
+| `src/steam-openid.ts`  | the Steam sign-in URL, and the check of the proof that comes back                |
+| `src/steam-web-api.ts` | names, libraries, achievements, and the signs of a private or hidden one         |
+| `src/dota2-api.ts`     | Dota 2 in Steam's Web API: a player's history, their own line of a match, heroes |
+| `src/igdb-external.ts` | which IGDB game a Steam app is, and the Twitch token for asking                  |
+| `src/riot-rso.ts`      | the Riot sign-in URL, and the exchange of its code for an account                |
+| `src/riot-api.ts`      | Riot's hosts, and its accounts, ranks and matches                                |
+| `src/riot-account.ts`  | the shape of a Riot account, for both files above                                |
+| `src/faceit-oauth.ts`  | the FACEIT sign-in URL, and the exchange of its code for a player                |
+| `src/faceit-api.ts`    | FACEIT's players, their lifetime numbers and their own CS2 maps                  |
+| `src/types.ts`         | `Lookup`: found, private or missing                                              |
+| `src/mock-server.ts`   | the mock of every provider; the ID that is asked about picks the answer          |
 
 ## Invariants
 
@@ -28,6 +29,11 @@ security".
   means private: that hides the library, and deletes it a week later.
 - **Steam's achievements are private only with `x-eresult: 15` and nothing in the answer.** Always send
   `max_achievements`, or Steam leaves unlocked ones out.
+- **Check the ID of a Dota 2 match.** `GetMatchDetails` has answered `500` since 2024, so a match is asked for by its sequence
+  number, which means "start at": the answer can be a match of strangers. Find the player by `account_id`, never by position, and return
+  nothing of the other nine.
+- **A SteamID64 does not fit a number.** Dota 2's `account_id` comes from it through `BigInt`.
+- **`src/dota2-api.ts` stays apart from `src/steam-web-api.ts`**, or `gaming-api` would carry it.
 - **Provider text goes through `stripNul`.** Postgres refuses a NUL.
 - **An endpoint override must be on this machine**: `assertLoopbackOrigin` refuses any
   other, so no setting can send a key or a proof elsewhere.

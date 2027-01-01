@@ -171,9 +171,9 @@ export function reportFailure(
     scope,
     operation,
   }: {
-    event?: "riot_ingest_failed" | "faceit_sync_failed";
+    event?: "riot_ingest_failed" | "faceit_sync_failed" | "dota2_sync_failed";
     requestId?: string;
-    scope?: RiotSyncMessage["scope"] | typeof schema.FACEIT_SCOPE;
+    scope?: RiotSyncMessage["scope"] | typeof schema.FACEIT_SCOPE | typeof schema.DOTA2_SCOPE;
     operation: string;
   },
 ): void {

@@ -52,12 +52,15 @@ transaction, and its locks would stay ([set them once](operations.md#2-the-time-
 | `account_sync_riot_due_idx`, only due Riot scopes     | the queue of Riot's Cron                        |
 | `account_sync_private_since_idx`, only private ones   | libraries whose seven days may be over          |
 | `account_sync_faceit_due_idx`, only that scope        | the queue of FACEIT's lane                      |
+| `account_sync_dota2_due_idx`, only that scope         | the queue of Dota 2's lane                      |
 | `match_started_at_idx`                                | the deletion of matches after 13 months         |
 | `match_participant_account_idx`                       | the matches of an account, newest first         |
 | `rank_snapshot_captured_on_idx`                       | the deletion of rank points after 13 months     |
 | `cs2_match_account_idx`                               | the CS2 maps of an account, newest first        |
 | `cs2_match_finished_at_idx`                           | the deletion of CS2 maps after 13 months        |
 | `cs2_elo_snapshot_captured_on_idx`                    | the deletion of Elo points after 13 months      |
+| `dota2_match_account_idx`                             | the Dota 2 matches of an account, newest first  |
+| `dota2_match_started_at_idx`                          | the deletion of Dota 2 matches after 13 months  |
 
 - **`recent` is an index on an expression**, `coalesce(last_played_at, to_timestamp(0))`. A
   game never played counts as 1970, so it sorts last, and one plain comparison finds the next
@@ -107,6 +110,8 @@ writes only the differences. `game_ownership.synced_at` is therefore when a row 
   takes it puts a lease of its own there.
 - **FACEIT has one reader.** Its claim takes `pg_try_advisory_xact_lock`, and nothing while any of its rows has a
   live lease. A pause that FACEIT asks for is such a lease too.
+- **Dota 2 has one reader of its own**, by the same code and with the scope `DOTA2_SCOPE`. Like that of achievements, its row exists
+  only after a first consent, and turning Dota 2 off resets it. `cursor` holds the newest match that was read.
 - **It is null while an account is paused or its sync is off**, which keeps the row out of the
   index and out of the queue.
 - **Resuming sets it to a day after the last success**, or to now if there was none. When the
@@ -166,7 +171,7 @@ deploy. A new table does not compile until it has its line there. A cascade need
 | `privacy_epoch`                                                                                                               | yes  |     | yes    |        |
 | `game_title`                                                                                                                  | yes  | yes |        |        |
 | `game_external_id`, `account_sync`                                                                                            | yes  | yes | yes    |        |
-| `ended_link`, `openid_nonce`, `match`, `cs2_match`, `suppression`                                                             | yes  | yes |        | yes    |
+| `ended_link`, `openid_nonce`, `match`, `cs2_match`, `dota2_match`, `suppression`                                              | yes  | yes |        | yes    |
 | `platform_account`, `game_ownership`, `match_participant`, `current_rank`, `rank_snapshot`, `cs2_profile`, `cs2_elo_snapshot` | yes  | yes | yes    | yes    |
 
 A rollback keeps the newest rights. So take one away only when the version before does not use it
@@ -209,6 +214,15 @@ older than 13 months here too.
 
 A list that spans several accounts reads one page of each from `cs2_match_account_idx`, then sorts those. Its cursor ends
 with the account, or a page that ends between two players of the same map would lose the second.
+
+## The table of Dota 2
+
+**`dota2_match`** has one row for each linked player and match, with the player's own line only, as `cs2_match` has. Its key is the
+account and Valve's number of the match. It has no right to change a row either, goes with the account by a cascade, and with
+the consent, `platform_account.sync_dota2`, when that is withdrawn. A shared match is a join of two rows on the number, which needs
+no index of its own, because it starts from the few accounts that were asked about.
+
+The name of the hero is stored with the match. Valve's English and French names are the same, so there is no list to keep.
 
 ## Phase 1B: ready for partitions
 

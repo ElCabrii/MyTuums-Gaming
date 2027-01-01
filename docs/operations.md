@@ -48,6 +48,7 @@ account, zone and Access team are in [TRD.md](../TRD.md#infrastructure).
 | `FACEIT_OPT_OUT_CLIENT_SECRET` | `gaming-api`                  | secret, from the same client                                                                        |
 | `PRIVACY_HMAC_KEY`             | `gaming-api`                  | secret, only where Riot or FACEIT linking is open. Never replace it ([why](security.md#opting-out)) |
 | `FACEIT_API_KEY`               | `gaming-ingest`               | secret, only where FACEIT linking is open: the key of its Data API                                  |
+| `DOTA2_STATUS`                 | `gaming-api`, `gaming-ingest` | `coming-soon` or `live`, the same in both ([when to change it](#open-dota-2))                       |
 | `STATS_ORIGIN`                 | `gaming-api`, `stats-web`     | the only address the site answers on, and where Riot and FACEIT send people back after an opt-out   |
 | `ACCESS_MODE`                  | `stats-web`                   | `access` in preview, `public` in production                                                         |
 | `ACCESS_TEAM_DOMAIN`           | `stats-web`                   | preview only: the Access team                                                                       |
@@ -268,6 +269,7 @@ to run.
 | every migration still to run is dated after those that already ran                                                                                                                                                | stops       | stops      |
 | `gaming-api` and `stats-web` have the same `RIOT_LINKING_STATUS`                                                                                                                                                  | stops       | stops      |
 | all three Workers have the same `FACEIT_LINKING_STATUS`                                                                                                                                                           | stops       | stops      |
+| `gaming-api` and `gaming-ingest` have the same `DOTA2_STATUS`                                                                                                                                                     | stops       | stops      |
 | `gaming-ingest` and `gaming-api` have their secrets: with `RIOT_LINKING_STATUS` on `live`, also the three of Riot's sign-in and a key for each game; with `FACEIT_LINKING_STATUS` on `live`, also those of FACEIT | stops       | stops      |
 | the EU bucket exists                                                                                                                                                                                              | stops       | stops      |
 | the four queues exist, in the EU                                                                                                                                                                                  | stops       | stops      |
@@ -300,10 +302,10 @@ wrangler file over the live modes, which ends a freeze.
 flag changes them, and a flag changes both Workers. While writes are frozen on one of them, a deploy
 without `--maintenance` stops. One that was never deployed starts with the modes of the other.
 
-| Flag                           | What stops                                                                                                                             | What goes on                                           |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, both Crons, and all reading of Riot and FACEIT | reading, and the public site                           |
-| `--ingest=paused`              | every call that a Cron, a queue or a backfill makes to Steam, IGDB, Riot or FACEIT, and a refresh that a person asks for               | linking, unlinking, the Cron's deletions, and opt-outs |
+| Flag                           | What stops                                                                                                                                     | What goes on                                           |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `--maintenance=writes-blocked` | every change that MyTuums asks for, starting a link included, which gets `MAINTENANCE`, both Crons, and all reading of Riot, FACEIT and Dota 2 | reading, and the public site                           |
+| `--ingest=paused`              | every call that a Cron, a queue or a backfill makes to Steam, IGDB, Riot or FACEIT, and a refresh that a person asks for                       | linking, unlinking, the Cron's deletions, and opt-outs |
 
 `--maintenance=off` and `--ingest=on` end them. Keep a freeze short: it also stops the
 deletions that the privacy policy promises.
@@ -355,6 +357,10 @@ keep their counts here, and MyTuums would believe them erased. Deploy a fix inst
 newer again, then raise every revision in MyTuums, with the `update user_gaming_account` that its own
 `docs/operations.md` gives for a restored database. MyTuums then sends every choice again. Sent under
 the same revision, a choice changes nothing here.
+
+**Once MyTuums sends `syncDota2`, the same holds for contract `1.8.0`**: an older `gaming-api` would confirm that
+somebody turned Dota 2 off, and keep their matches. To stop Dota 2, no rollback is needed: set `DOTA2_STATUS` to
+`coming-soon` in both wrangler files, and deploy. After a rollback all the same, the repair is the same too.
 
 **Never roll `gaming-ingest` alone back to a version from before Steam's Cron moved there.** Nobody would
 read Steam then, nor delete what is expired. Roll `gaming-api` back first, to a version from before the
@@ -554,6 +560,34 @@ and what MyTuums is told. The accounts stay linked, and what is stored stays unt
 Whoever has no account on MyTuums can then only write to us to opt out. The privacy notice still describes FACEIT's data, and
 says that its linking is closed. `LEGAL_UPDATED` is the day of that deploy.
 
+## Open Dota 2
+
+Dota 2 on Steam is built, and closed in the files of preview and of production. It needs no new secret: its calls use
+`STEAM_WEB_API_KEY`. Do this for preview, try it there for a day, and then for production.
+
+- [ ] The MyTuums of that environment has contract `1.8.0` and sends `syncDota2`. It offers the switch only once Gaming says
+      that Dota 2 is open.
+- [ ] One pull request: `DOTA2_STATUS` is `live` in the `wrangler.<environment>.jsonc` of `gaming-api` and `gaming-ingest`, and in the two tests that pin it, `apps/gaming-api/src/wrangler-config.test.ts` and `apps/gaming-ingest/src/wrangler-config.test.ts`.
+- [ ] Deploy with a dry run first. It refuses a status that differs between the two.
+- [ ] Turn Dota 2 on in MyTuums for an account that plays and shares its matches. Within two minutes, look for `dota2_sync_completed`
+      with a `count` in the [logs](#logs), and for no `dota2_sync_failed`. Compare some matches with the game.
+- [ ] Turn it off. Within two minutes, `dota2_match` has no row of that account.
+- [ ] Look at the logs again after a day. A `429` means that one call a second is too much for Valve, which has never said what it
+      allows: raise `CALL_EVERY_MS` and lower `CALLS_PER_RUN` in `apps/gaming-ingest/src/dota2.ts`. So does a library sync that
+      comes close to 55,000 calls a day, because both share the 100,000 of the key.
+
+Whether the lane keeps up:
+
+```sql
+select count(*) as due, min(next_sync_at) as oldest
+from account_sync where scope = 'dota2' and next_sync_at < now();
+```
+
+Back to `coming-soon`, in both files, closes it at the next deploy: nothing asks Valve for a match, and MyTuums is told of none.
+What is stored stays until its 13 months end, and people can still turn Dota 2 off or unlink, which deletes it. To delete
+everybody's, withdraw the consents in MyTuums: its queue then turns Dota 2 off here, account by account. Steam's
+libraries and the links stay as they are.
+
 ## If FACEIT ends our access
 
 FACEIT has not approved that we keep its data ([the decision](../TRD.md#decisions-log)), and can ask us to stop. Then everything of
@@ -629,4 +663,6 @@ name, an address with its query, SQL or a secret ([why](security.md#logs)).
 | `riot_backfill_step`                        | one step of a backfill: `ok`, `limited` or `stopped`                                                                                                 |
 | `faceit_sync_completed`                     | a run read FACEIT: `count` accounts, and `failures`. None when nothing was due, or while FACEIT is closed                                            |
 | `faceit_sync_failed`                        | FACEIT refused or was too slow, or something unexpected. The account is tried again, later each time, up to a day. A 401 or 403 pauses all of FACEIT |
+| `dota2_sync_completed`                      | a run read Dota 2: `count` accounts, and `failures`. None when nothing was due, or while Dota 2 is closed                                            |
+| `dota2_sync_failed`                         | Valve refused or was too slow, or something unexpected. What was read before is kept, and the account is tried again, later each time, up to a day   |
 | `db_query_failed`, `db_slow_query`          | a query that failed, or took half a second or more                                                                                                   |

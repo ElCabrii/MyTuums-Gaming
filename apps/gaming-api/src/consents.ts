@@ -1,25 +1,32 @@
 import { eraseAchievements, schema, type Transaction } from "@mytuums-gaming/db";
 import { and, eq, sql } from "drizzle-orm";
 
-const { accountSync, ACHIEVEMENTS_SCOPE } = schema;
+const { accountSync, dota2Match, ACHIEVEMENTS_SCOPE, DOTA2_SCOPE } = schema;
 
-const syncOf = (accountId: string) =>
-  and(eq(accountSync.platformAccountId, accountId), eq(accountSync.scope, ACHIEVEMENTS_SCOPE));
+/** What is off until its owner asks for it, and how its data is deleted when they stop. */
+const CHOICES = {
+  [ACHIEVEMENTS_SCOPE]: eraseAchievements,
+  [DOTA2_SCOPE]: async (tx: Transaction, accountId: string) => {
+    await tx.delete(dota2Match).where(eq(dota2Match.platformAccountId, accountId));
+  },
+};
 
 /**
- * What the owner chose. Turning achievements off deletes every count at once and ends the lease of a
+ * What the owner chose. Turning it off deletes what was stored at once and ends the lease of a
  * reading that runs now, whose answer is then dropped. The app login may not delete the row.
  */
-export async function chooseAchievements(
+export async function chooseScope(
   tx: Transaction,
   accountId: string,
+  scope: keyof typeof CHOICES,
   { isOn, isSynced }: { isOn: boolean; isSynced: boolean },
 ): Promise<void> {
   if (!isOn) {
-    await eraseAchievements(tx, accountId);
+    await CHOICES[scope](tx, accountId);
     await tx
       .update(accountSync)
       .set({
+        cursor: {},
         nextSyncAt: null,
         leaseId: null,
         leaseUntil: null,
@@ -28,7 +35,7 @@ export async function chooseAchievements(
         failures: 0,
         lastErrorCode: null,
       })
-      .where(syncOf(accountId));
+      .where(and(eq(accountSync.platformAccountId, accountId), eq(accountSync.scope, scope)));
     return;
   }
   // A failure keeps its wait, and like for a library, no pause or saved setting shortens it.
@@ -39,7 +46,7 @@ export async function chooseAchievements(
     .insert(accountSync)
     .values({
       platformAccountId: accountId,
-      scope: ACHIEVEMENTS_SCOPE,
+      scope,
       nextSyncAt: isSynced ? sql`now()` : null,
     })
     .onConflictDoUpdate({

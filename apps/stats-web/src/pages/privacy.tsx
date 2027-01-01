@@ -147,6 +147,9 @@ export function PrivacyPage(context: PageContext) {
               <Term name={m.privacy_keep_steam_name(undefined, o)}>
                 {m.privacy_keep_steam(undefined, o)}
               </Term>,
+              <Term name={m.privacy_keep_dota2_name(undefined, o)}>
+                {m.privacy_keep_dota2(undefined, o)}
+              </Term>,
               <Term name={m.privacy_keep_riot_name(undefined, o)}>
                 {m.privacy_keep_riot(undefined, o)}
               </Term>,

@@ -9,13 +9,14 @@ const tables = Object.values(schema)
   .filter((value) => is(value, PgTable))
   .map((table) => getTableConfig(table));
 
-test("the tables are those of Phase 1A, 1B and FACEIT", () => {
+test("the tables are those of Phase 1A, 1B, FACEIT and Dota 2", () => {
   expect(tables.map((table) => table.name).sort()).toEqual([
     "account_sync",
     "cs2_elo_snapshot",
     "cs2_match",
     "cs2_profile",
     "current_rank",
+    "dota2_match",
     "ended_link",
     "environment_identity",
     "game_external_id",
@@ -79,6 +80,25 @@ test("a match holds nothing that names a player who is not linked", () => {
     "headshot_percent",
     "mvps",
     "adr",
+  ]);
+  expect(columnsOf("dota2_match")).toEqual([
+    "platform_account_id",
+    "match_id",
+    "started_at",
+    "duration_seconds",
+    "hero_id",
+    "hero_name",
+    "game_mode",
+    "is_ranked",
+    "is_radiant",
+    "is_win",
+    "kills",
+    "deaths",
+    "assists",
+    "last_hits",
+    "denies",
+    "gold_per_minute",
+    "experience_per_minute",
   ]);
 });
 

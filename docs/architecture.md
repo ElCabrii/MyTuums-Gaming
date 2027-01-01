@@ -102,7 +102,7 @@ finds the new account within a minute. Somebody who links again an account that 
 its present nickname and a new sync.
 
 An unlink deletes the player's side of each match, and each match that no linked player is
-left in. A CS2 map is stored once for each linked player, so theirs go and no one else's changes.
+left in. A CS2 map or a Dota 2 match is stored once for each linked player, so theirs go and no one else's changes.
 
 ## Opting out
 
@@ -191,7 +191,7 @@ cause is in Gaming's logs, and never in the error that the caller sees.
 
 Each private Worker has one. That of `gaming-api` only finishes [opt-outs](#opting-out), up to ten a
 minute, because the journal and its key are there. That of `gaming-ingest` first queues what is due of
-[Riot](#reading-riot). Then it [reads FACEIT](#reading-faceit), and beside that runs five steps. One that fails does not stop the next.
+[Riot](#reading-riot). Then it [reads FACEIT](#reading-faceit) and [Dota 2](#reading-dota-2), and beside them runs five steps. One that fails does not stop the next.
 
 1. **Steam.** It leases up to 40 due syncs for five minutes, then asks Steam for five
    libraries at a time and stores what changed. An account is read once a day. The full list
@@ -208,7 +208,7 @@ minute, because the journal and its key are there. That of `gaming-ingest` first
    know is asked about again after 30 days.
 4. **Deletions.** Ended links go after 90 days, used sign-in nonces after one, and
    libraries once they have been private for seven days.
-5. **Old matches.** Matches, CS2 maps, and points of the rank and Elo charts go after 13 months.
+5. **Old matches.** Matches, CS2 maps, Dota 2 matches, and points of the rank and Elo charts go after 13 months.
 
 The last two, and the opt-outs, also run while the providers are paused.
 
@@ -250,7 +250,8 @@ No database connection stays open while Riot is asked.
 
 ## Reading FACEIT
 
-**Source of truth:** `apps/gaming-ingest/src/faceit.ts`, `packages/providers/src/faceit-api.ts`
+**Source of truth:** `apps/gaming-ingest/src/faceit.ts`, `apps/gaming-ingest/src/lane.ts`,
+`packages/providers/src/faceit-api.ts`
 
 An account has one row in `account_sync`, and is read once a day. There is no queue and no
 coordinator: one run of the Cron at a time asks one question after the other, which stays far below
@@ -273,3 +274,34 @@ so twice in a row, the numbers and maps are deleted, and the link stays for its 
 time. A `404` that is not JSON comes from a gateway, and counts as a failure like any other.
 
 No database connection stays open while FACEIT is asked.
+
+## Reading Dota 2
+
+**Source of truth:** `apps/gaming-ingest/src/dota2.ts`, `apps/gaming-ingest/src/lane.ts`,
+`packages/providers/src/dota2-api.ts`
+
+Linking Steam reads no match. Somebody turns Dota 2 on for a linked Steam account, a consent of its own, and only then does
+the account get a row of scope `dota2` in `account_sync`. It is read once a day, in a lane like FACEIT's, with the same claim,
+lease and pause.
+
+1. **The list.** Valve gives the last matches, 100 at a time and five times at most. Ranked and unranked ones stay. Events, bots, practice
+   and new players' lobbies are dropped, and so is what is older than 13 months or not newer than the last one that was read.
+2. **The matches**, from the oldest to the newest: the newest 50 at most, 20 for each account in a run. Valve's call for one
+   match is broken, so it is asked for by its sequence number. That number means "start at": when the match is not there,
+   Valve gives the next one, of strangers. So its ID is checked, and the player's line is found by their account number. The other lines are
+   dropped at once.
+3. **The names of the heroes**, once for a run, and only when there is a match. The name is stored with the match.
+4. **The transaction.** It stores the matches, and how far the reading got. It drops them all when Dota 2 was turned off, or the
+   account paused or unlinked, in the meantime. When matches are left, the account is due again at once, behind those that
+   wait.
+
+A match that Valve does not have, that lasted 0 seconds or in which the player has no line is passed over for good. A
+line of the player that cannot be read fails the account, loudly: Valve has then changed its answer.
+
+A run makes 30 calls at most, one a second, because Steam counts them with those for the libraries. When Valve refuses
+or is down, what was read is stored first. A `429`, a `503` or a refused key then pauses the lane, as for FACEIT.
+
+When the player hides their matches in Dota 2, Valve says so, and ours are deleted at that reading. The next ones ask
+again.
+
+No database connection stays open while Valve is asked.

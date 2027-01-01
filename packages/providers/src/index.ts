@@ -64,3 +64,10 @@ export {
   exchangeFaceitCode,
   type FaceitSignInResult,
 } from "./faceit-oauth.js";
+export {
+  createDota2ApiClient,
+  DOTA2_RANKED_LOBBY,
+  type Dota2ApiClient,
+  type Dota2HistoryEntry,
+  type Dota2Match,
+} from "./dota2-api.js";

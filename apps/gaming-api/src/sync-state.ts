@@ -2,19 +2,19 @@ import type { RiotGame, SyncDto } from "@mytuums-gaming/contract";
 import { schema, type Database, type Transaction } from "@mytuums-gaming/db";
 import { QUEUED_LEASE, type RiotSyncMessage } from "@mytuums-gaming/gaming-ingest/messages";
 import { reportBackendFailure } from "@mytuums-gaming/observability";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { RpcContext } from "./rpc.js";
 
 // What `account_sync` says of an account, and asking for a sync sooner. The internal and the public
 // service share it.
 
-const { accountSync, platformAccount, FACEIT_SCOPE, RIOT_SYNC_SCOPES } = schema;
+const { accountSync, platformAccount, DOTA2_SCOPE, FACEIT_SCOPE, RIOT_SYNC_SCOPES } = schema;
 
 const REFRESH_COOLDOWN_MS = 15 * 60_000;
 
 /** What a person who refreshes an account waits for. */
 const REFRESHED = {
-  steam: ["library"],
+  steam: ["library", DOTA2_SCOPE],
   riot: RIOT_SYNC_SCOPES,
   faceit: [FACEIT_SCOPE],
 } as const;
@@ -128,6 +128,8 @@ export async function refreshAccount(
       and(
         eq(accountSync.platformAccountId, id),
         inArray(accountSync.scope, [...REFRESHED[provider]]),
+        // A paused account, and Dota 2 once it is off: a refresh must not turn it on.
+        or(ne(accountSync.scope, DOTA2_SCOPE), isNotNull(accountSync.nextSyncAt)),
       ),
     );
   if (rows.length === 0) return { status: "not_found" };

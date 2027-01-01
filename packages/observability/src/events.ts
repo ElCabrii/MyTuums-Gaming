@@ -18,6 +18,8 @@ const EVENTS = [
   "riot_backfill_step",
   "faceit_sync_completed",
   "faceit_sync_failed",
+  "dota2_sync_completed",
+  "dota2_sync_failed",
   "opt_out_completed",
   "opt_out_replay_completed",
   "opt_out_replay_failed",
@@ -38,6 +40,7 @@ const SYNC_SCOPES = [
   "lol",
   "tft",
   "faceit",
+  "dota2",
 ] as const;
 
 export type ObservabilityEventName = (typeof EVENTS)[number];

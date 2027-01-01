@@ -31,7 +31,7 @@ test("an empty database is migrated once, however many runs start together", asy
         (select datlocale from pg_database where datname = current_database()) as locale`);
     return rows[0];
   }, database.migratorUrl);
-  expect(found).toEqual({ tables: 17, applied: 8, locale: "C.UTF-8" });
+  expect(found).toEqual({ tables: 18, applied: 9, locale: "C.UTF-8" });
   await check(database.appUrl);
 });
 
@@ -154,6 +154,7 @@ test("the app login can use the tables and nothing more", async () => {
     // What only a migration may do, or nobody: a stored match never changes.
     "update match set patch = ''",
     "update cs2_match set kills = 0",
+    "update dota2_match set kills = 0",
     "delete from privacy_epoch",
     "insert into privacy_epoch (id) values (true)",
     "update suppression set key_version = 2",
@@ -178,6 +179,7 @@ test("the app login can use the tables and nothing more", async () => {
     cs2_match: "DELETE INSERT SELECT",
     cs2_profile: "DELETE INSERT SELECT UPDATE",
     current_rank: "DELETE INSERT SELECT UPDATE",
+    dota2_match: "DELETE INSERT SELECT",
     ended_link: "DELETE INSERT SELECT",
     environment_identity: "SELECT",
     game_external_id: "INSERT SELECT UPDATE",

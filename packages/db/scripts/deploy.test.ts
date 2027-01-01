@@ -85,6 +85,8 @@ interface World {
   statsLinking: string;
   /** `FACEIT_LINKING_STATUS` in the files of all three. */
   faceitLinking: { api: string; ingest: string; stats: string };
+  /** `DOTA2_STATUS` in the files of the two Workers that have it. */
+  dota2: { api: string; ingest: string };
   bucket: Answer;
   /** Only those that do not answer as they should. */
   queues: Record<string, Answer>;
@@ -124,6 +126,7 @@ function pretend(change: Partial<World> = {}) {
     apiLinking: "coming-soon",
     statsLinking: "coming-soon",
     faceitLinking: { api: "coming-soon", ingest: "coming-soon", stats: "coming-soon" },
+    dota2: { api: "coming-soon", ingest: "coming-soon" },
     bucket: "",
     queues: {},
     audience: "a".repeat(64),
@@ -194,7 +197,10 @@ function pretend(change: Partial<World> = {}) {
       switch (app) {
         case "gaming-ingest":
           return {
-            vars: { FACEIT_LINKING_STATUS: world.faceitLinking.ingest },
+            vars: {
+              FACEIT_LINKING_STATUS: world.faceitLinking.ingest,
+              DOTA2_STATUS: world.dota2.ingest,
+            },
             secrets: { required: STEAM_CRON },
             r2_buckets: [],
             queues: {
@@ -210,6 +216,7 @@ function pretend(change: Partial<World> = {}) {
             vars: {
               RIOT_LINKING_STATUS: world.apiLinking,
               FACEIT_LINKING_STATUS: world.faceitLinking.api,
+              DOTA2_STATUS: world.dota2.api,
             },
             secrets: { required: SECRETS },
             r2_buckets: [bucket("state")],
@@ -625,6 +632,11 @@ describe("before anything changes, a deploy refuses", () => {
       /FACEIT_LINKING_STATUS .*"coming-soon" in apps\/stats-web/,
     ],
     [
+      "a Dota 2 that gaming-ingest would never read",
+      { dota2: { api: "live", ingest: "coming-soon" } },
+      /DOTA2_STATUS is "live" in apps\/gaming-api and "coming-soon" in apps\/gaming-ingest/,
+    ],
+    [
       "an open FACEIT sign-in without its secrets",
       { ...OPEN_FACEIT, secrets: listed([...SECRETS, "FACEIT_CLIENT_ID", "FACEIT_CLIENT_SECRET"]) },
       /-api has no FACEIT_OPT_OUT_CLIENT_ID, FACEIT_OPT_OUT_CLIENT_SECRET, PRIVACY_HMAC_KEY\./,
@@ -715,12 +727,12 @@ test("a dry run makes every check, shows what is live and planned, and changes n
       "migrations to run: 0004_next, 0005_last",
     ]),
   );
-  expect(printed.filter((line) => line.startsWith("ok: "))).toHaveLength(12);
+  expect(printed.filter((line) => line.startsWith("ok: "))).toHaveLength(13);
   expect(printed.filter((line) => line.startsWith("would: "))).toHaveLength(7);
 
   printed.length = 0;
   const unready = pretend({ audience: "", versions: { v1: running("writes-blocked", "on") } });
-  await expect(deploy(dryRun, unready.system)).rejects.toThrow(/2 of 12 checks failed/);
+  await expect(deploy(dryRun, unready.system)).rejects.toThrow(/2 of 13 checks failed/);
   expect(printed.filter((line) => line.startsWith("BLOCKED: "))).toHaveLength(2);
   expect(printed.join("\n")).toContain("MAINTENANCE_MODE:<live>");
   expect([...ready.changes, ...unready.changes]).toEqual([]);

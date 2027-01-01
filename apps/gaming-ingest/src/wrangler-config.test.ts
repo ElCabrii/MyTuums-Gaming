@@ -38,6 +38,8 @@ test.each([
       INGEST_MODE: "on",
       // FACEIT opens here together with gaming-api and stats-web.
       FACEIT_LINKING_STATUS: "live",
+      // And Dota 2 together with gaming-api.
+      DOTA2_STATUS: environment === "development" ? "live" : "coming-soon",
     },
     observability: {
       redact_query_string: true,
@@ -55,7 +57,7 @@ test.each([
   expect(config.r2_buckets).toEqual([]);
   expect(config.routes ?? []).toEqual([]);
   if (environment === "development") return;
-  expect(Object.keys(config.vars)).toHaveLength(4);
+  expect(Object.keys(config.vars)).toHaveLength(5);
   // The login of preview may hold five connections, and each queue takes one for each consumer.
   const consumers = environment === "preview" ? 1 : 4;
   expect(config.queues.consumers?.map((it) => it.max_concurrency)).toEqual([consumers, consumers]);

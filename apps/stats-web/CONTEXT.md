@@ -35,7 +35,7 @@ Hono JSX, in English and French. The design is in [TRD.md](../../TRD.md).
   pages show the accounts of the seed script. Without its flag, a provider's opt-out has no address.
 - **The home page, the terms and the footer follow the same flags**, mostly through `openSources()` in
   `src/site.ts`: they name FACEIT only while it is open. **The privacy notice describes Riot and FACEIT whatever
-  their flags**, because closing one keeps what is stored; only its first section follows them.
+  their flags**, because closing one keeps what is stored; only its first section follows them. It describes Dota 2 too, which has no page here.
 - **The opt-out page puts what a person can do alone before our address.** While Riot is closed, it says what
   Riot's section will hold, because Riot reviews this page. Riot or
   FACEIT on `live` needs Steam on `live`: no text exists for one without it, and `src/handler.ts` refuses it.

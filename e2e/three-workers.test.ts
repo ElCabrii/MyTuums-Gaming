@@ -8,6 +8,8 @@ import {
   buildMockFaceitCallback,
   buildMockRiotCallback,
   buildMockSteamCallback,
+  MOCK_DOTA2_MATCHES,
+  MOCK_DOTA2_STRANGER,
   MOCK_FACEIT_PLAYERS,
   MOCK_FACEIT_PRIVATE,
   MOCK_FACEIT_ROOMS,
@@ -279,12 +281,11 @@ test("gaming-api refuses the stats-web of another environment", async () => {
   expect(logs.join("\n")).toContain("check: 'caller_environment'");
 });
 
-test("a Steam account is linked, synced by the Cron and read back over RPC", async () => {
-  const linkId = "worker-link-0001";
+async function linkSteam(linkId: string, steamId64: string) {
   const expectedReturnTo = "https://mytuums.com/link/steam";
   const params = buildMockSteamCallback({
     returnTo: expectedReturnTo,
-    steamId64: MOCK_STEAM_IDS.publicLibrary,
+    steamId64,
     opEndpoint: providers.openIdEndpoint,
   });
   const linked = await rpc("APP", "linkAccount", {
@@ -297,6 +298,11 @@ test("a Steam account is linked, synced by the Cron and read back over RPC", asy
     ok: true,
     data: { created: true },
   });
+}
+
+test("a Steam account is linked, synced by the Cron and read back over RPC", async () => {
+  const linkId = "worker-link-0001";
+  await linkSteam(linkId, MOCK_STEAM_IDS.publicLibrary);
 
   await harness.getWorker(INGEST).scheduled({ cron: "* * * * *" });
   const library = await rpc("APP", "getSteamLibrary", { linkId, sort: "playtime", limit: 1 });
@@ -604,6 +610,91 @@ test("a FACEIT player is linked, synced, public, refreshed and opted out, whatev
   expect(await everythingStored()).not.toContain(playerId);
   expect(await query("select room_id from cs2_match")).toEqual([]);
 }, 30_000);
+
+test("Dota 2 of a Steam account is read once its owner asks, and deleted when they stop", async () => {
+  const { dota2Player, dota2Friend } = MOCK_STEAM_IDS;
+  const linkId = "worker-link-0004";
+  const friendId = "worker-link-0005";
+  await linkSteam(linkId, dota2Player);
+  await linkSteam(friendId, dota2Friend);
+  const summary = async () =>
+    gamingInternalContract.getUserGamingSummary.result.parse(
+      await rpc("APP", "getUserGamingSummary", { linkIds: [linkId] }),
+    );
+  const turn = (id: string, linkRevision: number, syncDota2: boolean) =>
+    rpc("APP", "updateLinkPreferences", {
+      linkId: id,
+      linkRevision,
+      publicProfile: false,
+      syncLibrary: true,
+      syncDota2,
+      paused: false,
+    });
+  const list = () => send("APP", "listDota2Matches", { linkIds: [linkId], limit: 10 });
+
+  // Linking Steam alone reads no match.
+  await harness.getWorker(INGEST).scheduled({ cron: "* * * * *" });
+  expect(await summary()).toMatchObject({
+    data: { accounts: [{ dota2: null, sync: { status: "ok" } }] },
+  });
+  expect(await query("select match_id from dota2_match")).toEqual([]);
+
+  for (const id of [linkId, friendId]) {
+    expect(await turn(id, 2, true)).toMatchObject({ ok: true });
+  }
+  await harness.getWorker(INGEST).scheduled({ cron: "* * * * *" });
+  const [ranked, turbo] = [
+    MOCK_DOTA2_MATCHES.rankedWithFriend,
+    MOCK_DOTA2_MATCHES.turboAgainstFriend,
+  ].map(String);
+  expect(await list()).toMatchObject({
+    ok: true,
+    data: {
+      items: [
+        { linkId, matchId: ranked, isRanked: true, hero: { name: "Anti-Mage" }, result: "win" },
+        { linkId, matchId: turbo, isRanked: false, gameMode: 23, side: "radiant" },
+      ],
+      nextCursor: null,
+    },
+  });
+  expect(await summary()).toMatchObject({
+    data: {
+      accounts: [
+        { publicPath: null, dota2: { sync: { status: "ok" }, recent: { matches: 2, wins: 2 } } },
+      ],
+    },
+  });
+  expect(await send("APP", "getDota2MatchCard", { linkId, matchId: ranked })).toMatchObject({
+    ok: true,
+    data: { kills: 12, goldPerMinute: 612 },
+  });
+  const both = { viewerLinkIds: [friendId], targetLinkIds: [linkId], limit: 10 };
+  expect(await send("APP", "getSharedDota2Matches", both)).toMatchObject({
+    data: {
+      items: [
+        { matchId: ranked, sameTeam: true, viewerCard: { hero: { name: "Axe" } } },
+        { matchId: turbo, sameTeam: false, viewerCard: { side: "dire", result: "loss" } },
+      ],
+      total: 2,
+    },
+  });
+  const stored = await everythingStored();
+  expect(stored).toContain(ranked);
+  expect(stored).not.toContain(String(MOCK_DOTA2_STRANGER));
+  expect(stored).not.toContain(String(MOCK_DOTA2_MATCHES.ofStrangers));
+
+  expect(await turn(linkId, 3, false)).toMatchObject({ ok: true });
+  expect(await list()).toMatchObject({ data: { items: [] } });
+  expect(await summary()).toMatchObject({ data: { accounts: [{ dota2: null }] } });
+  expect(
+    await query(
+      `select link_id as link, count(*)::int as matches
+       from dota2_match join platform_account on id = platform_account_id group by link_id`,
+    ),
+  ).toEqual([{ link: friendId, matches: 2 }]);
+  await rpc("APP", "unlinkAccount", { linkId: friendId });
+  expect(await query("select match_id from dota2_match")).toEqual([]);
+}, 60_000);
 
 test("a call ends at its deadline while the database leaves a TLS handshake unanswered", async () => {
   const started = Date.now();

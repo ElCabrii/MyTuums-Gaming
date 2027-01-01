@@ -1,11 +1,12 @@
 # `apps/gaming-ingest`
 
 The private Worker that reads the providers for linked accounts: names, regions, ranks and matches
-from Riot, levels, Elo and CS2 maps from FACEIT, libraries and achievements from Steam, and the games they
+from Riot, levels, Elo and CS2 maps from FACEIT, libraries, achievements and Dota 2 matches from Steam, and the games they
 are from IGDB. It has
 no address and no RPC service. Only its queues, its Cron and its Workflow start it. What happens
 in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the-cron), for
-[Riot](../../docs/architecture.md#reading-riot) and for [FACEIT](../../docs/architecture.md#reading-faceit).
+[Riot](../../docs/architecture.md#reading-riot), for [FACEIT](../../docs/architecture.md#reading-faceit)
+and for [Dota 2](../../docs/architecture.md#reading-dota-2).
 
 | File                  | Owns                                                                           |
 | --------------------- | ------------------------------------------------------------------------------ |
@@ -14,7 +15,9 @@ in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the
 | `src/ingest.ts`       | one batch of a queue, and one minute of Riot's Cron                            |
 | `src/steam-cron.ts`   | one minute of Steam's: syncs, IGDB matches, and the deletions we promise       |
 | `src/achievements.ts` | which achievements of Steam are due, and their counts                          |
-| `src/faceit.ts`       | one minute of FACEIT's: the claim, the reading, the pause, and what is stored  |
+| `src/lane.ts`         | what FACEIT and Dota 2 share: the claim, the end of a reading, backoff, pause  |
+| `src/faceit.ts`       | one minute of FACEIT's: the reading, and what is stored                        |
+| `src/dota2.ts`        | one minute of Dota 2's: the pace, the reading, and what is stored              |
 | `src/testing.ts`      | what the tests of `gaming-api` import                                          |
 | `src/sync.ts`         | the claim and the end of a sync, and what each scope reads                     |
 | `src/matches.ts`      | which matches are new, and reading them a few at a time                        |
@@ -48,21 +51,21 @@ in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the
 - **Background work never uses the last fifth of a limit.** It is for people who wait.
 - **A Workflow's step checks the account and both modes again.** Match IDs and counts are all that
   a step returns.
-- **`INGEST_MODE=paused` and `MAINTENANCE_MODE=writes-blocked` stop all reading of Riot and FACEIT.** Messages are
+- **`INGEST_MODE=paused` and `MAINTENANCE_MODE=writes-blocked` stop all reading of Riot, FACEIT and Dota 2.** Messages are
   taken off their queue, and their rows stay due. `writes-blocked` stops Steam's run too. `paused`
   leaves it the deletions.
-- **Three Crons share one trigger, Riot's first.** It only queues what is due. FACEIT's, a minute and a half at most, and
+- **Four Crons share one trigger, Riot's first.** It only queues what is due. FACEIT's and Dota 2's, a minute and a half at most, and
   Steam's, which can take several, then run side by side. None throws, so none stops another, and the next
   minute is a run of its own.
 - **Two runs may overlap**, also those of two versions during a deploy. Every step claims its rows with
   a lease or `skip locked`, or deletes what is expired.
-- **Each claim names its scopes**: `RIOT_SYNC_SCOPES`, `STEAM_SYNC_SCOPES`, `ACHIEVEMENTS_SCOPE` or `FACEIT_SCOPE`. Each
+- **Each claim names its scopes**: `RIOT_SYNC_SCOPES`, `STEAM_SYNC_SCOPES`, `ACHIEVEMENTS_SCOPE`, `FACEIT_SCOPE` or `DOTA2_SCOPE`. Each
   list has an index of its own, so no queue costs another anything.
-- **One run at a time reads FACEIT, one request after the other.** `claimFaceit` takes an advisory lock and
-  claims nothing while any FACEIT row has a live lease. That is what keeps us below FACEIT's limit, so
-  never ask it from anywhere else, and keep the lease longer than a run can take.
-- **A `429`, a `503` or a refused key pauses FACEIT for everybody**: `pauseLane` puts the lease `queued` on one
-  row, for as long as FACEIT says. Any other outage ends the run. An answer that is wrong for one account
+- **One run at a time reads FACEIT, and one reads Dota 2, one request after the other.** `claim` of `createLane` takes an advisory
+  lock and claims nothing while any row of its scope has a live lease. That is what keeps us below their limits, so
+  never ask them from anywhere else, and keep the lease longer than a run can take.
+- **A `429`, a `503` or a refused key pauses a lane for everybody**: `pause` puts the lease `queued` on one
+  row, for as long as the provider says. Any other outage ends the run. An answer that is wrong for one account
   costs only that account its turn.
 - **Only the second `not_found` in a row deletes what is stored of a FACEIT account**, and a refresh
   (`priority_tier` 0) is never the second. One stray `404` would otherwise cost 13 months that FACEIT does not
@@ -70,6 +73,15 @@ in a sync is in docs/architecture.md, for [Steam](../../docs/architecture.md#the
 - **A sync of FACEIT drops its answer when `rev` has moved**: the account was linked again, or paused,
   while FACEIT was asked.
 - **Never ask FACEIT for `/history`, `/matches/{id}` or its statistics**, which name everyone in a match.
+- **Dota 2 shares Steam's 100,000 calls a day with the libraries.** `CALLS_PER_RUN` and `CALL_EVERY_MS` are its
+  part, 43,200 a day, and every call goes through `ask`, which counts.
+- **Nothing asks Valve for a match without `sync_dota2`**, or while `DOTA2_STATUS` is not `live`. `gaming-api` deletes the rows and ends
+  the lease when it is turned off.
+- **Dota 2's matches are read from the oldest to the newest**, and `cursor.lastMatchId` is the last one that was asked for. So a
+  run that is cut off loses nothing, and one that cannot be read never blocks the account. What was read is stored before a
+  failure is.
+- **Only `status: 15` erases stored matches of Dota 2.** Any other odd answer is a failure.
+- **Dota 2's sync never raises `platform_account.rev`.** The library sync drops its answer when it has moved.
 - **No connection stays open while Steam, FACEIT or IGDB is asked.** Claim, close, ask, then open another.
 - **Take `game_external_id` rows in the text order of their IDs** (`byText`). Two writers could
   otherwise deadlock.

@@ -27,6 +27,11 @@ export const MOCK_STEAM_IDS = {
   achievementsEmpty: "76561190000000012",
   /** Over 4 MiB for more than about 90 games. */
   achievementsOversized: "76561190000000013",
+  /** These three have a public library too, and IDs that Dota 2 has a number for. */
+  dota2Player: "76561198000000021",
+  dota2Friend: "76561198000000022",
+  /** Shares no match. */
+  dota2Private: "76561198000000023",
 } as const;
 
 /** IGDB misses every other App ID, and Steam says that 12 of its 50 achievements are unlocked. */
@@ -964,13 +969,119 @@ function achievements(query: URLSearchParams): MockReply {
   return { status: 200, body, headers: { "x-eresult": "1" } };
 }
 
+/** In the order in which Valve numbers them. Those of `dota2Player` unless it says otherwise. */
+export const MOCK_DOTA2_MATCHES = {
+  turboAgainstFriend: 8_000_000_001,
+  /** It lasted 0 seconds. */
+  neverPlayed: 8_000_000_002,
+  /** In the history, but its sequence number gives the match of strangers after it. */
+  missing: 8_000_000_003,
+  ofStrangers: 8_000_000_004,
+  event: 8_000_000_005,
+  rankedWithFriend: 8_000_000_006,
+} as const;
+/** Someone that the mock puts in every match, and that nobody may store. */
+export const MOCK_DOTA2_STRANGER = 4_000_000_021;
+
+const dota2Number = (steamId: string) => Number(BigInt(steamId) - 76_561_197_960_265_728n);
+const dota2Line = (accountId: number | undefined, slot: number, heroId: number) => ({
+  account_id: accountId,
+  player_slot: slot,
+  hero_id: heroId,
+  kills: 12,
+  deaths: 3,
+  assists: 8,
+  last_hits: 210,
+  denies: 14,
+  gold_per_min: 612,
+  xp_per_min: 701,
+});
+
+function dota2Matches() {
+  const { turboAgainstFriend, neverPlayed, missing, ofStrangers, event, rankedWithFriend } =
+    MOCK_DOTA2_MATCHES;
+  const me = dota2Line(dota2Number(MOCK_STEAM_IDS.dota2Player), 1, 1);
+  const friend = (slot: number) => dota2Line(dota2Number(MOCK_STEAM_IDS.dota2Friend), slot, 2);
+  const now = Math.floor(Date.now() / 1000);
+  return [
+    { id: turboAgainstFriend, lobby: 0, mode: 23, seconds: 1500, players: [me, friend(130)] },
+    { id: neverPlayed, lobby: 0, mode: 22, seconds: 0, players: [me] },
+    { id: missing, lobby: 7, mode: 22, seconds: 1800, players: [me] },
+    { id: ofStrangers, lobby: 7, mode: 22, seconds: 1800, players: [] },
+    { id: event, lobby: 12, mode: 15, seconds: 900, players: [me] },
+    { id: rankedWithFriend, lobby: 7, mode: 22, seconds: 2040, players: [me, friend(2)] },
+  ].map(({ id, lobby, mode, seconds, players }) => ({
+    match_id: id,
+    match_seq_num: id - 1_000_000_000,
+    start_time: now - (MOCK_DOTA2_MATCHES.rankedWithFriend - id + 1) * 86_400,
+    lobby_type: lobby,
+    game_mode: mode,
+    duration: seconds,
+    radiant_win: true,
+    // The other two are an anonymous player, and a bot, which has no number at all.
+    players: [
+      dota2Line(MOCK_DOTA2_STRANGER, 0, 3),
+      dota2Line(4_294_967_295, 129, 3),
+      dota2Line(undefined, 131, 3),
+      ...players,
+    ],
+  }));
+}
+
+function dota2History(query: URLSearchParams): MockReply {
+  const accountId = Number(query.get("account_id"));
+  const limit = Number(query.get("matches_requested"));
+  if (!accountId || !limit || limit > 100) return refuse(400, "An account, and 1 to 100 matches.");
+  const reply = <Result>(result: Result) => text(200, JSON.stringify({ result }));
+  if (accountId === dota2Number(MOCK_STEAM_IDS.dota2Private)) {
+    const statusDetail = "Cannot get match history for a user that hasn't allowed it";
+    return reply({ status: 15, statusDetail });
+  }
+  const from = Number(query.get("start_at_match_id") ?? Infinity);
+  const played = dota2Matches()
+    .filter(({ players }) => players.some((player) => player.account_id === accountId))
+    .filter((match) => match.match_id <= from)
+    .reverse();
+  const matches = played.slice(0, limit).map((match) => ({
+    match_id: match.match_id,
+    match_seq_num: match.match_seq_num,
+    start_time: match.start_time,
+    lobby_type: match.lobby_type,
+  }));
+  return reply({
+    status: 1,
+    num_results: matches.length,
+    total_results: played.length,
+    results_remaining: played.length - matches.length,
+    matches,
+  });
+}
+
+/** The first matches from a number on, whoever played them. */
+function dota2BySequence(query: URLSearchParams): MockReply {
+  const from = Number(query.get("start_at_match_seq_num"));
+  const limit = Number(query.get("matches_requested"));
+  if (!from || !limit) return refuse(400, "A sequence number, and how many matches.");
+  const matches = dota2Matches()
+    .filter((match) => match.match_id !== MOCK_DOTA2_MATCHES.missing && match.match_seq_num >= from)
+    .slice(0, limit);
+  return text(200, JSON.stringify({ result: { status: 1, matches } }));
+}
+
+const DOTA2_HEROES = [
+  { name: "npc_dota_hero_antimage", id: 1, localized_name: "Anti-Mage" },
+  { name: "npc_dota_hero_axe", id: 2, localized_name: "Axe" },
+];
+
 async function route(request: IncomingMessage): Promise<MockReply> {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   request.setEncoding("utf8");
   let body = "";
   for await (const chunk of request) body += String(chunk);
 
-  const isSteamApi = /^\/(?:ISteamUser|IPlayerService)\//.test(url.pathname);
+  const isSteamApi = /^\/(?:ISteamUser|IPlayerService|IDOTA2Match_570|IEconDOTA2_570)\//.test(
+    url.pathname,
+  );
   if (isSteamApi && !url.searchParams.get("key")) return refuse(401, "A key is required.");
 
   const riot = riotApi(request, url);
@@ -1011,6 +1122,12 @@ async function route(request: IncomingMessage): Promise<MockReply> {
       return games(url.searchParams, "total_count");
     case "GET /IPlayerService/GetTopAchievementsForGames/v1/":
       return achievements(url.searchParams);
+    case "GET /IDOTA2Match_570/GetMatchHistory/v1/":
+      return dota2History(url.searchParams);
+    case "GET /IDOTA2Match_570/GetMatchHistoryBySequenceNum/v1/":
+      return dota2BySequence(url.searchParams);
+    case "GET /IEconDOTA2_570/GetHeroes/v1/":
+      return text(200, JSON.stringify({ result: { heroes: DOTA2_HEROES, status: 200 } }));
     case "POST /oauth2/token": {
       const form = new URLSearchParams(body);
       if (form.get("grant_type") !== "client_credentials" || !form.get("client_secret")) {

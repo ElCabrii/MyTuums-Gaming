@@ -1,6 +1,13 @@
 import { sql } from "drizzle-orm";
 import type { Database, Transaction } from "./request-database.js";
-import { cs2EloSnapshot, cs2Match, match, matchParticipant, rankSnapshot } from "./schema/index.js";
+import {
+  cs2EloSnapshot,
+  cs2Match,
+  dota2Match,
+  match,
+  matchParticipant,
+  rankSnapshot,
+} from "./schema/index.js";
 
 /**
  * Takes an account out of its matches: deletes its side of each one, and each match that no other
@@ -32,7 +39,9 @@ export async function detachMatches(tx: Transaction, accountId: string): Promise
 export async function deleteExpiredHistory(
   db: Pick<Database, "execute">,
   limit = 1000,
-): Promise<Record<"matches" | "rankSnapshots" | "cs2Matches" | "eloSnapshots", number>> {
+): Promise<
+  Record<"matches" | "rankSnapshots" | "cs2Matches" | "eloSnapshots" | "dota2Matches", number>
+> {
   const matches = await db.execute(sql`
     delete from ${match} where (id, started_at) in (
       select id, started_at from ${match}
@@ -56,10 +65,17 @@ export async function deleteExpiredHistory(
       select ${eloKey} from ${cs2EloSnapshot}
       where captured_on < (now() at time zone 'utc' - interval '13 months')::date
       order by captured_on limit ${limit})`);
+  const dotaKey = sql`platform_account_id, match_id`;
+  const dota2Matches = await db.execute(sql`
+    delete from ${dota2Match} where (${dotaKey}) in (
+      select ${dotaKey} from ${dota2Match}
+      where started_at < now() - interval '13 months'
+      order by started_at limit ${limit})`);
   return {
     matches: matches.rowCount ?? 0,
     rankSnapshots: rankSnapshots.rowCount ?? 0,
     cs2Matches: cs2Matches.rowCount ?? 0,
     eloSnapshots: eloSnapshots.rowCount ?? 0,
+    dota2Matches: dota2Matches.rowCount ?? 0,
   };
 }

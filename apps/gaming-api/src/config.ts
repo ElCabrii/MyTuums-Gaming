@@ -13,6 +13,8 @@ const configSchema = z
     INGEST_MODE: z.enum(["on", "paused"]),
     DATABASE_URL: z.string().min(1),
     STEAM_WEB_API_KEY: z.string().min(1),
+    /** "live" once Dota 2 may be read and shown. It needs no secret of its own. */
+    DOTA2_STATUS: z.enum(["coming-soon", "live"]).default("coming-soon"),
     /** "live" once Riot has approved its sign-in. It then needs the four below. */
     RIOT_LINKING_STATUS: z.enum(["coming-soon", "live"]).default("coming-soon"),
     RSO_CLIENT_ID: z.string().min(1).optional(),

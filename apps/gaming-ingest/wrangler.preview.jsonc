@@ -63,6 +63,8 @@
     "INGEST_MODE": "on",
     // The same in all three Workers, which the deploy checks. "live" needs the secret FACEIT_API_KEY.
     "FACEIT_LINKING_STATUS": "live",
+    // Dota 2 on Steam. The same in gaming-api, which the deploy checks. It needs no secret of its own.
+    "DOTA2_STATUS": "coming-soon",
   },
   // Riot's API needs keys too: one for each game, or RIOT_API_KEY for both. This list cannot say
   // "or", so the deploy checks them (packages/db/scripts/deploy.ts).
