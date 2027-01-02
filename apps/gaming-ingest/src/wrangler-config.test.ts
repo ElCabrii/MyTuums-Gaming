@@ -39,7 +39,7 @@ test.each([
       // FACEIT opens here together with gaming-api and stats-web.
       FACEIT_LINKING_STATUS: "live",
       // And Dota 2 together with gaming-api.
-      DOTA2_STATUS: environment === "production" ? "coming-soon" : "live",
+      DOTA2_STATUS: "live",
     },
     observability: {
       redact_query_string: true,
