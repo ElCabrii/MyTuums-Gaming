@@ -23,8 +23,8 @@ serves and opts out Riot accounts, and `stats-web` shows them. But `RIOT_LINKING
 keeps that closed in production ([what is left](docs/phase-1b.md)).
 CS2 on FACEIT is built the same way, public pages included. `FACEIT_LINKING_STATUS` is `live` in the files of
 preview and production, and a deploy opens it ([how](docs/operations.md#open-faceit-linking)).
-Dota 2 on Steam is built too, for MyTuums only: `DOTA2_STATUS` is `live` in the files of preview,
-and closed in those of production ([how to open it](docs/operations.md#open-dota-2)). Only the owner deploys
+Dota 2 on Steam is built too, for MyTuums only: `DOTA2_STATUS` is `live` in the files of preview
+and production ([how to open it](docs/operations.md#open-dota-2)). Only the owner deploys
 ([how](docs/operations.md#deploy)). CI runs the same checks as `pnpm verify` and deploys
 nothing ([context](.github/CONTEXT.md)).
 

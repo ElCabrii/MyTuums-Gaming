@@ -42,7 +42,7 @@ test.each([
   expect(config.vars).toMatchObject({
     RIOT_LINKING_STATUS: "coming-soon",
     FACEIT_LINKING_STATUS: "live",
-    DOTA2_STATUS: environment === "preview" ? "live" : "coming-soon",
+    DOTA2_STATUS: "live",
     STATS_ORIGIN: unstable_readConfig({
       config: fileURLToPath(new URL(`../../stats-web/${file}`, import.meta.url).href),
     }).vars.STATS_ORIGIN,

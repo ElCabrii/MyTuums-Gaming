@@ -39,7 +39,7 @@
     // FACEIT's two clients and PRIVACY_HMAC_KEY below.
     "FACEIT_LINKING_STATUS": "live",
     // Dota 2 on Steam. The same in gaming-ingest, which the deploy checks. It needs no secret of its own.
-    "DOTA2_STATUS": "coming-soon",
+    "DOTA2_STATUS": "live",
     // Where Riot and FACEIT send people back after an opt-out. The same as in stats-web.
     "STATS_ORIGIN": "https://stats.mytuums.com",
   },
